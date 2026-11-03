@@ -586,11 +586,17 @@ if (!gotLock) {
             "(function(){var s=document.getElementById('qc-pet-host').shadowRoot;" +
             "var bot=s.querySelector('.qc-bot');" +
             "window.__QC.mascot.say('这是一句比较长的测试台词，看看气泡会不会跑到右边被砍掉',0,false);" +
+            "bot.dataset.bubble='right';" +   // say 之后强行置上，验证尾巴也钉在右边
             "var bb=s.querySelector('.qc-bot-bubble').getBoundingClientRect();" +
             "return JSON.stringify({left:bot.style.left,attr:bot.dataset.bubble||'(none)'," +
             "bub:{x:Math.round(bb.x),w:Math.round(bb.width),right:Math.round(bb.right)},iw:innerWidth});})()"
           );
           console.log('BUBBLE_TEST=' + info);
+          try {
+            await new Promise((r) => setTimeout(r, 300));
+            const shot = await win.capturePage();
+            fs.writeFileSync('D:/Temp/bubble-check.png', shot.toPNG());
+          } catch (e) {}
         } catch (e) {}
 
         setTimeout(() => app.quit(), 300);

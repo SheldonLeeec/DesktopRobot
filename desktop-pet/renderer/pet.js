@@ -32,7 +32,13 @@
   override.textContent =
     '.qc-bot { right: auto !important; bottom: auto !important; }' +
     // 窗口里机器人右边没有空间，气泡永远朝左，不跟着 placeBubble 翻边
-    '.qc-bot[data-bubble="right"] .qc-bot-bubble { left: auto !important; right: 54px !important; }';
+    '.qc-bot[data-bubble="right"] .qc-bot-bubble {' +
+    '  left: auto !important; right: 54px !important; transform-origin: 100% 100% !important; }' +
+    // 关键：尾巴也要跟着钉回右侧，否则气泡在左边、尖却朝着屏幕外
+    '.qc-bot[data-bubble="right"] .qc-bot-bubble::after {' +
+    '  left: auto !important; right: -5px !important; transform: rotate(45deg) !important; }' +
+    '.qc-bot[data-v="down"][data-bubble="right"] .qc-bot-bubble::after {' +
+    '  left: auto !important; right: 14px !important; }';
   Q.S.shadow.appendChild(override);
 
   el.style.left = BOT_X + 'px';
