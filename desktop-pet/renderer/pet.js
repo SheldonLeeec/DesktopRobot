@@ -74,7 +74,12 @@
 
     if (api && api.onCmd) {
       api.onCmd(function (cmd) {
-        if (!cmd || cmd.type !== 'pomo') return;
+        if (!cmd) return;
+        if (cmd.type === 'wardrobe') {
+          if (Q.wardrobePanel) Q.wardrobePanel.open();
+          return;
+        }
+        if (cmd.type !== 'pomo') return;
         if (cmd.action === 'stop') { Q.pomo.stop(); return; }
         Q.pomo.start(cmd.min || 25, cmd.action === 'break');
       });
@@ -186,17 +191,18 @@
       r.bottom = Math.max(r.bottom, pb.bottom + 4);
     }
 
-    // 聊天面板打开时，整块区域都得可点
-    if (Q.chatPanel && Q.chatPanel.isOpen && Q.chatPanel.isOpen()) {
-      const ce = Q.chatPanel.el && Q.chatPanel.el();
-      if (ce) {
-        const cb = ce.getBoundingClientRect();
-        r.left = Math.min(r.left, cb.left - 4);
-        r.top = Math.min(r.top, cb.top - 4);
-        r.right = Math.max(r.right, cb.right + 4);
-        r.bottom = Math.max(r.bottom, cb.bottom + 4);
-      }
-    }
+    // 聊天 / 装扮面板打开时，整块区域都得可点
+    [Q.chatPanel, Q.wardrobePanel].forEach(function (m) {
+      if (!m || !m.isOpen || !m.isOpen()) return;
+      const ce = m.el && m.el();
+      if (!ce) return;
+      const cb = ce.getBoundingClientRect();
+      if (!cb.width || !cb.height) return;
+      r.left = Math.min(r.left, cb.left - 4);
+      r.top = Math.min(r.top, cb.top - 4);
+      r.right = Math.max(r.right, cb.right + 4);
+      r.bottom = Math.max(r.bottom, cb.bottom + 4);
+    });
 
     return r;
   }
@@ -225,6 +231,9 @@
 
   /* ---------------- 打个招呼，确认它活着 ---------------- */
   setTimeout(function () {
+    // 第一次启动才说话；之后交给 82-chat 的闲时调度，免得每次开都喊一句
+    if (localStorage.getItem('qc.pet.greeted')) return;
+    localStorage.setItem('qc.pet.greeted', '1');
     Q.mascot.say('我到桌面上了', 2600, false);
   }, 500);
 })();

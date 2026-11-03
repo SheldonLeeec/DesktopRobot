@@ -121,6 +121,14 @@ function createWindow() {
             'JSON.stringify(window.__petErrors || [])'
           );
           console.log('renderer-errors:', errs);
+
+          // 截图用的计时别留在存储里，否则下次启动头顶还挂着倒计时
+          try {
+            await win.webContents.executeJavaScript(
+              "(function(){var s=JSON.parse(localStorage.getItem('qc.pet.store')||'{}');" +
+              "delete s.qcPomo;localStorage.setItem('qc.pet.store',JSON.stringify(s));})()"
+            );
+          } catch (e) {}
         } catch (err) {
           console.error('capture failed', err);
         }
@@ -161,6 +169,7 @@ function quickPomoSubmenu() {
 function menuTemplate(forTray) {
   const items = [
     { label: '番茄钟面板', click: openPomo },
+    { label: '装扮…', click: () => send({ type: 'wardrobe' }) },
     { label: '回到右下角', click: recenter },
     { type: 'separator' },
     { label: '设置…', click: openSettings }
@@ -634,6 +643,41 @@ if (!gotLock) {
           }, 900);
         });
       }, 400);
+    }
+
+    // 调试用：CLEAR_POMO=1 清掉残留的计时（测试时种进去的）
+    if (process.env.CLEAR_POMO) {
+      win.webContents.once('did-finish-load', () => {
+        setTimeout(async () => {
+          try {
+            await win.webContents.executeJavaScript(
+              "(function(){var s=JSON.parse(localStorage.getItem('qc.pet.store')||'{}');" +
+              "delete s.qcPomo;localStorage.setItem('qc.pet.store',JSON.stringify(s));return 'ok';})()"
+            );
+            console.log('CLEAR_POMO=ok');
+          } catch (e) { console.error(e); }
+          app.quit();
+        }, 900);
+      });
+    }
+
+    // 调试用：WARDROBE_SHOT=路径 打开装扮面板并截图
+    if (process.env.WARDROBE_SHOT) {
+      setTimeout(async () => {
+        try {
+          send({ type: 'wardrobe' });
+          await new Promise((r) => setTimeout(r, 700));
+          const img = await win.capturePage();
+          fs.writeFileSync(process.env.WARDROBE_SHOT, img.toPNG());
+          const errs = await win.webContents.executeJavaScript(
+            'JSON.stringify(window.__petErrors || [])'
+          );
+          console.log('wardrobe-errors:', errs);
+        } catch (err) {
+          console.error('wardrobe shot failed', err);
+        }
+        app.quit();
+      }, 1300);
     }
 
     // 分辨率/显示器变化后重新收进屏幕内

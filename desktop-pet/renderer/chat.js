@@ -211,6 +211,7 @@
 
   function open() {
     build();
+    if (Q.wardrobePanel && Q.wardrobePanel.isOpen && Q.wardrobePanel.isOpen()) Q.wardrobePanel.close();
     loadHistory();
     renderHistory();
     if (Q.mascot) Q.mascot.say('', 0, false);   // 面板占着这块地方，气泡先收起来
