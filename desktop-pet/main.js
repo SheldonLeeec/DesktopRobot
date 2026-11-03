@@ -639,9 +639,8 @@ function clampBox(x, y, w, h) {
   };
 }
 
-/* 便签最终停在屏幕正中；机器人站在便签「朝外」的那一侧。
-   朝哪边由机器人现在偏左还是偏右决定：偏右就站右边，便签从左边被推出来 */
-function landSpot(seq) {
+/* 便签最终停在屏幕正中，机器人站在纸的内侧（靠屏幕中心那一侧） */
+function landSpot(seq, side) {
   const p = petRect();
   const d = screen.getDisplayNearestPoint({ x: Math.round(p.x + p.w / 2), y: Math.round(p.y + p.h / 2) });
   const a = d.workArea;
@@ -652,42 +651,24 @@ function landSpot(seq) {
   nx = c.x;
   ny = c.y;
 
-  const side = p.x + p.w / 2 > a.x + a.width / 2 ? 'left' : 'right';
-  const petX = side === 'left'
-    ? nx + NOTE_W + NOTE_GAP
-    : nx - NOTE_GAP - p.w;
+  const petX = side === 'right' ? nx - NOTE_GAP - p.w : nx + NOTE_W + NOTE_GAP;
   const petY = ny + Math.round((NOTE_H - p.h) / 2);
-
   return { noteX: nx, noteY: ny, petX, petY, side };
 }
 
-/* 便签从哪条边抽出来：机器人离哪条边最近就用哪条，整张纸先藏在屏幕外 */
-function edgeSpot(p) {
+/* 抓住它的站位：纸整张藏在最近的侧边外，机器人站在纸的内侧，伸手够得到 */
+function grabSpot(side, p) {
   const d = screen.getDisplayNearestPoint({ x: Math.round(p.x + p.w / 2), y: Math.round(p.y + p.h / 2) });
   const a = d.workArea;
-  const dist = {
-    left: p.x - a.x,
-    right: a.x + a.width - (p.x + p.w),
-    top: p.y - a.y,
-    bottom: a.y + a.height - (p.y + p.h)
-  };
-  const edge = Object.keys(dist).reduce((m, k) => (dist[k] < dist[m] ? k : m), 'left');
-  const M = 14;   // 整张纸完全在屏幕外，抽的时候才会「露出来」
-  const cx = p.x + Math.round(p.w / 2 - NOTE_W / 2);
-  const cy = p.y + Math.round(p.h / 2 - NOTE_H / 2);
-
-  if (edge === 'right') return { x: a.x + a.width + M, y: cy };
-  if (edge === 'left') return { x: a.x - NOTE_W - M, y: cy };
-  if (edge === 'bottom') return { x: cx, y: a.y + a.height + M };
-  return { x: cx, y: a.y - NOTE_H - M };
-}
-
-/* 被拎在手里时的位置：始终贴在机器人的同一侧，间距恒定 */
-function heldSpot(p, side) {
-  return {
-    x: side === 'left' ? p.x - NOTE_W - NOTE_GAP : p.x + p.w + NOTE_GAP,
-    y: p.y + Math.round((p.h - NOTE_H) / 2)
-  };
+  const M = 14;
+  const noteX = side === 'right' ? a.x + a.width + M : a.x - NOTE_W - M;
+  const noteY = Math.min(
+    Math.max(p.y + Math.round((p.h - NOTE_H) / 2), a.y + 6),
+    a.y + a.height - NOTE_H - 6
+  );
+  const petX = side === 'right' ? noteX - NOTE_GAP - p.w : noteX + NOTE_W + NOTE_GAP;
+  const petY = noteY + Math.round((NOTE_H - p.h) / 2);
+  return { noteX, noteY, petX, petY };
 }
 
 function fmtClock(ts) {
@@ -795,7 +776,10 @@ const easeInOut = (p) => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2)
 const lineOf = (r) => r.line || '到点啦，放这儿了';
 
 function placeNoteNow(r) {
-  const to = landSpot(noteSeq++);
+  const p = petRect();
+  const d = screen.getDisplayNearestPoint({ x: Math.round(p.x + p.w / 2), y: Math.round(p.y + p.h / 2) });
+  const side = p.x + p.w / 2 > d.workArea.x + d.workArea.width / 2 ? 'right' : 'left';
+  const to = landSpot(noteSeq++, side);
   send({ type: 'prepWalk' });   // 顺手把聊天/装扮面板收起来，别压着便签
   createNoteWin(r).then((w) => {
     if (!w || w.isDestroyed()) return;
@@ -867,25 +851,21 @@ async function abortCeremony(note, to, home, why) {
 
 async function runCeremony(r) {
   const p = petRect();
-  const to = landSpot(noteSeq++);
-  const note = await createNoteWin(r);
-  if (!note || note.isDestroyed()) return;
+  const d0 = screen.getDisplayNearestPoint({ x: Math.round(p.x + p.w / 2), y: Math.round(p.y + p.h / 2) });
+  const a = d0.workArea;
 
-  // 便签先藏在屏幕外，第一拍才被抽进来
-  const start = edgeSpot(p);
-  moveWindow(note, start.x, start.y, NOTE_W, NOTE_H);
-  if (process.env.WALK_SHOT) {
-    try { console.log('NOTE_START=x' + note.getBounds().x + ' w' + note.getBounds().width); } catch (e) {}
-  }
-  note.setOpacity(1);
-  note.showInactive();
+  // 纸从机器人偏的那一侧的边缘拉出来：机器人偏右 → 纸在右边，机器人站在纸的左边
+  const side = p.x + p.w / 2 > a.x + a.width / 2 ? 'right' : 'left';
+  const to = landSpot(noteSeq++, side);
+  const grab = grabSpot(side, p);
+
   const hidden = !win || win.isDestroyed() || !win.isVisible();
-  const dist = Math.hypot(to.petX - p.x, to.petY - p.y);
-
-  // 太近、用户正在拖、或者它被收起来了：不走路，直接把便签放好
-  if (hidden || followTimer || dist < 80 || notes.size > 4 || process.env.PET_NO_WALK) {
-    moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
-    note.setOpacity(1);
+  if (hidden || followTimer || notes.size > 4 || process.env.PET_NO_WALK) {
+    const only = await createNoteWin(r);
+    if (!only || only.isDestroyed()) return;
+    moveWindow(only, to.noteX, to.noteY, NOTE_W, NOTE_H);
+    only.setOpacity(1);
+    only.showInactive();
     if (!hidden) send({ type: 'say', text: lineOf(r), ms: 7000 });
     return;
   }
@@ -893,166 +873,156 @@ async function runCeremony(r) {
   ceremonyAbort = '';
   send({ type: 'prepWalk' });
   await waitMs(120);
-
-  // 便签窗是新窗口，默认压在桌宠上面；把桌宠提上来，气泡才不会被纸盖住
   if (win && !win.isDestroyed()) win.moveTop();
 
-  /* ① 一顿一顿地把它从边缘拽出来 */
-  const held = heldSpot(p, to.side);
-  send({ type: 'mood', name: 'strain' });
-  send({ type: 'pull', dir: to.side === 'left' ? 'left' : 'right' });
+  let note = null;
 
+  const placePet = (px, py) => {
+    if (win && !win.isDestroyed()) moveWindow(win, px - PET_BOX.left, py - PET_BOX.top, WIN_W, WIN_H);
+  };
+  const noteAt = (px, py) => ({
+    x: side === 'right' ? px + p.w + NOTE_GAP : px - NOTE_W - NOTE_GAP,
+    y: py + (p.h - NOTE_H) / 2
+  });
+  const placeBoth = (px, py) => {
+    placePet(px, py);
+    if (!note || note.isDestroyed()) return;
+    const q = noteAt(px, py);
+    moveWindow(note, q.x, q.y, NOTE_W, NOTE_H);
+  };
+
+  // 一跳一跳地移动；placeFn 决定只动机器人还是连纸一起动
+  async function hop(placeFn, from, dest, hops) {
+    const dx = (dest.x - from.x) / hops;
+    const dy = (dest.y - from.y) / hops;
+    let cx = from.x;
+    let cy = from.y;
+    for (let i = 0; i < hops; i++) {
+      if (ceremonyAbort) return false;
+      const sx = cx;
+      const sy = cy;
+      await tween(60, (q) => {
+        if (ceremonyAbort) return;
+        placeFn(sx, sy + 4 * q);
+      });
+      if (ceremonyAbort) return false;
+
+      send({ type: 'hop' });
+      const tx = sx + dx;
+      const ty = sy + dy;
+      const sy0 = sy + 4;
+      await tween(400, (q) => {
+        if (ceremonyAbort) return;
+        placeFn(sx + (tx - sx) * q, sy0 + (ty - sy0) * q - Math.sin(q * Math.PI) * 30);
+      });
+      if (ceremonyAbort) return false;
+
+      cx = tx;
+      cy = ty;
+      placeFn(cx, cy);
+      await waitMs(120);
+    }
+    return true;
+  }
+
+  // ① 先站到纸的内侧（默认在右下角的话，原地就是对的）
+  const approach = Math.hypot(grab.petX - p.x, grab.petY - p.y);
+  if (approach > 16) {
+    const n = Math.max(2, Math.min(3, Math.round(approach / 220)));
+    const ok = await hop(placePet, { x: p.x, y: p.y }, { x: grab.petX, y: grab.petY }, n);
+    if (!ok) return walkHome(p);
+  }
+
+  // ② 纸整张建在屏幕外，从这一刻起和机器人刚性相连
+  note = await createNoteWin(r);
+  if (!note || note.isDestroyed()) return walkHome(p);
+  moveWindow(note, grab.noteX, grab.noteY, NOTE_W, NOTE_H);
+  note.setOpacity(1);
+  note.showInactive();
+  if (win && !win.isDestroyed()) win.moveTop();
+  if (process.env.WALK_SHOT) {
+    try { console.log('NOTE_START=x' + note.getBounds().x + ' w' + note.getBounds().width); } catch (e) {}
+  }
+
+  send({ type: 'mood', name: 'strain' });
+  send({ type: 'pull', dir: side === 'right' ? 'left' : 'right' });
+
+  // ③ 一段一段往外拽：机器人朝屏幕中心退，纸被拉着从边上露出来
+  const SLIP = 7;
   const TUGS = 3;
-  let px = start.x;
-  let py = start.y;
+  const dir = side === 'right' ? -1 : 1;
+  const targetNoteX = side === 'right' ? a.x + a.width - NOTE_W - 6 : a.x + 6;
+  const total = Math.abs(grab.noteX - targetNoteX);
+  const chunk = (total + SLIP * (TUGS - 1)) / TUGS;
+
+  let cx = grab.petX;
+  let cy = grab.petY;
 
   for (let i = 0; i < TUGS; i++) {
     if (ceremonyAbort) break;
-    const tx = start.x + (held.x - start.x) * ((i + 1) / TUGS);
-    const ty = start.y + (held.y - start.y) * ((i + 1) / TUGS);
-    const fromX = px;
-    const fromY = py;
-
-    // 一拽：快出慢收，带一点上提
+    const from = cx;
     await tween(200, (q) => {
       if (ceremonyAbort) return;
       const e = 1 - Math.pow(1 - q, 2);
-      moveWindow(
-        note,
-        fromX + (tx - fromX) * e,
-        fromY + (ty - fromY) * e - Math.sin(q * Math.PI) * 7,
-        NOTE_W,
-        NOTE_H
-      );
+      placeBoth(from + dir * chunk * e, cy);
     });
-    px = tx;
-    py = ty;
+    if (ceremonyAbort) break;
+    cx = from + dir * chunk;
+
     if (process.env.WALK_SHOT) {
       try { console.log('TUG_DONE=' + i + ' x=' + note.getBounds().x); } catch (e) {}
     }
 
-    // 松一点往回收，下一把才拽得动
+    // 松一点往回滑，显得费劲
     if (i < TUGS - 1) {
-      const back = 7;
+      const f2 = cx;
       await tween(100, (q) => {
         if (ceremonyAbort) return;
-        moveWindow(note, px - back * q, py, NOTE_W, NOTE_H);
+        placeBoth(f2 - dir * SLIP * q, cy);
       });
-      px -= back;
+      if (ceremonyAbort) break;
+      cx = f2 - dir * SLIP;
       await waitMs(80);
     }
   }
   if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
 
-  // 最后稳稳落到手里
-  await tween(180, (q) => {
+  // 最后对齐到「整张都露出来」
+  const finalPetX = side === 'right'
+    ? targetNoteX - NOTE_GAP - p.w
+    : targetNoteX + NOTE_W + NOTE_GAP;
+  await tween(160, (q) => {
     if (ceremonyAbort) return;
-    moveWindow(note, px + (held.x - px) * q, py + (held.y - py) * q, NOTE_W, NOTE_H);
+    placeBoth(cx + (finalPetX - cx) * q, cy);
   });
-  px = held.x;
-  py = held.y;
+  cx = finalPetX;
+  placeBoth(cx, cy);
+
   if (process.env.WALK_SHOT) {
     try {
-      const a = screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
       console.log('PULL_DONE=' + JSON.stringify({
-        start: { x: start.x, y: start.y },
-        held: { x: held.x, y: held.y },
+        note: note.getBounds(),
+        pet: petRect(),
         workArea: { left: a.x, right: a.x + a.width },
-        fullyVisible: held.x >= a.x && held.x + NOTE_W <= a.x + a.width,
-        startHidden: start.x >= a.x + a.width || start.x + NOTE_W <= a.x
+        fullyVisible: note.getBounds().x >= a.x && note.getBounds().x + NOTE_W <= a.x + a.width
       }));
     } catch (e) {}
   }
 
-  // 完整露出来，停半秒，喘口气
+  // 完整露出来，停半秒，劲一松
   await waitMs(500);
   send({ type: 'pull', dir: '' });
   send({ type: 'mood', name: '' });
   await waitMs(140);
-  send({ type: 'hop' });
 
-  /* ② 拖：一下一下跳过去。横向只在空中走，落地有停顿——这样才像跳，
-        不然就是「一边平移一边上下浮」 */
+  // ④ 一起跳到屏幕正中
+  const dist = Math.hypot(to.petX - cx, to.petY - cy);
   const hops = Math.max(3, Math.min(5, Math.round(dist / 200)));
-  const AIR = 400;      // 腾空
-  const LAND = 120;     // 落地停顿
-  const CROUCH = 60;    // 起跳前压一下
-  const LIFT = 30;      // 跳多高
+  const okCarry = await hop(placeBoth, { x: cx, y: cy }, { x: to.petX, y: to.petY }, hops);
+  if (!okCarry) return abortCeremony(note, to, p, ceremonyAbort);
+  placeBoth(to.petX, to.petY);
 
-  const placePet = (px, py) => {
-    if (win && !win.isDestroyed()) {
-      moveWindow(win, px - PET_BOX.left, py - PET_BOX.top, WIN_W, WIN_H);
-    }
-  };
-
-  const place = (px, py) => {
-    placePet(px, py);
-    if (note && !note.isDestroyed()) {
-      moveWindow(
-        note,
-        to.side === 'left' ? px - NOTE_W - NOTE_GAP : px + p.w + NOTE_GAP,
-        py + (p.h - NOTE_H) / 2,
-        NOTE_W,
-        NOTE_H
-      );
-    }
-  };
-
-  const dx = (to.petX - p.x) / hops;
-  const dy = (to.petY - p.y) / hops;
-  let curX = p.x;
-  let curY = p.y;
-  let midLogged = false;
-
-  for (let i = 0; i < hops; i++) {
-    if (ceremonyAbort) break;
-
-    // 压一下（蹲）
-    const sx = curX;
-    const sy = curY;
-    await tween(CROUCH, (q) => {
-      if (ceremonyAbort) return;
-      place(sx, sy + 4 * q);
-    });
-    if (ceremonyAbort) break;
-
-    // 腾空：横向匀速，纵向正弦
-    send({ type: 'hop' });
-    const tx = sx + dx;
-    const ty = sy + dy;
-    const sy0 = sy + 4;          // 接上蹲下去的那 4px，别在起跳瞬间闪一下
-    await tween(AIR, (q) => {
-      if (ceremonyAbort) return;
-      const px = sx + (tx - sx) * q;
-      const py = sy0 + (ty - sy0) * q - Math.sin(q * Math.PI) * LIFT;
-      place(px, py);
-
-      if (process.env.WALK_SHOT && !midLogged && i >= hops - 2 && q > 0.5) {
-        midLogged = true;
-        try {
-          console.log('WALK_MID=' + JSON.stringify({
-            win: win.getBounds(),
-            note: note.getBounds(),
-            side: to.side
-          }));
-          if (process.env.WALK_NOTE_SHOT) {
-            note.capturePage().then((img) => fs.writeFileSync(process.env.WALK_NOTE_SHOT, img.toPNG())).catch(() => {});
-          }
-        } catch (e) {}
-      }
-    });
-    if (ceremonyAbort) break;
-
-    curX = tx;
-    curY = ty;
-    place(curX, curY);
-    await waitMs(LAND);
-  }
-
-  if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
-  place(to.petX, to.petY);
-
-  /* 到地方了，原地多蹦几下 */
+  // ⑤ 原地多蹦几下
   for (let i = 0; i < 3; i++) {
     if (ceremonyAbort) break;
     send({ type: 'hop' });
@@ -1065,24 +1035,21 @@ async function runCeremony(r) {
   }
   if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
 
-  /* ③ 放：轻轻沉一下再摆正 */
-  if (note && !note.isDestroyed()) {
-    await tween(160, (q) => {
-      if (ceremonyAbort) return;
-      moveWindow(note, to.noteX, to.noteY + Math.sin(q * Math.PI) * 5, NOTE_W, NOTE_H);
-    });
-    if (!ceremonyAbort) moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
-  }
+  // ⑥ 放纸：轻轻沉一下
+  await tween(160, (q) => {
+    if (ceremonyAbort) return;
+    moveWindow(note, to.noteX, to.noteY + Math.sin(q * Math.PI) * 5, NOTE_W, NOTE_H);
+  });
+  if (!ceremonyAbort) moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
 
   if (win && !win.isDestroyed()) win.moveTop();
-  // 便签在左边就把气泡翻到右边
   if (to.side === 'left') send({ type: 'bubbleSide', dir: 'right' });
   send({ type: 'say', text: lineOf(r), ms: 7000 });
   send({ type: 'hop' });
 
   await waitMs(1600);
 
-  /* ④ 自己跳回去，便签留在中心；全程不写 pet-window.json */
+  // ⑦ 自己跳回去，纸留在中心；全程不写 pet-window.json
   await walkHome(p);
   send({ type: 'bubbleSide', dir: '' });
 }
