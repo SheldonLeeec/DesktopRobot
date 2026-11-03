@@ -74,6 +74,19 @@ function bottomReserve(d) {
   return 0; // workArea 已包含系统保留区域，不再猜测任务栏高度
 }
 
+/* 这台机器 1.5 缩放下，BrowserWindow.setPosition 会把窗口宽高各撑大 1px；
+   逐帧移动几百次就会明显变形（实测 260 宽被撑到 461）。
+   所以移动一律用带尺寸的 setBounds。 */
+function moveWindow(w, x, y, width, height) {
+  if (!w || w.isDestroyed()) return;
+  w.setBounds({
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height)
+  });
+}
+
 /* 换显示器 / 分辨率变了以后，别让它停在屏幕外面找不着 */
 function clampToScreen(x, y) {
   const center = { x: Math.round(x + (PET_BOX.left + PET_BOX.right) / 2), y: Math.round(y + (PET_BOX.top + PET_BOX.bottom) / 2) };
@@ -786,7 +799,7 @@ function placeNoteNow(r) {
   send({ type: 'prepWalk' });   // 顺手把聊天/装扮面板收起来，别压着便签
   createNoteWin(r).then((w) => {
     if (!w || w.isDestroyed()) return;
-    w.setPosition(to.noteX, to.noteY);
+    moveWindow(w, to.noteX, to.noteY, NOTE_W, NOTE_H);
     w.setOpacity(1);
     w.showInactive();
     send({ type: 'say', text: lineOf(r), ms: 7000 });
@@ -806,18 +819,21 @@ async function walkHome(from) {
     if (!win || win.isDestroyed() || followTimer) return;   // 用户抓住了它，让位
     const e = easeInOut(q);
     const lift = Math.abs(Math.sin(q * Math.PI * 2)) * 10;
-    win.setPosition(
-      Math.round(cur.x + (from.x - cur.x) * e - PET_BOX.left),
-      Math.round(cur.y + (from.y - cur.y) * e - lift - PET_BOX.top)
+    moveWindow(
+      win,
+      cur.x + (from.x - cur.x) * e - PET_BOX.left,
+      cur.y + (from.y - cur.y) * e - lift - PET_BOX.top,
+      WIN_W,
+      WIN_H
     );
   });
-  if (!followTimer) win.setPosition(from.x - PET_BOX.left, from.y - PET_BOX.top);
+  if (!followTimer) moveWindow(win, from.x - PET_BOX.left, from.y - PET_BOX.top, WIN_W, WIN_H);
 }
 
 async function abortCeremony(note, to, home, why) {
   // 用户抓着便签：别把纸抢回去；否则把它放到该在的位置
   if (why !== 'note' && note && !note.isDestroyed()) {
-    note.setPosition(to.noteX, to.noteY);
+    moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
     note.setOpacity(1);
   }
   await walkHome(home);
@@ -831,16 +847,15 @@ async function runCeremony(r) {
 
   // 便签先藏在屏幕外，第一拍才被抽进来
   const start = edgeSpot(p);
-  note.setPosition(start.x, start.y);
+  moveWindow(note, start.x, start.y, NOTE_W, NOTE_H);
   note.setOpacity(1);
   note.showInactive();
-
   const hidden = !win || win.isDestroyed() || !win.isVisible();
   const dist = Math.hypot(to.petX - p.x, to.petY - p.y);
 
   // 太近、用户正在拖、或者它被收起来了：不走路，直接把便签放好
   if (hidden || followTimer || dist < 80 || notes.size > 4 || process.env.PET_NO_WALK) {
-    note.setPosition(to.noteX, to.noteY);
+    moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
     note.setOpacity(1);
     if (!hidden) send({ type: 'say', text: lineOf(r), ms: 7000 });
     return;
@@ -853,62 +868,105 @@ async function runCeremony(r) {
 
   /* ① 抽：从屏幕外滑到手里，顺便从头顶绕过去 */
   const held = heldSpot(p, to.side);
-  await tween(280, (q) => {
+  await tween(340, (q) => {
     if (ceremonyAbort) return;
     const e = 1 - Math.pow(1 - q, 3);
     if (note && !note.isDestroyed()) {
-      note.setPosition(
-        Math.round(start.x + (held.x - start.x) * e),
-        Math.round(start.y + (held.y - start.y) * e - Math.sin(q * Math.PI) * 26)
+      moveWindow(
+        note,
+        start.x + (held.x - start.x) * e,
+        start.y + (held.y - start.y) * e - Math.sin(q * Math.PI) * 26,
+        NOTE_W,
+        NOTE_H
       );
     }
   });
   if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
 
-  /* ② 拖：一跳一跳去屏幕中心，便签钉在同一侧，间距不变 */
-  const hops = Math.max(2, Math.min(4, Math.round(dist / 220)));
-  const ms = Math.min(1600, Math.max(650, hops * 240));
-  let midLogged = false;
-  await tween(ms, (q) => {
-    if (ceremonyAbort) return;
-    const e = easeInOut(q);
-    const lift = Math.abs(Math.sin(q * Math.PI * hops)) * 18;
-    const px = p.x + (to.petX - p.x) * e;
-    const py = p.y + (to.petY - p.y) * e - lift;
+  /* ② 拖：一下一下跳过去。横向只在空中走，落地有停顿——这样才像跳，
+        不然就是「一边平移一边上下浮」 */
+  const hops = Math.max(3, Math.min(5, Math.round(dist / 200)));
+  const AIR = 400;      // 腾空
+  const LAND = 120;     // 落地停顿
+  const CROUCH = 60;    // 起跳前压一下
+  const LIFT = 30;      // 跳多高
 
+  const place = (px, py) => {
     if (win && !win.isDestroyed()) {
-      win.setPosition(Math.round(px - PET_BOX.left), Math.round(py - PET_BOX.top));
+      moveWindow(win, px - PET_BOX.left, py - PET_BOX.top, WIN_W, WIN_H);
     }
     if (note && !note.isDestroyed()) {
-      note.setPosition(
-        Math.round(to.side === 'left' ? px - NOTE_W - NOTE_GAP : px + p.w + NOTE_GAP),
-        Math.round(py + (p.h - NOTE_H) / 2)
+      moveWindow(
+        note,
+        to.side === 'left' ? px - NOTE_W - NOTE_GAP : px + p.w + NOTE_GAP,
+        py + (p.h - NOTE_H) / 2,
+        NOTE_W,
+        NOTE_H
       );
     }
+  };
 
-    if (process.env.WALK_SHOT && !midLogged && q > 0.45) {
-      midLogged = true;
-      try {
-        console.log('WALK_MID=' + JSON.stringify({
-          win: win.getBounds(),
-          note: note.getBounds(),
-          side: to.side
-        }));
-        if (process.env.WALK_NOTE_SHOT) {
-          note.capturePage().then((img) => fs.writeFileSync(process.env.WALK_NOTE_SHOT, img.toPNG())).catch(() => {});
-        }
-      } catch (e) {}
-    }
-  });
+  const dx = (to.petX - p.x) / hops;
+  const dy = (to.petY - p.y) / hops;
+  let curX = p.x;
+  let curY = p.y;
+  let midLogged = false;
+
+  for (let i = 0; i < hops; i++) {
+    if (ceremonyAbort) break;
+
+    // 压一下（蹲）
+    const sx = curX;
+    const sy = curY;
+    await tween(CROUCH, (q) => {
+      if (ceremonyAbort) return;
+      place(sx, sy + 4 * q);
+    });
+    if (ceremonyAbort) break;
+
+    // 腾空：横向匀速，纵向正弦
+    send({ type: 'hop' });
+    const tx = sx + dx;
+    const ty = sy + dy;
+    const sy0 = sy + 4;          // 接上蹲下去的那 4px，别在起跳瞬间闪一下
+    await tween(AIR, (q) => {
+      if (ceremonyAbort) return;
+      const px = sx + (tx - sx) * q;
+      const py = sy0 + (ty - sy0) * q - Math.sin(q * Math.PI) * LIFT;
+      place(px, py);
+
+      if (process.env.WALK_SHOT && !midLogged && i >= hops - 2 && q > 0.5) {
+        midLogged = true;
+        try {
+          console.log('WALK_MID=' + JSON.stringify({
+            win: win.getBounds(),
+            note: note.getBounds(),
+            side: to.side
+          }));
+          if (process.env.WALK_NOTE_SHOT) {
+            note.capturePage().then((img) => fs.writeFileSync(process.env.WALK_NOTE_SHOT, img.toPNG())).catch(() => {});
+          }
+        } catch (e) {}
+      }
+    });
+    if (ceremonyAbort) break;
+
+    curX = tx;
+    curY = ty;
+    place(curX, curY);
+    await waitMs(LAND);
+  }
+
   if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
+  place(to.petX, to.petY);
 
   /* ③ 放：轻轻沉一下再摆正 */
   if (note && !note.isDestroyed()) {
     await tween(160, (q) => {
       if (ceremonyAbort) return;
-      note.setPosition(to.noteX, Math.round(to.noteY + Math.sin(q * Math.PI) * 5));
+      moveWindow(note, to.noteX, to.noteY + Math.sin(q * Math.PI) * 5, NOTE_W, NOTE_H);
     });
-    if (!ceremonyAbort) note.setPosition(to.noteX, to.noteY);
+    if (!ceremonyAbort) moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
   }
 
   send({ type: 'say', text: lineOf(r), ms: 7000 });
@@ -1055,6 +1113,7 @@ ipcMain.on('pet:setInteractive', (e, on) => {
 let followTimer = null;
 let followTarget = null;
 let followOffset = null;
+let followSize = null;
 let sideTick = 0;
 
 function startFollow(target) {
@@ -1063,6 +1122,12 @@ function startFollow(target) {
   const p = screen.getCursorScreenPoint();
   followTarget = target;
   followOffset = { x: p.x - b.x, y: p.y - b.y };
+  // 拖动同样用固定尺寸，别让 setPosition 一点点把窗口撑大
+  followSize = target === win
+    ? { w: WIN_W, h: WIN_H }
+    : [...notes.values()].includes(target)
+      ? { w: NOTE_W, h: NOTE_H }
+      : { w: b.width, h: b.height };
   if (followTimer) clearInterval(followTimer);
   followTimer = setInterval(() => {
     if (!followTarget || followOffset == null || followTarget.isDestroyed()) return;
@@ -1074,12 +1139,12 @@ function startFollow(target) {
     // 否则窗口会带着机器人一起跑到屏幕外，松手再被夹回来——看起来就是「弹」一下
     if (followTarget === win) {
       const p = clampToScreen(nx, ny);
-      followTarget.setPosition(p.x, p.y);
+      moveWindow(followTarget, p.x, p.y, followSize.w, followSize.h);
       // 拖到屏幕左缘时要及时把气泡翻到右边，否则会被屏幕切掉；
       // 每 8 帧（约 64ms）算一次，够跟手也不至于刷爆 IPC
       if (++sideTick % 8 === 0) tellSide();
     } else {
-      followTarget.setPosition(nx, ny);
+      moveWindow(followTarget, nx, ny, followSize.w, followSize.h);
     }
   }, 8);
 }
@@ -1088,6 +1153,7 @@ function stopFollow() {
   if (followTimer) { clearInterval(followTimer); followTimer = null; }
   followTarget = null;
   followOffset = null;
+  followSize = null;
 }
 
 ipcMain.on('pet:dragStart', (e) => {
