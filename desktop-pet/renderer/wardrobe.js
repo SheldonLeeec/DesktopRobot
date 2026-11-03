@@ -87,7 +87,7 @@
     panel = document.createElement('div');
     panel.className = 'qc-wd2';
     panel.innerHTML =
-      '<div class="qc-wd2-hd"><span>装扮</span><span class="grow"></span>' +
+      '<div class="qc-wd2-hd"><span class="title">今日穿搭<span class="subtitle">点一下换装，自动保存</span></span><span class="grow"></span>' +
       '<span class="qc-bot qc-wd2-prev" data-state="idle"></span>' +
       '<button data-x="1" title="关闭">×</button></div>' +
       '<div class="qc-wd2-body"></div>';

@@ -7,9 +7,19 @@
  *   - 空白处点击穿透（不然会挡住底下所有窗口）
  * 业务逻辑一律不写在这里。
  * ============================================================ */
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { parseReminder } = require('./reminder-parse');
+
+/* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
+if (process.env.PET_TMP_PROFILE) {
+  try {
+    const dir = path.join(require('os').tmpdir(), 'quizcopilot-' + process.env.PET_TMP_PROFILE);
+    fs.mkdirSync(dir, { recursive: true });
+    app.setPath('userData', dir);
+  } catch (e) {}
+}
 
 /* 窗口比机器人本身大一圈：左右两侧都要能放下气泡（气泡最宽 240 + 间距 54）。
    机器人钉在窗口中偏右的位置，靠屏幕左缘时气泡翻到右边也不会被裁 */
@@ -25,6 +35,7 @@ const CSS_BOT_H = 52;
 let win = null;
 let tray = null;
 let pomoWin = null;      // 番茄钟窗口
+let todoWin = null;      // 待办与提醒窗口
 let state = { x: null, y: null };
 
 const stateFile = () => path.join(app.getPath('userData'), 'pet-window.json');
@@ -58,15 +69,14 @@ const PET_BOX = {
   bottom: Math.round((CSS_BOT_Y + CSS_BOT_H) * ZOOM)
 };
 
-/* 任务栏自动隐藏时 workArea 和 bounds 一样高，等于没给任务栏留位置，
-   这时候自己补一段，否则机器人会被弹出来的任务栏盖住 */
+/* 直接尊重系统工作区，不猜测自动隐藏任务栏的高度。 */
 function bottomReserve(d) {
-  return d.workArea.height >= d.bounds.height ? 52 : 0;
+  return 0; // workArea 已包含系统保留区域，不再猜测任务栏高度
 }
 
 /* 换显示器 / 分辨率变了以后，别让它停在屏幕外面找不着 */
 function clampToScreen(x, y) {
-  const center = { x: Math.round(x + WIN_W / 2), y: Math.round(y + WIN_H / 2) };
+  const center = { x: Math.round(x + (PET_BOX.left + PET_BOX.right) / 2), y: Math.round(y + (PET_BOX.top + PET_BOX.bottom) / 2) };
   const d = screen.getDisplayNearestPoint(center);
   const a = d.workArea;
   const M = 2;                 // 贴边留一点点缝，别和屏幕边框糊在一起
@@ -101,7 +111,8 @@ function tellSide(force) {
 
 function createWindow() {
   readState();
-  const pos = (state.x == null) ? defaultPos() : clampToScreen(state.x, state.y);
+  const pos = clampToScreen(...(Number.isFinite(state.x) && Number.isFinite(state.y)
+    ? [state.x, state.y] : Object.values(defaultPos())));
   state = pos;
 
   win = new BrowserWindow({
@@ -175,6 +186,53 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
+
+// One owner for timer, tasks and history; windows only render snapshots.
+const { FocusEngine } = require('./focus-engine');
+let focusEngine = null;
+function saveFocus() {
+  const target = path.join(app.getPath('userData'), 'focus-state.json');
+  fs.writeFileSync(target + '.tmp', JSON.stringify(focusEngine.data));
+  fs.renameSync(target + '.tmp', target);
+}
+function broadcastFocus() {
+  const data = focusEngine.snapshot();
+  if (tray) tray.setContextMenu(Menu.buildFromTemplate(menuTemplate(true)));
+  for (const w of [win, pomoWin, todoWin]) if(w && !w.isDestroyed()) w.webContents.send('focus:state', data);
+}
+ipcMain.handle('focus:command', (e, action, arg) => {
+  if (![win, pomoWin, todoWin].some(w => w && e.sender === w.webContents)) throw Error('窗口不可用');
+  const result = focusEngine.command(action, arg);
+  saveFocus(); broadcastFocus(); return result;
+});
+function initFocus() {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'focus-state.json'), 'utf8')); } catch (_) {}
+  focusEngine = new FocusEngine(saved);
+  let remindReady = false;
+  setTimeout(() => { remindReady = true; }, 1600);   // 等窗口加载好再补发，不然没人说话
+  setInterval(() => {
+    if (focusEngine.tick()) {
+      saveFocus(); broadcastFocus();
+      const n = focusEngine.data.notice;
+      const notice = new Notification({ title: n.kind === 'focus' ? '专注完成，辛苦了' : '休息结束', body: n.kind === 'focus' ? '站起来活动一下，下一轮由你开始。' : '准备好了，再开始下一轮专注。' });
+      notice.on('click', openPomo); notice.show();
+    }
+    if (remindReady) {
+      const due = focusEngine.dueReminders();
+      if (due.length) {
+        saveFocus(); broadcastFocus();
+        due.forEach(fireReminder);
+      }
+    }
+    if (tray) {
+      const p = focusEngine.data.current;
+      const seconds = Math.ceil(focusEngine.remaining()/1000);
+      tray.setToolTip(p ? `${p.paused?'已暂停':p.kind==='focus'?'专注':'休息'} · ${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}` : 'QuizCopilot 桌宠');
+    }
+  }, 1000);
+}
+
 /* ---------------- 托盘 ---------------- */
 
 function send(cmd) {
@@ -199,11 +257,14 @@ function quickPomoSubmenu() {
 
 function menuTemplate(forTray) {
   const items = [
+    { label: '待办与提醒', click: openTodo },
     { label: '番茄钟面板', click: openPomo },
+    ...(focusEngine?.data.current ? [{ label: focusEngine.data.current.paused ? '继续计时' : '暂停计时', click: () => { focusEngine.command(focusEngine.data.current?.paused ? 'resume' : 'pause'); saveFocus(); broadcastFocus(); } }] : []),
     { label: '装扮…', click: () => send({ type: 'wardrobe' }) },
     { label: '回到右下角', click: recenter },
     { type: 'separator' },
-    { label: '设置…', click: openSettings }
+    { label: '设置…', click: openSettings },
+    { label: '重启桌宠', click: () => { app.relaunch(); app.quit(); } }
   ];
 
   // 快速开始和显隐只放在托盘：菜单短一点，少点误触
@@ -243,7 +304,8 @@ function toggleWin() {
 
 function recenter() {
   if (!win) return;
-  const p = defaultPos();
+  const initial = defaultPos();
+  const p = clampToScreen(initial.x, initial.y);
   win.setBounds({ x: p.x, y: p.y, width: WIN_W, height: WIN_H });
   state = p;
   writeState();
@@ -305,7 +367,43 @@ function saveConfig(next) {
   }
 }
 
+/* 聊天里说「明天九点提醒我交报告」——本地解析，不花一次模型调用。
+   只认带提醒意图的句子；「你还记得我吗」这种解析不出时间，照常交给模型。 */
+const REMIND_INTENT = /提醒|记得|别忘了|别忘记|叫我|喊我|闹钟|到点/;
+
+function tryCreateReminder(text) {
+  if (typeof text !== 'string' || !REMIND_INTENT.test(text)) return null;
+  if (!focusEngine) return null;
+
+  const p = parseReminder(text, Date.now());
+  if (!p.ok) {
+    if (p.reason === 'past') {
+      return { ok: true, reminder: false, text: `${p.whenText} 已经过了，要换个时间吗？` };
+    }
+    return null;   // 没时间：让模型正常接话
+  }
+
+  try {
+    focusEngine.command('reminderAdd', { title: p.title, dueAt: p.dueAt });
+    saveFocus();
+    broadcastFocus();
+    return {
+      ok: true,
+      reminder: true,
+      text: `好，${p.whenText} 提醒你「${p.title}」。到点我走过去给你留张便签。`
+    };
+  } catch (err) {
+    return { ok: true, reminder: false, text: String((err && err.message) || err).slice(0, 80) };
+  }
+}
+
 ipcMain.handle('chat:send', async (e, messages) => {
+  const last = Array.isArray(messages)
+    ? [...messages].reverse().find((m) => m && m.role === 'user')
+    : null;
+  const hit = tryCreateReminder(last && last.content);
+  if (hit) return hit;
+
   const cfg = loadConfig();
   if (!cfg.apiKey) return { ok: false, error: 'no-key' };
 
@@ -315,13 +413,14 @@ ipcMain.handle('chat:send', async (e, messages) => {
   try {
     const res = await fetch(url, {
       method: 'POST',
+      signal: AbortSignal.timeout(60000),
       headers: {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + cfg.apiKey
       },
       body: JSON.stringify({
         model: cfg.model,
-        temperature: Number(cfg.temperature) || 0.7,
+        temperature: Number.isFinite(Number(cfg.temperature)) ? Number(cfg.temperature) : 0.7,
         messages: Array.isArray(messages) ? messages : []
       })
     });
@@ -360,8 +459,8 @@ function openSettings() {
   }
 
   settingsWin = new BrowserWindow({
-    width: 460,
-    height: 420,
+    width: 480,
+    height: 470,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -437,6 +536,379 @@ function closePomo() {
   pomoWin = null;
 }
 
+/* ---------------- 待办与提醒窗口 ---------------- */
+
+function openTodo() {
+  if (todoWin && !todoWin.isDestroyed()) {
+    if (todoWin.isMinimized()) todoWin.restore();
+    todoWin.show();
+    todoWin.focus();
+    return;
+  }
+
+  const a = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const W = 420;
+  const H = Math.min(566, a.height - 60);
+
+  todoWin = new BrowserWindow({
+    width: W,
+    height: H,
+    x: Math.round(a.x + a.width - W - 24),
+    y: Math.round(a.y + 24),
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  todoWin.setAlwaysOnTop(true);
+  todoWin.setMenuBarVisibility(false);
+  todoWin.loadFile(path.join(__dirname, 'renderer', 'todo.html'));
+
+  todoWin.once('ready-to-show', () => todoWin.show());
+  todoWin.on('closed', () => { todoWin = null; });
+}
+
+function closeTodo() {
+  if (todoWin && !todoWin.isDestroyed()) todoWin.close();
+  todoWin = null;
+}
+
+ipcMain.on('todo:open', () => openTodo());
+ipcMain.on('todo:close', () => closeTodo());
+ipcMain.on('todo:dragStart', () => startFollow(todoWin));
+ipcMain.on('todo:dragEnd', () => stopFollow());
+
+/* ---------------- 提醒触发与桌面便签 ---------------- */
+
+const NOTE_W = 260;
+const NOTE_H = 172;
+const NOTE_GAP = 18;
+const notes = new Map();          // reminderId -> BrowserWindow
+let noteSeq = 0;
+
+function petRect() {
+  if (win && !win.isDestroyed()) {
+    const b = win.getBounds();
+    return {
+      x: b.x + PET_BOX.left,
+      y: b.y + PET_BOX.top,
+      w: PET_BOX.right - PET_BOX.left,
+      h: PET_BOX.bottom - PET_BOX.top
+    };
+  }
+  const a = screen.getPrimaryDisplay().workArea;
+  return { x: a.x + a.width - 120, y: a.y + a.height - 120, w: 75, h: 78 };
+}
+
+function clampBox(x, y, w, h) {
+  const d = screen.getDisplayNearestPoint({ x: Math.round(x + w / 2), y: Math.round(y + h / 2) });
+  const a = d.workArea;
+  const M = 6;
+  return {
+    x: Math.min(Math.max(x, a.x + M), a.x + a.width - w - M),
+    y: Math.min(Math.max(y, a.y + M), a.y + a.height - h - M)
+  };
+}
+
+/* 便签落点：屏幕中间偏上，机器人站在便签左边 */
+function landSpot(seq) {
+  const p = petRect();
+  const d = screen.getDisplayNearestPoint({ x: Math.round(p.x + p.w / 2), y: Math.round(p.y + p.h / 2) });
+  const a = d.workArea;
+  const off = (seq % 3) * 26;
+  let nx = Math.round(a.x + a.width / 2 - NOTE_W / 2) + off;
+  let ny = Math.round(a.y + a.height * 0.42 - NOTE_H / 2) + off;
+  const c = clampBox(nx, ny, NOTE_W, NOTE_H);
+  nx = c.x;
+  ny = c.y;
+
+  // 机器人站便签左边；屏幕窄的时候别把它顶出画面
+  const petX = Math.min(Math.max(nx - NOTE_GAP - p.w, a.x + 6), a.x + a.width - p.w - 6);
+  const petY = Math.min(Math.max(ny + Math.round(NOTE_H / 2 - p.h / 2), a.y + 6), a.y + a.height - p.h - 6);
+
+  return { noteX: nx, noteY: ny, petX, petY };
+}
+
+function fmtClock(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (d.toDateString() === now.toDateString()) return '今天 ' + hm;
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
+function createNoteWin(r) {
+  return new Promise((resolve) => {
+    const old = notes.get(r.id);
+    if (old && !old.isDestroyed()) old.close();
+
+    const p = petRect();
+    const w = new BrowserWindow({
+      width: NOTE_W,
+      height: NOTE_H,
+      x: Math.round(p.x + NOTE_GAP),
+      y: Math.round(p.y),
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      hasShadow: false,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false
+      }
+    });
+
+    notes.set(r.id, w);
+
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve(w);
+    };
+
+    w.webContents.once('did-finish-load', () => {
+      try {
+        w.webContents.send('note:data', {
+          id: r.id,
+          title: r.title,
+          dueAt: r.dueAt,
+          late: r.late || 0,
+          missed: !!r.missed
+        });
+      } catch (e) {}
+      done();
+    });
+
+    w.on('closed', () => { notes.delete(r.id); });
+    w.loadFile(path.join(__dirname, 'renderer', 'note.html'));
+    setTimeout(done, 2500);   // 页面迟迟没加载完也别把队列卡死
+  });
+}
+
+function closeNote(id) {
+  const w = notes.get(id);
+  if (w && !w.isDestroyed()) w.close();
+  notes.delete(id);
+}
+
+function noteIdOf(sender) {
+  for (const [id, w] of notes) {
+    if (w && !w.isDestroyed() && w.webContents === sender) return id;
+  }
+  return null;
+}
+
+function waitMs(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function tween(ms, fn, step = 16) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const timer = setInterval(() => {
+      const p = Math.min(1, (Date.now() - t0) / ms);
+      try { fn(p); } catch (e) {}
+      if (p >= 1) {
+        clearInterval(timer);
+        resolve();
+      }
+    }, step);
+  });
+}
+
+const easeInOut = (p) => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
+
+function placeNoteNow(r) {
+  const to = landSpot(noteSeq++);
+  send({ type: 'prepWalk' });   // 顺手把聊天/装扮面板收起来，别压着便签
+  createNoteWin(r).then((w) => {
+    if (!w || w.isDestroyed()) return;
+    w.setPosition(to.noteX, to.noteY);
+    w.setOpacity(1);
+    w.showInactive();
+    send({ type: 'say', text: `${r.title}，到点啦`, ms: 7000 });
+  });
+}
+
+async function runCeremony(r) {
+  const p = petRect();
+  const to = landSpot(noteSeq++);
+  const note = await createNoteWin(r);
+  if (!note || note.isDestroyed()) return;
+
+  note.setPosition(Math.round(p.x + NOTE_GAP), Math.round(p.y));
+  note.setOpacity(0);
+  note.showInactive();
+
+  const hidden = !win || win.isDestroyed() || !win.isVisible();
+  const dist = Math.hypot(to.petX - p.x, to.petY - p.y);
+
+  // 太近、用户正在拖、或者它被收起来了：不走路，直接把便签放好
+  if (hidden || followTimer || dist < 80 || notes.size > 4 || process.env.PET_NO_WALK) {
+    note.setPosition(to.noteX, to.noteY);
+    note.setOpacity(1);
+    if (!hidden) send({ type: 'say', text: `${r.title}，到点啦`, ms: 7000 });
+    return;
+  }
+
+  send({ type: 'prepWalk' });
+  await waitMs(160);
+  send({ type: 'hop' });
+
+  const ms = Math.min(1500, Math.max(700, dist * 1.1));
+  await tween(ms, (q) => {
+    const e = easeInOut(q);
+    const lift = Math.abs(Math.sin(q * Math.PI * 3)) * 15;
+    const px = p.x + (to.petX - p.x) * e;
+    const py = p.y + (to.petY - p.y) * e - lift;
+    if (win && !win.isDestroyed()) {
+      win.setPosition(Math.round(px - PET_BOX.left), Math.round(py - PET_BOX.top));
+    }
+    if (note && !note.isDestroyed()) {
+      note.setPosition(
+        Math.round(p.x + NOTE_GAP + (to.noteX - p.x - NOTE_GAP) * e),
+        Math.round(p.y + (to.noteY - p.y) * e - lift * 0.8)
+      );
+    }
+  });
+
+  if (note && !note.isDestroyed()) {
+    note.setPosition(to.noteX, to.noteY);
+    note.setOpacity(1);
+  }
+  send({ type: 'say', text: `${r.title}，到点啦`, ms: 7000 });
+  send({ type: 'hop' });
+
+  await waitMs(1800);
+
+  // 自己走回去，便签留在原地；全程不写 pet-window.json
+  await tween(Math.round(ms * 0.85), (q) => {
+    const e = easeInOut(q);
+    const lift = Math.abs(Math.sin(q * Math.PI * 2)) * 10;
+    if (!win || win.isDestroyed()) return;
+    win.setPosition(
+      Math.round(to.petX + (p.x - to.petX) * e - 0 - PET_BOX.left),
+      Math.round(to.petY + (p.y - to.petY) * e - lift - PET_BOX.top)
+    );
+  });
+
+  if (win && !win.isDestroyed()) {
+    win.setPosition(p.x - PET_BOX.left, p.y - PET_BOX.top);
+  }
+}
+
+const walkQueue = [];
+let walking = false;
+
+function enqueueWalk(r) {
+  walkQueue.push(r);
+  if (!walking) pumpWalk();
+}
+
+async function pumpWalk() {
+  walking = true;
+  while (walkQueue.length) {
+    const r = walkQueue.shift();
+    try {
+      await runCeremony(r);
+    } catch (e) {
+      console.error('reminder walk failed', e);
+      placeNoteNow(r);
+    }
+    await waitMs(260);
+  }
+  walking = false;
+}
+
+/* 错过的攒一下再弹，别一次弹五条 */
+let missedBatch = [];
+let missedTimer = null;
+function queueMissed(r) {
+  missedBatch.push(r);
+  clearTimeout(missedTimer);
+  missedTimer = setTimeout(() => {
+    if (!missedBatch.length) return;
+    const body = missedBatch.length === 1
+      ? `${missedBatch[0].title} · 原定 ${fmtClock(missedBatch[0].dueAt)}`
+      : `有 ${missedBatch.length} 条提醒已经过了时间`;
+    const n = new Notification({ title: '错过的提醒', body });
+    n.on('click', () => openTodo());
+    n.show();
+    missedBatch = [];
+  }, 600);
+}
+
+function fireReminder(r) {
+  if (r.missed) {
+    queueMissed(r);
+    return;
+  }
+
+  const n = new Notification({
+    title: '提醒',
+    body: `${r.title} · ${fmtClock(r.dueAt)}`
+  });
+  n.on('click', () => openTodo());
+  n.show();
+
+  enqueueWalk(r);
+}
+
+ipcMain.on('note:done', (e, _id) => {
+  const id = noteIdOf(e.sender);
+  if (!id) return;
+  focusEngine.command('reminderDone', { id });
+  saveFocus();
+  broadcastFocus();
+  closeNote(id);
+});
+
+ipcMain.on('note:close', (e, _id) => {
+  const id = noteIdOf(e.sender);
+  if (!id) return;
+  focusEngine.command('reminderDismiss', { id });
+  saveFocus();
+  broadcastFocus();
+  closeNote(id);
+});
+
+ipcMain.on('note:snooze', (e, _id, min) => {
+  const id = noteIdOf(e.sender);
+  if (!id) return;
+  focusEngine.command('reminderSnooze', { id, min });
+  saveFocus();
+  broadcastFocus();
+  closeNote(id);
+});
+
+ipcMain.on('note:dragStart', (e) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (w && notes.get(noteIdOf(e.sender)) === w) startFollow(w);
+});
+
+ipcMain.on('note:dragEnd', () => stopFollow());
+
 /* ---------------- 渲染层通信 ---------------- */
 
 /* 记录当前的穿透状态：拖动时反复调用 setIgnoreMouseEvents 会让 Windows
@@ -494,6 +966,7 @@ function stopFollow() {
 
 ipcMain.on('pet:dragStart', (e) => {
   if (!win || e.sender !== win.webContents) return;
+  if (cancelTimer) { clearTimeout(cancelTimer); cancelTimer = null; }
   startFollow(win);
 });
 
@@ -502,7 +975,7 @@ ipcMain.on('pet:dragMove', () => {});   // 位置已由主进程接管
 /* 松手时贴边：离边缘 56px 以内就直接吸过去。
    拖到一半被打断时，也能靠这一下贴住 */
 function snapToEdges(p) {
-  const d = screen.getDisplayNearestPoint({ x: p.x + PET_BOX.left, y: p.y + PET_BOX.top });
+  const d = screen.getDisplayNearestPoint({ x: p.x + (PET_BOX.left + PET_BOX.right) / 2, y: p.y + (PET_BOX.top + PET_BOX.bottom) / 2 });
   const a = d.workArea;
   const S = 56;
   const bottomLimit = a.y + a.height - bottomReserve(d);
@@ -522,7 +995,7 @@ function finishDrag(reason) {
   if (!win || win.isDestroyed()) return;
   stopFollow();
   const b = win.getBounds();
-  const p = snapToEdges(clampToScreen(b.x, b.y));
+  const p = clampToScreen(...Object.values(snapToEdges(clampToScreen(b.x, b.y))));
   state = p;
   writeState();
   if (p.x !== b.x || p.y !== b.y) win.setPosition(p.x, p.y);
@@ -532,6 +1005,7 @@ function finishDrag(reason) {
     win.setBounds({ x: p.x, y: p.y, width: WIN_W, height: WIN_H });
   }
   tellSide();
+  win.webContents.send('pet:dragFinished');
 
   // 留一份现场，方便以后查「拖到一半停住」
   try {
@@ -589,11 +1063,13 @@ ipcMain.on('pomo:dragEnd', () => stopFollow());
 /* 窗口跟着卡片高度走：透明区域不会盖住底下的东西 */
 ipcMain.on('pomo:resize', (e, h) => {
   if (!pomoWin || pomoWin.isDestroyed()) return;
-  const maxH = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea.height - 40;
-  const H = Math.max(220, Math.min(Math.round(Number(h) || 640), maxH));
+  if (e.sender !== pomoWin.webContents) return;
   const b = pomoWin.getBounds();
-  if (b.height === H) return;
-  pomoWin.setBounds({ x: b.x, y: b.y, width: b.width, height: H });
+  const a = screen.getDisplayNearestPoint({x:b.x+b.width/2,y:b.y+b.height/2}).workArea;
+  const H = Math.min(Math.max(220, Math.round(Number(h) || 640)), a.height - 24);
+  const y = Math.max(a.y + 12, Math.min(b.y, a.y + a.height - H - 12));
+  if (b.height === H && b.y === y) return;
+  pomoWin.setBounds({ x: b.x, y, width: b.width, height: H });
 });
 
 /* ---------------- 生命周期 ---------------- */
@@ -617,6 +1093,7 @@ if (!gotLock) {
       });
     } catch (e) {}
 
+    initFocus();
     createWindow();
     createTray();
 
@@ -626,6 +1103,8 @@ if (!gotLock) {
     // 藏起来以后还能叫回来：全局快捷键，任何界面都生效
     try {
       globalShortcut.register('CommandOrControl+Alt+Q', toggleWin);
+      globalShortcut.register('CommandOrControl+Alt+P', openPomo);
+      globalShortcut.register('CommandOrControl+Alt+T', openTodo);
     } catch (e) {}
 
     // 调试用：POMO_SHOT=路径 时自动开番茄窗、截一张图、退出
@@ -650,6 +1129,99 @@ if (!gotLock) {
           }, 1400);
         });
       }, 500);
+    }
+
+    // 调试用：TODO_SHOT=路径 时开待办窗、塞两条数据、截图、退出（配合 PET_TMP_PROFILE 用）
+    if (process.env.TODO_SHOT) {
+      setTimeout(() => {
+        openTodo();
+        const w = todoWin;
+        if (!w) return;
+        w.webContents.once('did-finish-load', () => {
+          setTimeout(async () => {
+            try {
+              await w.webContents.executeJavaScript(
+                "window.__QC.pomo.run('add',{title:'交报告',catId:'study',dueAt:Date.now()+2*3600e3})" +
+                ".then(function(){return window.__QC.pomo.run('reminderAdd',{title:'喝水',dueAt:Date.now()+25*60e3});})" +
+                ".then(function(){return window.__QC.pomo.run('reminderAdd',{title:'开会',dueAt:Date.now()+70*60e3});})"
+              );
+              await new Promise((r) => setTimeout(r, 600));
+              const img = await w.capturePage();
+              fs.writeFileSync(process.env.TODO_SHOT, img.toPNG());
+              const errs = await w.webContents.executeJavaScript(
+                'JSON.stringify(window.__petErrors || [])'
+              );
+              console.log('todo-errors:', errs);
+            } catch (err) {
+              console.error('todo capture failed', err);
+            }
+            app.quit();
+          }, 1200);
+        });
+      }, 500);
+    }
+
+    // 调试用：REMIND_CHAT=1 验证对话建提醒，以及无时间的句子仍走模型
+    if (process.env.REMIND_CHAT) {
+      setTimeout(async () => {
+        try {
+          const r1 = await win.webContents.executeJavaScript(
+            'window.petAPI.chatSend([{role:"user",content:"明天九点提醒我交报告"}])'
+          );
+          const r2 = await win.webContents.executeJavaScript(
+            'window.petAPI.chatSend([{role:"user",content:"你还记得我吗"}])'
+          );
+          console.log('REMIND_CHAT=' + JSON.stringify({
+            r1,
+            r2: { ok: r2.ok, error: r2.error, reminder: !!r2.reminder },
+            count: focusEngine.data.reminders.length
+          }));
+        } catch (e) {
+          console.log('REMIND_CHAT_ERROR=' + e.message);
+        }
+        setTimeout(() => app.quit(), 300);
+      }, 2200);
+    }
+
+    // 调试用：REMIND_TEST=1 建一条 1.5 秒后的提醒，验证只弹一次、关掉不再来
+    if (process.env.REMIND_TEST) {
+      if (!process.env.PET_WALK) process.env.PET_NO_WALK = '1';
+      setTimeout(() => {
+        const id = 'rtest';
+        focusEngine.data.reminders.push({
+          id,
+          title: '测试提醒',
+          dueAt: Date.now() + 1500,
+          createdAt: Date.now(),
+          firedAt: null,
+          missedAt: null,
+          doneAt: null,
+          dismissedAt: null,
+          taskId: ''
+        });
+        setTimeout(async () => {
+          const list = [...notes.values()];
+          const out = {
+            notes: list.length,
+            visible: list.some((w) => w.isVisible()),
+            fired: !!focusEngine.data.reminders[0].firedAt
+          };
+          if (win && !win.isDestroyed()) out.win = win.getBounds();
+          if (list[0] && !list[0].isDestroyed()) out.note = list[0].getBounds();
+          try {
+            if (process.env.NOTE_SHOT && list[0]) {
+              const img = await list[0].capturePage();
+              fs.writeFileSync(process.env.NOTE_SHOT, img.toPNG());
+            }
+          } catch (e) {}
+          focusEngine.command('reminderDismiss', { id });
+          const second = focusEngine.dueReminders();
+          closeNote(id);
+          out.afterClose = second.length;
+          console.log('REMIND_TEST=' + JSON.stringify(out));
+          setTimeout(() => app.quit(), 400);
+        }, Number(process.env.REMIND_WAIT) || 4200);
+      }, 900);
     }
 
     // 调试用：PET_RECENTER=1 时回右下角，并打印机器人真实的 DOM 坐标
@@ -855,14 +1427,18 @@ if (!gotLock) {
     }
 
     // 分辨率/显示器变化后重新收进屏幕内
-    screen.on('display-metrics-changed', () => {
+    const restoreOnDisplayChange = () => {
       if (!win) return;
       const b = win.getBounds();
       const p = clampToScreen(b.x, b.y);
       win.setPosition(p.x, p.y);
       state = p;
       writeState();
-    });
+      tellSide(true);
+    };
+    screen.on('display-metrics-changed', restoreOnDisplayChange);
+    screen.on('display-removed', restoreOnDisplayChange);
+    screen.on('display-added', restoreOnDisplayChange);
   });
 
   app.on('window-all-closed', () => {

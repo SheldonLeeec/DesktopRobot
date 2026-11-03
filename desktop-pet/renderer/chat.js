@@ -27,7 +27,7 @@
   function loadHistory() {
     try {
       const raw = localStorage.getItem('qc.chat.history');
-      if (raw) history = JSON.parse(raw) || [];
+      if (raw) { const parsed = JSON.parse(raw); history = Array.isArray(parsed) ? parsed.filter(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string').slice(-MAX_HISTORY) : []; }
     } catch (e) { history = []; }
   }
 
@@ -55,6 +55,11 @@
         overflow: hidden;
       }
       .qc-chat.on { display: flex; }
+      .qc-chat button:focus-visible { outline: 2px solid #9abaff; outline-offset: -2px; }
+      .qc-msg { user-select: text; -webkit-user-select: text; }
+      .qc-chat-list { min-height: 0; overscroll-behavior: contain; }
+      .qc-chat-hd button { min-width: 26px; min-height: 26px; border-radius: 6px; }
+      .qc-chat-hd button:hover { background: #ffffff12; }
       .qc-chat-hd {
         display: flex; align-items: center; justify-content: space-between;
         padding: 7px 9px 6px; border-bottom: 1px solid rgba(255,255,255,.07);
@@ -101,9 +106,9 @@
     panel = document.createElement('div');
     panel.className = 'qc-chat';
     panel.innerHTML =
-      '<div class="qc-chat-hd"><span>说点什么</span><button data-x="1" title="关闭">×</button></div>' +
+      '<div class="qc-chat-hd"><span class="title">聊一会儿<span class="subtitle">QuizCopilot · 你的桌面伙伴</span></span><button data-x="1" title="关闭">×</button></div>' +
       '<div class="qc-chat-list"></div>' +
-      '<div class="qc-chat-in"><input type="text" placeholder="Enter 发送" /><button data-send="1">发送</button></div>';
+      '<div class="qc-chat-in"><input type="text" placeholder="说点什么，回车发送…" aria-label="聊天消息" /><button data-send="1">发送</button></div>';
     Q.S.shadow.appendChild(panel);
 
     listEl = panel.querySelector('.qc-chat-list');
@@ -121,7 +126,7 @@
 
     inputEl.addEventListener('keydown', function (e) {
       e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); send(); }
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); }
       if (e.key === 'Escape') close();
     });
 
@@ -161,7 +166,8 @@
     sending = true;
     const btn = panel.querySelector('[data-send]');
     btn.disabled = true;
-    const pending = addBubble('bot', '…');
+    const pending = addBubble('bot', '正在想…');
+    btn.textContent = '思考中';
 
     try {
       if (!api || !api.chatSend) throw new Error('宿主没准备好');
@@ -178,6 +184,7 @@
         } else {
           addBubble('err', '出错了：' + String((r && r.error) || '未知原因').slice(0, 60));
         }
+        if (!inputEl.value) inputEl.value = text;
         history.pop();
         saveHistory();
         return;
@@ -189,17 +196,22 @@
       history.push({ role: 'assistant', content: reply });
       saveHistory();
 
-      // 气泡里也闪一句，别让回复只躺在面板里
-      if (Q.mascot) Q.mascot.say(reply.slice(0, 44), 7000, false);
+      // 建了提醒就蹦一下，给个"记下了"的反馈
+      if (r.reminder && Q.mascot) Q.mascot.hop();
+
+      // 面板开着就别再往气泡里也说一遍：两块会互相压住
+      if (!isOpen() && Q.mascot) Q.mascot.say(reply.slice(0, 44), 7000, false);
     } catch (e) {
       pending.remove();
       addBubble('err', '出错了：' + String((e && e.message) || e).slice(0, 60));
+      if (!inputEl.value) inputEl.value = text;
       history.pop();
       saveHistory();
     } finally {
       sending = false;
       btn.disabled = false;
-      inputEl.focus();
+      btn.textContent = '发送';
+      if (isOpen()) inputEl.focus();
     }
   }
 
@@ -212,8 +224,7 @@
   function open() {
     build();
     if (Q.wardrobePanel && Q.wardrobePanel.isOpen && Q.wardrobePanel.isOpen()) Q.wardrobePanel.close();
-    loadHistory();
-    renderHistory();
+    if (!sending) { loadHistory(); renderHistory(); }
     if (Q.mascot) Q.mascot.say('', 0, false);   // 面板占着这块地方，气泡先收起来
     panel.classList.add('on');
     if (api && api.focusWindow) api.focusWindow();
@@ -228,6 +239,22 @@
 
   function isOpen() {
     return !!(panel && panel.classList.contains('on'));
+  }
+
+  // 面板开着的时候，把「闲时说话」关掉：82-chat 会检查 Q.isBusy，
+  // 否则它隔一会儿冒一句气泡，正好压在聊天面板上
+  Q.isBusy = function () { return isOpen(); };
+
+  // 再把 say 包一层：面板开着时任何气泡都不弹（番茄钟完成提示也走这里）
+  if (Q.mascot && Q.mascot.say && !Q.mascot.__chatWrapped) {
+    const origSay = Q.mascot.say;
+    // 提醒等「必须说出来」的场合走这个，绕开面板的静音
+    Q.mascot.sayRaw = origSay;
+    Q.mascot.say = function (text, ms, clickable) {
+      if (isOpen() && text) return;
+      return origSay.apply(Q.mascot, arguments);
+    };
+    Q.mascot.__chatWrapped = true;
   }
 
   window.addEventListener('keydown', function (e) {

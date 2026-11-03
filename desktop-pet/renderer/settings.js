@@ -17,8 +17,19 @@
       baseUrl: $('baseUrl').value.trim() || 'https://api.deepseek.com/v1',
       model: $('model').value.trim() || 'deepseek-chat',
       apiKey: $('apiKey').value.trim(),
-      temperature: Number($('temperature').value) || 0.7
+      temperature: $('temperature').value.trim() === '' ? 0.7 : Number($('temperature').value)
     };
+    try {
+      const url = new URL(cfg.baseUrl);
+      if (!['http:', 'https:'].includes(url.protocol)) throw new Error();
+    } catch (_) { msg('请输入有效的 http 或 https 地址'); $('baseUrl').focus(); return; }
+    if (!Number.isFinite(cfg.temperature) || cfg.temperature < 0 || cfg.temperature > 2) {
+      msg('温度请填写 0 到 2'); $('temperature').focus(); return;
+    }
+    if ($('save').disabled) return;
+    $('save').disabled = true;
+    msg('正在保存…');
+    try {
     const r = await api.saveConfig(cfg);
     if (r && r.ok) {
       msg('已保存');
@@ -26,6 +37,8 @@
     } else {
       msg('保存失败，检查文件权限');
     }
+    } catch (_) { msg('保存失败，请重试'); }
+    finally { $('save').disabled = false; }
   }
 
   document.querySelectorAll('[data-x]').forEach((b) => {
@@ -48,5 +61,5 @@
   });
   window.addEventListener('pointerup', () => api.dragSettingsEnd());
 
-  load();
+  load().catch(() => msg('读取设置失败，请关闭后重试'));
 })();

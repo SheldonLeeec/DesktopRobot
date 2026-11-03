@@ -1,11 +1,4 @@
-/* ============================================================
- * 番茄钟窗口宿主
- * ------------------------------------------------------------
- * 界面完全是扩展里那套（89-pomowin.js），这里只做三件事：
- *   1. 进入「只显示不结算」模式，避免和桌宠各记一次账
- *   2. 关闭按钮 → 关掉这个窗口，而不是只从 DOM 里摘掉
- *   3. 监听共享存储，桌宠那边开始/停止时这里跟着变
- * ============================================================ */
+/* 桌面番茄窗：主进程负责计时，宿主负责窗口布局与关闭。 */
 (function () {
   const Q = window.__QC;
   const api = window.petAPI || null;
@@ -15,7 +8,7 @@
     return;
   }
 
-  Q.pomoPassive = true;      // 结算交给桌宠窗口，这里只负责显示
+  // 计时与结算由主进程统一负责。
 
   Q.pomo.init();
   Q.pomoWin.open();
@@ -27,8 +20,8 @@
   if (card) {
     card.style.top = '12px';
     card.style.right = '12px';
-    // 窗口高度跟着卡片走，别再用可视区百分比限制
-    card.style.maxHeight = 'none';
+    // 内容超出工作区时允许滚动，窗口尺寸由 fit 请求主进程调整。
+    card.style.maxHeight = 'calc(100vh - 24px)';
   }
 
   /* 卡片多高，窗口就多高：不然下面那片透明区域会挡住鼠标点击 */
@@ -36,7 +29,9 @@
   function fit() {
     const c = shadow ? shadow.querySelector('.qc-pw') : null;
     if (!c || !api || !api.resizePomo) return;
-    const h = Math.ceil(c.getBoundingClientRect().height) + 24;
+    const body = c.querySelector('.qc-pw-body');
+    const natural = c.getBoundingClientRect().height + (body ? body.scrollHeight - body.clientHeight : 0);
+    const h = Math.ceil(natural) + 24;
     if (Math.abs(h - lastH) < 2) return;
     lastH = h;
     api.resizePomo(h);
@@ -54,16 +49,6 @@
         setTimeout(function () { if (api) api.closePomo(); }, 0);
       }
     }, true);
-  }
-
-  // 桌宠那边开始/停止 → 这里跟着刷新
-  if (Q.watchStore) {
-    Q.watchStore(function () {
-      const before = Q.S.pomo ? Q.S.pomo.end : 0;
-      Q.pomo.init();
-      const after = Q.S.pomo ? Q.S.pomo.end : 0;
-      if (before !== after) Q.pomoWin.refresh();
-    });
   }
 
   window.addEventListener('keydown', function (e) {

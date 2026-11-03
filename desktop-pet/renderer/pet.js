@@ -30,7 +30,7 @@
   // 扩展样式里是 right/bottom 定位，这里改成坐标定位。
   // 气泡左右两侧现在都放得下，翻边交给扩展原本的 [data-bubble] 规则
   const override = document.createElement('style');
-  override.textContent = '.qc-bot { right: auto !important; bottom: auto !important; }';
+  override.textContent = '.qc-bot:not(.qc-wd2-prev) { right: auto !important; bottom: auto !important; left: 300px !important; top: 210px !important; }';
   Q.S.shadow.appendChild(override);
 
   /* ---------------- 气泡朝哪边 ---------------- */
@@ -98,6 +98,21 @@
     if (api && api.onCmd) {
       api.onCmd(function (cmd) {
         if (!cmd) return;
+        if (cmd.type === 'say') {
+          const say = Q.mascot && (Q.mascot.sayRaw || Q.mascot.say);
+          if (say) say.call(Q.mascot, cmd.text, cmd.ms || 6000, false);
+          return;
+        }
+        if (cmd.type === 'hop') {
+          if (Q.mascot) Q.mascot.hop();
+          return;
+        }
+        if (cmd.type === 'prepWalk') {
+          // 走过去之前把面板收起来，不然它会压着便签
+          if (Q.chatPanel && Q.chatPanel.isOpen && Q.chatPanel.isOpen()) Q.chatPanel.close();
+          if (Q.wardrobePanel && Q.wardrobePanel.isOpen && Q.wardrobePanel.isOpen()) Q.wardrobePanel.close();
+          return;
+        }
         if (cmd.type === 'wardrobe') {
           if (Q.wardrobePanel) Q.wardrobePanel.open();
           return;
@@ -108,25 +123,6 @@
       });
     }
 
-    // 番茄窗里开始/停止 → 这边跟着变（两个窗口共享 localStorage）
-    if (Q.watchStore) {
-      Q.watchStore(function () { Q.pomo.init(); });
-    }
-
-    // 结束的一刻弹一条系统通知：它的气泡可能正被别的窗口挡着
-    let lastDone = false;
-    setInterval(function () {
-      const st = Q.pomo.state();
-      const done = !!(st && st.done);
-      if (done && !lastDone) {
-        try {
-          new Notification(st.isBreak ? '休息结束' : '番茄钟完成', {
-            body: st.isBreak ? '回来继续吧' : '起来走走，喝口水'
-          });
-        } catch (e) {}
-      }
-      lastDone = done;
-    }, 1000);
   }
 
   /* ---------------- 闲聊 ---------------- */
@@ -138,6 +134,13 @@
   let downX = 0;
   let downY = 0;
   let suppressClick = false;
+
+  if (api && api.onDragFinished) api.onDragFinished(function () {
+    dragging = false;
+    delete el.dataset.dragging;
+    interactive = false;
+    api.setInteractive(false);
+  });
 
   // 甩得太快会晕：跟扩展里 feedDrag 的判定一个量级
   let lastX = 0;

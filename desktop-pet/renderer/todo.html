@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>待办与提醒</title>
+<style>
+  :root {
+    --bg1: #232c42; --bg2: #1a2133; --bg3: #151b29;
+    --line: rgba(113,134,181,.22);
+    --txt: #e9eefb; --sub: #9aa3b4; --dim: #7b869c;
+    --acc: #6b8df4; --ok: #34d399; --warn: #fbbf24; --bad: #f87171;
+    color-scheme: dark;
+  }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    font: 13px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    color: var(--txt);
+  }
+  .wrap {
+    position: absolute; inset: 8px;
+    display: flex; flex-direction: column;
+    background: linear-gradient(160deg, var(--bg1), var(--bg2) 46%, var(--bg3));
+    border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: 0 18px 46px rgba(4,8,18,.5);
+    overflow: hidden;
+  }
+  .hd {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 12px 10px; border-bottom: 1px solid var(--line);
+    flex: 0 0 auto; cursor: move;
+  }
+  .hd .ttl { font-size: 13px; font-weight: 600; letter-spacing: .3px; }
+  .hd .x {
+    width: 22px; height: 22px; border: 0; border-radius: 7px; cursor: pointer;
+    background: rgba(255,255,255,.06); color: var(--sub); font-size: 14px; line-height: 1;
+  }
+  .hd .x:hover { background: rgba(248,113,113,.18); color: #ffd7d7; }
+
+  .body { flex: 1 1 auto; overflow: auto; padding: 10px 12px 14px; }
+  .body::-webkit-scrollbar { width: 8px; }
+  .body::-webkit-scrollbar-thumb { background: rgba(140,160,200,.26); border-radius: 4px; }
+
+  .sec + .sec { margin-top: 14px; padding-top: 12px; border-top: 1px dashed rgba(113,134,181,.18); }
+  .sec-hd {
+    display: flex; align-items: baseline; gap: 6px;
+    font-size: 12px; color: var(--sub); margin-bottom: 7px;
+  }
+  .sec-hd b { color: var(--txt); font-size: 12.5px; font-weight: 600; }
+  .sec-hd .cnt { color: var(--dim); font-size: 11px; }
+
+  .add { display: flex; gap: 6px; }
+  .ipt, .sel {
+    flex: 1 1 auto; min-width: 0;
+    height: 30px; padding: 0 9px;
+    background: rgba(9,14,24,.42); color: var(--txt);
+    border: 1px solid var(--line); border-radius: 9px;
+    font: inherit; outline: none;
+  }
+  .ipt::placeholder { color: #6d778c; }
+  .ipt:focus, .sel:focus { border-color: rgba(107,141,244,.65); box-shadow: 0 0 0 3px rgba(107,141,244,.12); }
+  .sel { flex: 0 0 76px; padding: 0 6px; }
+  .btn {
+    flex: 0 0 auto; height: 30px; padding: 0 12px;
+    border: 1px solid rgba(107,141,244,.4); border-radius: 9px;
+    background: linear-gradient(180deg, rgba(107,141,244,.9), rgba(121,113,232,.9));
+    color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .btn:active { transform: translateY(1px); }
+
+  .row2 { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  .row2 .mini { font-size: 11px; color: var(--dim); flex: 0 0 auto; }
+  .row2 .dt { flex: 1 1 auto; height: 27px; font-size: 12px; }
+
+  .chips { display: flex; gap: 6px; margin-top: 6px; }
+  .chips button {
+    font: inherit; font-size: 11px; color: #a9c0e8;
+    background: rgba(107,141,244,.12); border: 1px solid rgba(107,141,244,.26);
+    border-radius: 999px; padding: 2px 9px; cursor: pointer;
+  }
+  .chips button:hover { background: rgba(107,141,244,.22); }
+
+  .list { list-style: none; margin: 8px 0 0; padding: 0; }
+  .list:empty::after {
+    content: '这里还空着'; display: block; padding: 8px 2px;
+    color: #6d778c; font-size: 11.5px;
+  }
+  .item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 8px; margin-bottom: 5px;
+    background: rgba(255,255,255,.035);
+    border: 1px solid rgba(113,134,181,.14);
+    border-left: 2px solid rgba(113,134,181,.3);
+    border-radius: 9px;
+  }
+  .item .mid { flex: 1 1 auto; min-width: 0; }
+  .item .t { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .sub { font-size: 11px; color: var(--dim); margin-top: 1px; }
+  .item.od { border-left-color: var(--bad); }
+  .item.od .sub { color: var(--bad); }
+  .item.fired { border-left-color: var(--warn); }
+  .item.fired .sub { color: #e3bd76; }
+  .item.missed { border-left-color: var(--bad); }
+  .item.missed .sub { color: var(--bad); }
+
+  .chk {
+    flex: 0 0 auto; width: 16px; height: 16px; border-radius: 5px;
+    border: 1.5px solid rgba(160,178,210,.55); background: transparent; cursor: pointer;
+  }
+  .chk:hover { border-color: var(--ok); }
+  .item.done { opacity: .5; }
+  .item.done .t { text-decoration: line-through; }
+
+  .ico { flex: 0 0 auto; width: 16px; text-align: center; font-size: 12px; color: #9db6e6; }
+  .mini-btn, .del {
+    flex: 0 0 auto; height: 22px; padding: 0 7px; font: inherit; font-size: 11px;
+    border-radius: 6px; cursor: pointer;
+    background: rgba(255,255,255,.06); border: 1px solid transparent; color: var(--sub);
+  }
+  .mini-btn:hover { background: rgba(52,211,153,.16); color: #b8f2d8; }
+  .del:hover { background: rgba(248,113,113,.16); color: #ffd7d7; }
+
+  details.done-box { margin-top: 8px; }
+  details.done-box summary {
+    font-size: 11px; color: var(--dim); cursor: pointer; list-style: none;
+    padding: 3px 2px;
+  }
+  details.done-box summary::-webkit-details-marker { display: none; }
+  details.done-box .list { margin-top: 4px; }
+
+  .err {
+    margin-top: 8px; padding: 6px 9px; border-radius: 8px;
+    font-size: 11.5px; color: #ffd7d7;
+    background: rgba(248,113,113,.14); border: 1px solid rgba(248,113,113,.4);
+    display: none;
+  }
+  .err.on { display: block; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hd" data-drag>
+      <span class="ttl">待办与提醒</span>
+      <button class="x" data-close title="关闭">×</button>
+    </div>
+
+    <div class="body">
+      <section class="sec">
+        <div class="sec-hd"><b>待办</b><span class="cnt" data-task-count></span></div>
+        <form class="add" data-task-form>
+          <input class="ipt" data-task-title maxlength="40" placeholder="要做什么…" autocomplete="off" />
+          <select class="sel" data-task-cat></select>
+          <button class="btn" type="submit" title="添加待办">＋</button>
+        </form>
+        <div class="row2">
+          <span class="mini">截止</span>
+          <input class="ipt dt" type="datetime-local" step="60" data-task-due />
+        </div>
+        <ul class="list" data-task-list></ul>
+        <details class="done-box" data-done-box>
+          <summary>已完成 <span data-done-count>0</span></summary>
+          <ul class="list" data-done-list></ul>
+        </details>
+      </section>
+
+      <section class="sec">
+        <div class="sec-hd"><b>提醒</b><span class="cnt" data-remind-count></span></div>
+        <form class="add" data-remind-form>
+          <input class="ipt" data-remind-title maxlength="40" placeholder="提醒我…（如 交报告）" autocomplete="off" />
+          <button class="btn" type="submit" title="添加提醒">＋</button>
+        </form>
+        <div class="row2">
+          <span class="mini">时间</span>
+          <input class="ipt dt" type="datetime-local" step="60" data-remind-at />
+        </div>
+        <div class="chips">
+          <button type="button" data-quick="3600000">1 小时后</button>
+          <button type="button" data-quick="tonight">今晚 20:00</button>
+          <button type="button" data-quick="tomorrow">明早 9:00</button>
+        </div>
+        <ul class="list" data-remind-list></ul>
+        <div class="err" data-err role="alert"></div>
+      </section>
+    </div>
+  </div>
+
+  <script src="./shim.js"></script>
+  <script src="./focus-client.js"></script>
+  <script src="./todo.js"></script>
+</body>
+</html>

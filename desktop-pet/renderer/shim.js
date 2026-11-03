@@ -93,9 +93,11 @@
       if (e.target && e.target.closest && e.target.closest('button')) return;
       window.petAPI.dragPomoStart();
     });
-    window.addEventListener('pointerup', function () {
-      window.petAPI.dragPomoEnd();
-    });
+    if (!Q.pomoDragEndBound) {
+      Q.pomoDragEndBound = true;
+      window.addEventListener('pointerup', () => window.petAPI.dragPomoEnd());
+      window.addEventListener('pointercancel', () => window.petAPI.dragPomoEnd());
+    }
   };
 
   Q.wardrobe = { close: function () {} };
