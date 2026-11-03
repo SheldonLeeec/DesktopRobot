@@ -7,7 +7,7 @@
  *   - 空白处点击穿透（不然会挡住底下所有窗口）
  * 业务逻辑一律不写在这里。
  * ============================================================ */
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -160,21 +160,45 @@ function pomoSubmenu() {
   };
 }
 
-function menuTemplate() {
-  return [
+function menuTemplate(forTray) {
+  const items = [
     pomoSubmenu(),
     { type: 'separator' },
-    { label: '显示 / 隐藏', click: toggleWin },
-    { label: '回到右下角', click: recenter },
-    { type: 'separator' },
-    { label: '退出', click: () => app.quit() }
+    { label: '回到右下角', click: recenter }
   ];
+
+  // 「显示 / 隐藏」只放在托盘：放在机器人自己的右键菜单里，
+  // 和「回到右下角」只差一格，点错就整只消失，而且 skipTaskbar 之后很难找回来
+  if (forTray) {
+    items.push({ type: 'separator' });
+    items.push({ label: '显示 / 隐藏', click: toggleWin });
+  }
+
+  items.push({ type: 'separator' });
+  items.push({ label: '退出', click: () => app.quit() });
+  return items;
 }
+
+let hintedHide = false;
 
 function toggleWin() {
   if (!win) return;
-  if (win.isVisible()) win.hide();
-  else win.showInactive();
+  if (win.isVisible()) {
+    win.hide();
+    // 藏起来就找不回来了（skipTaskbar + 托盘图标可能缩在 ^ 里），所以留一句话
+    if (!hintedHide && tray && tray.displayBalloon) {
+      hintedHide = true;
+      try {
+        tray.displayBalloon({
+          title: '桌宠收起来了',
+          content: '点托盘图标，或按 Ctrl+Alt+Q 叫它回来'
+        });
+      } catch (e) {}
+    }
+  } else {
+    win.show();
+    win.focus();
+  }
 }
 
 function recenter() {
@@ -193,7 +217,7 @@ function createTray() {
 
   tray = new Tray(img.resize({ width: 16, height: 16 }));
   tray.setToolTip('QuizCopilot 桌宠');
-  tray.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
+  tray.setContextMenu(Menu.buildFromTemplate(menuTemplate(true)));
   tray.on('click', toggleWin);
 }
 
@@ -298,7 +322,7 @@ ipcMain.on('pet:dragEnd', (e) => {
 
 ipcMain.on('pet:ctxmenu', (e) => {
   if (!win || e.sender !== win.webContents) return;
-  Menu.buildFromTemplate(menuTemplate()).popup({ window: win });
+  Menu.buildFromTemplate(menuTemplate(false)).popup({ window: win });
 });
 
 ipcMain.on('pet:quit', () => app.quit());
@@ -345,6 +369,11 @@ if (!gotLock) {
     createWindow();
     createTray();
 
+    // 藏起来以后还能叫回来：全局快捷键，任何界面都生效
+    try {
+      globalShortcut.register('CommandOrControl+Alt+Q', toggleWin);
+    } catch (e) {}
+
     // 调试用：POMO_SHOT=路径 时自动开番茄窗、截一张图、退出
     if (process.env.POMO_SHOT) {
       setTimeout(() => {
@@ -367,6 +396,24 @@ if (!gotLock) {
           }, 1400);
         });
       }, 500);
+    }
+
+    // 调试用：PET_RECENTER=1 时先藏起来再回右下角，验证不会跑出屏幕
+    if (process.env.PET_RECENTER) {
+      setTimeout(() => {
+        win.hide();
+        recenter();
+        const b = win.getBounds();
+        const a = screen.getPrimaryDisplay().workArea;
+        console.log('RECENTER_TEST=' + JSON.stringify({
+          bounds: b,
+          visible: win.isVisible(),
+          workArea: a,
+          petRight: b.x + PET_BOX.right,
+          petBottom: b.y + PET_BOX.bottom
+        }));
+        setTimeout(() => app.quit(), 500);
+      }, 900);
     }
 
     // 分辨率/显示器变化后重新收进屏幕内
