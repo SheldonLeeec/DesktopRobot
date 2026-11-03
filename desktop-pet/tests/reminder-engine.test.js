@@ -89,6 +89,41 @@ test('稍后提醒把时间往后推，之后还能再触发', () => {
   assert.equal(e.dueReminders().length, 1);
 });
 
+test('晚上十点半汇总未完成，一天只报一次', () => {
+  let now = new Date(2026, 10, 3, 22, 29).getTime();
+  const e = new FocusEngine({}, () => now);
+  e.command('add', { title: '物理' });
+  assert.equal(e.dueDailyReview(), null, '还没到 22:30');
+
+  now = new Date(2026, 10, 3, 22, 30).getTime();
+  const r = e.dueDailyReview();
+  assert.equal(r.count, 1);
+  assert.deepEqual(r.titles, ['物理']);
+  assert.equal(e.dueDailyReview(), null, '同一天不重复');
+
+  now = new Date(2026, 10, 4, 22, 30).getTime();
+  assert.equal(e.dueDailyReview().count, 1, '第二天重新提醒');
+});
+
+test('没有未完成就不打扰，而且当天不再检查', () => {
+  let now = new Date(2026, 10, 3, 23, 0).getTime();
+  const e = new FocusEngine({}, () => now);
+  assert.equal(e.dueDailyReview(), null);
+  e.command('add', { title: '睡前才想起来' });
+  assert.equal(e.dueDailyReview(), null);
+});
+
+test('完成待办会记下完成时间', () => {
+  const { e, advance } = setup();
+  e.command('add', { title: '读书' });
+  const id = e.data.tasks[0].id;
+  advance(5000);
+  e.command('complete', { id });
+  assert.equal(e.data.tasks[0].completedAt, BASE + 5000);
+  e.command('complete', { id });
+  assert.equal(e.data.tasks[0].completedAt, null);
+});
+
 test('快照可以完整序列化，提醒不丢', () => {
   const { e } = setup();
   e.command('reminderAdd', { title: '喝水', dueAt: BASE + 300000 });

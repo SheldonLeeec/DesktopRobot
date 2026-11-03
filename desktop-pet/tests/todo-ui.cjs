@@ -60,20 +60,15 @@ app.whenReady().then(async () => {
     const [todo, note] = windows;
     await pause(300);
 
-    /* 1. 表单建待办 */
+    /* 1. 表单建待办（今日待办，不带截止时间） */
     await exec(todo, `
       (function(){
-        var p=function(n){return String(n).padStart(2,'0')};
-        var d=new Date(Date.now()+2*3600000);
-        var v=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes());
         document.querySelector('[data-task-title]').value='交报告';
-        document.querySelector('[data-task-due]').value=v;
         document.querySelector('[data-task-form]').requestSubmit();
       })()
     `);
     await pause(200);
     assert.equal(e.data.tasks.length, 1);
-    assert.ok(e.data.tasks[0].dueAt, '待办应该带上截止时间');
     assert.equal(await exec(todo, "document.querySelectorAll('[data-task]').length"), 1);
     results.push('add task from form');
 
@@ -125,13 +120,16 @@ app.whenReady().then(async () => {
     assert.equal(await exec(todo, `!!document.querySelector('[data-reminder="${id2}"]')`), false);
     results.push('done reminder disappears');
 
-    /* 6. 逾期待办标红（渲染层按真实时间判断，所以直接造一条过去的） */
-    e.command('add', { title: '过期任务', dueAt: Date.now() - 60000 });
-    const pid = e.data.tasks.find((t) => t.title === '过期任务').id;
+    /* 6. 昨天留下的待办带标记 */
+    e.data.tasks[0].createdAt = Date.now() - 86400000;
+    const tid = e.data.tasks[0].id;
     push();
     await pause(150);
-    assert.equal(await exec(todo, `document.querySelector('[data-task="${pid}"]').className.includes('od')`), true);
-    results.push('overdue task highlighted');
+    assert.equal(
+      await exec(todo, `document.querySelector('[data-task="${tid}"] .sub').textContent`),
+      '昨天留下的'
+    );
+    results.push('carried-over task labelled');
 
     /* 7. 截图（人工看一眼） */
     await pause(300);

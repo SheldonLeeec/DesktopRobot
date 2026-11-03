@@ -1,6 +1,6 @@
 {
   "name": "quizcopilot-pet",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "QuizCopilot 桌宠（Electron 外壳）",
   "main": "main.js",

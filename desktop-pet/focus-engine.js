@@ -3,7 +3,7 @@ const CATS = [{id:'study',name:'学习',color:'#4f8cff'},{id:'work',name:'工作
 class FocusEngine {
   constructor(saved={}, now=()=>Date.now()) {
     this.now=now;
-    this.data={version:1,migrated:false,settings:{...DEFAULTS},cats:CATS,tasks:[],sessions:[],reminders:[],current:null,selected:'',completed:0,next:'focus',notice:null,...saved};
+    this.data={version:1,migrated:false,settings:{...DEFAULTS},cats:CATS,tasks:[],sessions:[],reminders:[],lastReviewDate:'',current:null,selected:'',completed:0,next:'focus',notice:null,...saved};
     this.data.settings={...DEFAULTS,...saved.settings};
   }
   remaining(p=this.data.current) {return p ? Math.max(0,p.paused ? p.remaining : p.end-this.now()) : 0;}
@@ -54,6 +54,19 @@ class FocusEngine {
     return out;
   }
 
+  /* 晚上到点汇总今天没做完的：一天只返回一次，没有未完成就不打扰 */
+  dueDailyReview(now=this.now(),at='22:30') {
+    const d=new Date(now);
+    const [h,m]=String(at).split(':').map(Number);
+    if(d.getHours()*60+d.getMinutes()<(h||0)*60+(m||0)) return null;
+    const key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    if(this.data.lastReviewDate===key) return null;
+    const open=this.data.tasks.filter(t=>!t.completed);
+    this.data.lastReviewDate=key;
+    if(!open.length) return null;
+    return {key,count:open.length,titles:open.slice(0,5).map(t=>t.title),total:open.length};
+  }
+
   record(p,partial) {
     if(p.kind!=='focus') return;
     const elapsed=p.total-this.remaining(p);
@@ -97,7 +110,7 @@ class FocusEngine {
         d.tasks.unshift({id:'t'+this.now()+Math.random().toString(36).slice(2,6),title,catId:d.cats.some(c=>c.id===arg.catId)?arg.catId:'other',done:0,completed:false,createdAt:this.now(),dueAt:Number.isFinite(due)&&due>0?due:null});break;
       }
       case 'delete': d.tasks=d.tasks.filter(t=>t.id!==arg.id);if(d.selected===arg.id)d.selected='';break;
-      case 'complete': {const t=d.tasks.find(t=>t.id===arg.id);if(t){t.completed=!t.completed;if(t.completed&&d.selected===t.id)d.selected='';}break;}
+      case 'complete': {const t=d.tasks.find(t=>t.id===arg.id);if(t){t.completed=!t.completed;t.completedAt=t.completed?this.now():null;if(t.completed&&d.selected===t.id)d.selected='';}break;}
       case 'taskDue': {
         const t=d.tasks.find(x=>x.id===arg.id);
         if(t){const at=Math.floor(Number(arg.dueAt)/60000)*60000;t.dueAt=Number.isFinite(at)&&at>0?at:null;}

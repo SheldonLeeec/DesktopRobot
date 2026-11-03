@@ -224,6 +224,11 @@ function initFocus() {
         saveFocus(); broadcastFocus();
         due.forEach(fireReminder);
       }
+      const review = focusEngine.dueDailyReview();
+      if (review) {
+        saveFocus();
+        fireDailyReview(review);
+      }
     }
     if (tray) {
       const p = focusEngine.data.current;
@@ -692,6 +697,8 @@ function createNoteWin(r) {
         w.webContents.send('note:data', {
           id: r.id,
           title: r.title,
+          sub: r.sub || '',
+          kind: r.kind || 'reminder',
           dueAt: r.dueAt,
           late: r.late || 0,
           missed: !!r.missed
@@ -739,6 +746,9 @@ function tween(ms, fn, step = 16) {
 
 const easeInOut = (p) => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
 
+/* 提醒和晚间汇总共用一条便签，说话用同一句 */
+const lineOf = (r) => r.line || `${r.title}，到点啦`;
+
 function placeNoteNow(r) {
   const to = landSpot(noteSeq++);
   send({ type: 'prepWalk' });   // 顺手把聊天/装扮面板收起来，别压着便签
@@ -747,7 +757,7 @@ function placeNoteNow(r) {
     w.setPosition(to.noteX, to.noteY);
     w.setOpacity(1);
     w.showInactive();
-    send({ type: 'say', text: `${r.title}，到点啦`, ms: 7000 });
+    send({ type: 'say', text: lineOf(r), ms: 7000 });
   });
 }
 
@@ -768,7 +778,7 @@ async function runCeremony(r) {
   if (hidden || followTimer || dist < 80 || notes.size > 4 || process.env.PET_NO_WALK) {
     note.setPosition(to.noteX, to.noteY);
     note.setOpacity(1);
-    if (!hidden) send({ type: 'say', text: `${r.title}，到点啦`, ms: 7000 });
+    if (!hidden) send({ type: 'say', text: lineOf(r), ms: 7000 });
     return;
   }
 
@@ -797,7 +807,7 @@ async function runCeremony(r) {
     note.setPosition(to.noteX, to.noteY);
     note.setOpacity(1);
   }
-  send({ type: 'say', text: `${r.title}，到点啦`, ms: 7000 });
+  send({ type: 'say', text: lineOf(r), ms: 7000 });
   send({ type: 'hop' });
 
   await waitMs(1800);
@@ -873,6 +883,27 @@ function fireReminder(r) {
   n.show();
 
   enqueueWalk(r);
+}
+
+/* 每晚 22:30：只报还没做完的，不念成绩 */
+function fireDailyReview(info) {
+  const sub = info.titles.slice(0, 3).join('、') + (info.count > 3 ? ` 等 ${info.count} 件` : '');
+  const n = new Notification({
+    title: `今天还剩 ${info.count} 件没做完`,
+    body: sub
+  });
+  n.on('click', () => openTodo());
+  n.show();
+
+  enqueueWalk({
+    id: 'daily-' + info.key,
+    title: `今天还剩 ${info.count} 件`,
+    sub,
+    kind: 'review',
+    line: `今天的待办还剩 ${info.count} 件，别忘了`,
+    dueAt: Date.now(),
+    late: 0
+  });
 }
 
 ipcMain.on('note:done', (e, _id) => {
@@ -1159,6 +1190,33 @@ if (!gotLock) {
           }, 1200);
         });
       }, 500);
+    }
+
+    // 调试用：REVIEW_TEST=1 强制跑一次晚间汇总，看便签内容
+    if (process.env.REVIEW_TEST) {
+      process.env.PET_NO_WALK = '1';
+      setTimeout(async () => {
+        focusEngine.command('add', { title: '物理作业' });
+        focusEngine.command('add', { title: '写周报' });
+        saveFocus();
+        broadcastFocus();
+        const info = focusEngine.dueDailyReview(Date.now(), '00:00');
+        console.log('REVIEW_INFO=' + JSON.stringify(info));
+        if (info) {
+          saveFocus();
+          fireDailyReview(info);
+        }
+        setTimeout(async () => {
+          const list = [...notes.values()];
+          console.log('REVIEW_NOTES=' + list.length);
+          try {
+            if (process.env.NOTE_SHOT && list[0]) {
+              fs.writeFileSync(process.env.NOTE_SHOT, (await list[0].capturePage()).toPNG());
+            }
+          } catch (e) {}
+          app.quit();
+        }, 2500);
+      }, 1200);
     }
 
     // 调试用：REMIND_CHAT=1 验证对话建提醒，以及无时间的句子仍走模型

@@ -11,7 +11,6 @@
   const taskForm = $('[data-task-form]');
   const taskTitle = $('[data-task-title]');
   const taskCat = $('[data-task-cat]');
-  const taskDue = $('[data-task-due]');
   const taskList = $('[data-task-list]');
   const doneList = $('[data-done-list]');
   const doneBox = $('[data-done-box]');
@@ -67,14 +66,19 @@
 
   /* ---------------- 待办 ---------------- */
 
+  function startOfToday() {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+
   function taskItem(t) {
-    const due = Number(t.dueAt) || 0;
-    const late = due > 0 && due < Date.now() && !t.completed;
-    return `<li class="item${late ? ' od' : ''}${t.completed ? ' done' : ''}" data-task="${esc(t.id)}">
+    const carried = (Number(t.createdAt) || 0) < startOfToday();
+    return `<li class="item${t.completed ? ' done' : ''}" data-task="${esc(t.id)}">
       <button class="chk" data-done-task="${esc(t.id)}" title="${t.completed ? '恢复' : '标记完成'}"></button>
       <div class="mid">
         <div class="t">${esc(t.title)}</div>
-        ${due ? `<div class="sub">${late ? '已逾期 · ' : '截止 '}${fmt(due)}</div>` : ''}
+        ${carried && !t.completed ? '<div class="sub">昨天留下的</div>' : ''}
       </div>
       <button class="del" data-del-task="${esc(t.id)}" title="删除">×</button>
     </li>`;
@@ -84,13 +88,10 @@
     const all = Q.pomo.tasks() || [];
     const open = all
       .filter((t) => !t.completed)
-      .sort((a, b) => {
-        const da = Number(a.dueAt) || Infinity;
-        const db = Number(b.dueAt) || Infinity;
-        if (da !== db) return da - db;
-        return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
-      });
-    const done = all.filter((t) => t.completed);
+      .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+    // 已完成只显示今天做完的，昨天的成绩单不挂在今天的清单上
+    const today = startOfToday();
+    const done = all.filter((t) => t.completed && (Number(t.completedAt) || 0) >= today);
 
     taskList.innerHTML = open.map(taskItem).join('');
     doneList.innerHTML = done.map(taskItem).join('');
@@ -140,10 +141,9 @@
       taskTitle.focus();
       return;
     }
-    const snap = await Q.pomo.addTask(title, taskCat.value, fromInput(taskDue.value));
+    const snap = await Q.pomo.addTask(title, taskCat.value);
     if (snap) {
       taskTitle.value = '';
-      taskDue.value = '';
       taskTitle.focus();
     }
   });

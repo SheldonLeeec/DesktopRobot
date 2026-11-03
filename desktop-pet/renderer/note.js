@@ -24,6 +24,18 @@
     if (!r) return;
     current = r;
     ttl.textContent = r.title || '提醒';
+
+    // 晚间汇总不是一条「待办」，没有完成/稍后再提的说法
+    const review = r.kind === 'review';
+    document.querySelector('[data-done]').style.display = review ? 'none' : '';
+    document.querySelector('[data-snooze]').style.display = review ? 'none' : '';
+    document.querySelector('[data-open-todo]').style.display = review ? '' : 'none';
+
+    if (r.sub) {
+      // 晚间汇总这类：第二行直接写清单
+      when.textContent = r.sub;
+      return;
+    }
     const late = Number(r.late) || 0;
     if (r.missed) when.textContent = `原定 ${clock(r.dueAt)} · 那会儿你不在`;
     else if (late > 60000) when.textContent = `原定 ${clock(r.dueAt)} · 已晚 ${Math.round(late / 60000)} 分钟`;
@@ -37,6 +49,10 @@
     if (current) api.noteSnooze(current.id, 10);
   });
   $('[data-close]').addEventListener('click', function () {
+    if (current) api.noteClose(current.id);
+  });
+  $('[data-open-todo]').addEventListener('click', function () {
+    api.openTodo();
     if (current) api.noteClose(current.id);
   });
 
