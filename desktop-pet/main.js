@@ -44,8 +44,8 @@ function writeState() {
 function defaultPos() {
   const a = screen.getPrimaryDisplay().workArea;
   return {
-    x: a.x + a.width - PET_BOX.right - 24,
-    y: a.y + a.height - PET_BOX.bottom - 8
+    x: a.x + a.width - PET_BOX.right - 4,
+    y: a.y + a.height - PET_BOX.bottom - 4
   };
 }
 
@@ -69,7 +69,7 @@ function clampToScreen(x, y) {
   const center = { x: Math.round(x + WIN_W / 2), y: Math.round(y + WIN_H / 2) };
   const d = screen.getDisplayNearestPoint(center);
   const a = d.workArea;
-  const M = 6;
+  const M = 2;                 // 贴边留一点点缝，别和屏幕边框糊在一起
   const reserve = bottomReserve(d);
 
   return {
@@ -683,6 +683,28 @@ if (!gotLock) {
           } catch (e) { console.error(e); }
           app.quit();
         }, 1200);
+      });
+    }
+
+    // 调试用：PET_DIAG=1 输出窗口/屏幕/夹取结果到文件
+    if (process.env.PET_DIAG) {
+      win.webContents.once('did-finish-load', () => {
+        setTimeout(() => {
+          const b = win.getBounds();
+          const d = screen.getPrimaryDisplay();
+          const dp = defaultPos();
+          const lines = [
+            'bounds=' + JSON.stringify(b),
+            'display=' + JSON.stringify({ bounds: d.bounds, workArea: d.workArea, scale: d.scaleFactor }),
+            'PET_BOX=' + JSON.stringify(PET_BOX),
+            'defaultPos=' + JSON.stringify(dp),
+            'clamped=' + JSON.stringify(clampToScreen(dp.x, dp.y)),
+            'state=' + JSON.stringify(state)
+          ];
+          try { fs.writeFileSync('D:/Temp/pet-diag.txt', lines.join('\n')); } catch (e) {}
+          console.log('PET_DIAG done');
+          app.quit();
+        }, 800);
       });
     }
 
