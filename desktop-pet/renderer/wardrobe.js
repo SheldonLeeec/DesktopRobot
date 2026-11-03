@@ -34,8 +34,8 @@
     const st = document.createElement('style');
     st.textContent = `
       .qc-wd2 {
-        position: absolute; left: 10px; top: 10px;
-        width: 258px; height: 206px;
+        position: absolute; left: 10px; top: 8px;
+        width: 258px; height: 248px;
         display: none; flex-direction: column;
         background: #15171e; color: #e8eaef;
         border: 1px solid rgba(255,255,255,.09);
@@ -47,10 +47,21 @@
       }
       .qc-wd2.on { display: flex; }
       .qc-wd2-hd {
-        display: flex; align-items: center; justify-content: space-between;
+        display: flex; align-items: center; gap: 8px;
         padding: 7px 9px 6px; border-bottom: 1px solid rgba(255,255,255,.07);
         font-size: 11.5px; color: #9aa3b4; flex: 0 0 auto;
       }
+      .qc-wd2-hd .grow { flex: 1 1 auto; }
+      /* 实时预览：把机器人的 DOM 原样搬一份，缩到 72% */
+      .qc-wd2-prev {
+        position: relative !important; left: auto !important; top: auto !important;
+        right: auto !important; bottom: auto !important;
+        width: 50px; height: 52px; flex: 0 0 auto;
+        transform: scale(.72); transform-origin: center;
+        margin: -10px -6px;
+        pointer-events: none;
+      }
+      .qc-wd2-prev * { animation: none !important; }
       .qc-wd2-hd button {
         border: none; background: transparent; color: #7b8394;
         font-size: 14px; line-height: 1; cursor: pointer; padding: 0 2px;
@@ -76,7 +87,9 @@
     panel = document.createElement('div');
     panel.className = 'qc-wd2';
     panel.innerHTML =
-      '<div class="qc-wd2-hd"><span>装扮</span><button data-x="1" title="关闭">×</button></div>' +
+      '<div class="qc-wd2-hd"><span>装扮</span><span class="grow"></span>' +
+      '<span class="qc-bot qc-wd2-prev" data-state="idle"></span>' +
+      '<button data-x="1" title="关闭">×</button></div>' +
       '<div class="qc-wd2-body"></div>';
     Q.S.shadow.appendChild(panel);
 
@@ -97,6 +110,18 @@
     const items = Q.mascot.WEAR_ITEMS || {};
     const names = Q.mascot.WEAR_CN || {};
     const cur = current();
+
+    // 实时预览：把机器人的 DOM 原样搬一份进来，改哪件立刻能看到
+    const prev = panel.querySelector('.qc-wd2-prev');
+    if (prev) {
+      if (!prev.dataset.ready) {
+        prev.innerHTML = Q.mascot.BOT_INNER || '';
+        prev.dataset.ready = '1';
+      }
+      prev.dataset.hat = cur.hat || 'none';
+      prev.dataset.ears = cur.ears || 'none';
+      prev.dataset.neck = cur.neck || 'none';
+    }
 
     bodyEl.innerHTML = ROWS.map(function (row) {
       const list = items[row.key] || ['none'];

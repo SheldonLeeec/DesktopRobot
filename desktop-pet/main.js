@@ -11,11 +11,16 @@ const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, g
 const path = require('path');
 const fs = require('fs');
 
-/* 窗口比机器人本身大一圈：左边和上边要留给气泡。
-   整页再放大 1.5 倍，让 50px 的机器人看起来像 75px 的桌宠 */
-const WIN_W = 520;
+/* 窗口比机器人本身大一圈：左右两侧都要能放下气泡（气泡最宽 240 + 间距 54）。
+   机器人钉在窗口中偏右的位置，靠屏幕左缘时气泡翻到右边也不会被裁 */
+const WIN_W = 990;
 const WIN_H = 420;
 const ZOOM = 1.5;
+
+const CSS_BOT_X = 300;      // 机器人在窗口内的 CSS 横坐标
+const CSS_BOT_W = 50;
+const CSS_BOT_Y = 210;
+const CSS_BOT_H = 52;
 
 let win = null;
 let tray = null;
@@ -44,29 +49,53 @@ function defaultPos() {
   };
 }
 
-/* 机器人在窗口里的位置（DIP 像素）：
-   整页 zoom 1.5，机器人 CSS 坐标 (285,210)-(335,262) → 窗口内 (427,315)-(502,393)。
-   夹边界必须按「机器人的框」算，不能按窗口算——窗口左边 427px 全是给气泡留的空白，
-   按窗口算的话机器人永远够不到屏幕左边。 */
-const PET_BOX = { left: 427, top: 315, right: 502, bottom: 393 };
+/* 机器人在窗口里的位置（DIP 像素）= CSS 坐标 × 1.5。
+   夹边界必须按「机器人的框」算，不能按窗口算——窗口两侧全是给气泡留的空白。 */
+const PET_BOX = {
+  left: Math.round(CSS_BOT_X * ZOOM),
+  top: Math.round(CSS_BOT_Y * ZOOM),
+  right: Math.round((CSS_BOT_X + CSS_BOT_W) * ZOOM),
+  bottom: Math.round((CSS_BOT_Y + CSS_BOT_H) * ZOOM)
+};
+
+/* 任务栏自动隐藏时 workArea 和 bounds 一样高，等于没给任务栏留位置，
+   这时候自己补一段，否则机器人会被弹出来的任务栏盖住 */
+function bottomReserve(d) {
+  return d.workArea.height >= d.bounds.height ? 52 : 0;
+}
 
 /* 换显示器 / 分辨率变了以后，别让它停在屏幕外面找不着 */
 function clampToScreen(x, y) {
   const center = { x: Math.round(x + WIN_W / 2), y: Math.round(y + WIN_H / 2) };
-  const a = screen.getDisplayNearestPoint(center).workArea;
-  const M = 6;   // 贴着边留一点缝，别和任务栏/边框糊在一起
+  const d = screen.getDisplayNearestPoint(center);
+  const a = d.workArea;
+  const M = 6;
+  const reserve = bottomReserve(d);
 
   return {
-    // 机器人左边缘 >= 工作区左边缘：窗口可以跑到屏幕外，机器人必须露着
     x: Math.min(
       Math.max(x, a.x - PET_BOX.left + M),
       a.x + a.width - PET_BOX.right - M
     ),
     y: Math.min(
       Math.max(y, a.y - PET_BOX.top + M),
-      a.y + a.height - PET_BOX.bottom - M
+      a.y + a.height - PET_BOX.bottom - M - reserve
     )
   };
+}
+
+/* 气泡朝哪边：靠屏幕左缘时右边才放得下，其余情况都在左边 */
+let bubbleSide = 'left';
+
+function tellSide() {
+  if (!win || win.isDestroyed()) return;
+  const b = win.getBounds();
+  const petX = b.x + PET_BOX.left;
+  const a = screen.getDisplayNearestPoint({ x: petX, y: b.y + PET_BOX.top }).workArea;
+  const need = Math.round((240 + 54) * ZOOM);     // 气泡最大宽度 + 与机器人间距
+  const side = (petX - need < a.x + 4) ? 'right' : 'left';
+  bubbleSide = side;
+  try { win.webContents.send('pet:side', side); } catch (e) {}
 }
 
 function createWindow() {
@@ -109,6 +138,7 @@ function createWindow() {
   win.webContents.on('did-finish-load', () => {
     // 放大整页：气泡、动画、点击区域一起等比放大，不用改机器人任何尺寸
     win.webContents.setZoomFactor(ZOOM);
+    tellSide();
 
     // 调试用：PET_SHOT=路径 启动时，截一张窗口自身的图然后退出（验证透明通道）
     if (process.env.PET_SHOT) {
@@ -465,6 +495,7 @@ ipcMain.on('pet:dragEnd', (e) => {
   state = p;
   writeState();
   if (p.x !== b.x || p.y !== b.y) win.setPosition(p.x, p.y);
+  tellSide();
 });
 
 ipcMain.on('pet:ctxmenu', (e) => {
@@ -628,6 +659,31 @@ if (!gotLock) {
         }
         app.quit();
       }, 1200);
+    }
+
+    // 调试用：SIDE_TEST=1 把窗口推到左缘，验证气泡会翻到右边
+    if (process.env.SIDE_TEST) {
+      win.webContents.once('did-finish-load', () => {
+        setTimeout(async () => {
+          try {
+            const a = screen.getPrimaryDisplay().workArea;
+            win.setBounds({ x: a.x - PET_BOX.left + 6, y: 300, width: WIN_W, height: WIN_H });
+            tellSide();
+            await new Promise((r) => setTimeout(r, 350));
+            const info = await win.webContents.executeJavaScript(
+              "(function(){" +
+              "window.__QC.mascot.say('靠左的时候气泡应该翻到右边，不能被切掉',0,false);" +
+              "var b=document.getElementById('qc-pet-host').shadowRoot.querySelector('.qc-bot');" +
+              "return JSON.stringify({attr:b.dataset.bubble||'(none)'});})()"
+            );
+            console.log('SIDE_TEST=' + info);
+            await new Promise((r) => setTimeout(r, 400));
+            const img = await win.capturePage();
+            fs.writeFileSync('D:/Temp/side-test.png', img.toPNG());
+          } catch (e) { console.error(e); }
+          app.quit();
+        }, 1200);
+      });
     }
 
     // 调试用：SETTINGS_SHOT=路径 时打开设置窗口并截图

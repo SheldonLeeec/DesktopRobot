@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   ctxmenu: () => ipcRenderer.send('pet:ctxmenu'),
   quit: () => ipcRenderer.send('pet:quit'),
   onCmd: (cb) => ipcRenderer.on('pet:cmd', (_e, cmd) => cb(cmd)),
+  onSide: (cb) => ipcRenderer.on('pet:side', (_e, side) => cb(side)),
   openPomo: () => ipcRenderer.send('pomo:open'),
   closePomo: () => ipcRenderer.send('pomo:close'),
   dragPomoStart: () => ipcRenderer.send('pomo:dragStart'),
