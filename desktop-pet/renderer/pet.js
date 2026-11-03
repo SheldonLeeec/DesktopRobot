@@ -85,6 +85,12 @@
     else Q.mascot.say('我还不会说话', 1800, false);
   };
 
+  /* 双击：让浏览器答题（这是原来「点一下就开始答题」的位置） */
+  Q.onDoubleTap = function () {
+    runBrowserSolve();
+    return true;   // 接管了，就别再只说一句「嘿嘿」
+  };
+
   /* ---------------- 番茄钟 ---------------- */
   if (Q.pomo) {
     Q.pomo.init();
@@ -113,6 +119,10 @@
     if (api && api.onCmd) {
       api.onCmd(function (cmd) {
         if (!cmd) return;
+        if (cmd.type === 'solve') {
+          runBrowserSolve();
+          return;
+        }
         if (cmd.type === 'chatCfg') {
           applyChatCfg(cmd);
           return;
@@ -183,6 +193,88 @@
       if (!info || !info.key) return;
       if (Q.chat && Q.chat.appSay) Q.chat.appSay(info.key);
     });
+  }
+
+  /* ---------------- 浏览器桥 ---------------- */
+  let bridgeOn = false;
+  let page = null;
+  let lastQuizAsk = 0;
+
+  function say(text, ms) {
+    if (Q.mascot && Q.mascot.say) Q.mascot.say(text, ms || 5000, false);
+  }
+
+  /* 让扩展去答题：这里只说一句，活是扩展干的 */
+  async function runBrowserSolve() {
+    if (!api || !api.bridgeSolve) return false;
+
+    if (!bridgeOn) {
+      say('浏览器还没连上，先把扩展装上', 4200);
+      return false;
+    }
+
+    if (Q.mascot && Q.mascot.setMood) Q.mascot.setMood('strain', 1200);
+    say('我去看看这页', 2000);
+
+    let r;
+    try {
+      r = await api.bridgeSolve();
+    } catch (e) {
+      r = { ok: false, error: String((e && e.message) || e) };
+    }
+
+    if (r && r.ok) {
+      const n = page && page.quiz ? page.quiz.count : 0;
+      say(n ? '这页 ' + n + ' 道，交给我' : '开始了，我盯着这页', 4000);
+      if (Q.mascot && Q.mascot.hop) Q.mascot.hop();
+      return true;
+    }
+
+    const why = String((r && r.error) || '');
+    if (why === 'offline') say('浏览器那边断了，等一下再试', 4000);
+    else if (why === 'no-content-script') say('这页我进不去，切到题目页再叫我', 4600);
+    else if (why === 'timeout') say('题目有点多，我还在想', 4200);
+    else say('没办成，扩展可能没加载好', 4200);
+    return false;
+  }
+  Q.runBrowserSolve = runBrowserSolve;
+
+  if (api && api.onBridge) {
+    api.onBridge(function (s) {
+      const was = bridgeOn;
+      bridgeOn = !!(s && s.connected);
+      if (Q.chatPanel && Q.chatPanel.setBridge) Q.chatPanel.setBridge(bridgeOn);
+      if (bridgeOn && !was) {
+        // 连上了别吵，等它自己发现页面
+        page = s.page || page;
+      }
+    });
+  }
+
+  if (api && api.onPage) {
+    api.onPage(function (p) {
+      page = p || page;
+      // 发现这页有题，问一句「要不要我答」，同一个页面三分钟内不重复问
+      const q = page && page.quiz;
+      if (!q || !q.count) return;
+      const now = Date.now();
+      if (now - lastQuizAsk < 180000) return;
+      if (!bridgeOn || (Q.isBusy && Q.isBusy())) return;
+      lastQuizAsk = now;
+      setTimeout(function () {
+        if (!Q.mascot || !Q.mascot.say) return;
+        Q.mascot.setMood && Q.mascot.setMood('peek', 1600);
+        say('这页有 ' + q.count + ' 道题，双击我就开始', 6000);
+      }, 900);
+    });
+  }
+
+  if (api && api.bridgeStatus) {
+    api.bridgeStatus().then(function (s) {
+      bridgeOn = !!(s && s.connected);
+      page = (s && s.page) || null;
+      if (Q.chatPanel && Q.chatPanel.setBridge) Q.chatPanel.setBridge(bridgeOn);
+    }).catch(function () {});
   }
 
   /* ---------------- 拖拽 ---------------- */

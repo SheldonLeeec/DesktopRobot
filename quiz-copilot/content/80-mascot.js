@@ -2128,6 +2128,8 @@
       say(L('tickle', '痒！别挠那儿'), 1100, false);
       return;
     }
+    // 宿主可以接管双击（桌宠里双击是「让浏览器答题」）
+    if (Q.onDoubleTap && Q.onDoubleTap() === true) return;
     say(L('double', '嘿嘿'), 900, false);
   }
 

@@ -12,6 +12,13 @@ contextBridge.exposeInMainWorld('petAPI', {
   onCmd: (cb) => ipcRenderer.on('pet:cmd', (_e, cmd) => cb(cmd)),
   onSide: (cb) => ipcRenderer.on('pet:side', (_e, side) => cb(side)),
   onApp: (cb) => ipcRenderer.on('pet:app', (_e, info) => cb(info)),
+
+  // 浏览器桥
+  onBridge: (cb) => ipcRenderer.on('pet:bridge', (_e, s) => cb(s)),
+  onPage: (cb) => ipcRenderer.on('pet:page', (_e, p) => cb(p)),
+  bridgeStatus: () => ipcRenderer.invoke('bridge:status'),
+  bridgeSolve: () => ipcRenderer.invoke('bridge:solve'),
+  bridgeCmd: (action) => ipcRenderer.invoke('bridge:cmd', action),
   focusCommand: (action, arg) => ipcRenderer.invoke('focus:command', action, arg),
   onFocusState: (cb) => ipcRenderer.on('focus:state', (_e, data) => cb(data)),
   outfitBounds: (wear) => ipcRenderer.send('pet:outfitBounds', wear),

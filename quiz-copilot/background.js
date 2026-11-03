@@ -3,6 +3,9 @@
  * 职责：保管配置、代理 AI 接口调用（绕开页面 CORS）、转发快捷键
  * ============================================================ */
 
+/* 桌宠桥：连 127.0.0.1 上的小服务，把指令转成这里已有的消息类型 */
+try { importScripts('bridge.js'); } catch (e) {}
+
 const DEFAULTS = {
   baseUrl: 'https://api.deepseek.com/v1',
   apiKey: '',

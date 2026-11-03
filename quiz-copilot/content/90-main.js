@@ -184,6 +184,24 @@
       return true;
     }
 
+    /* 给桌宠桥用：报一下现在这一页是什么、有几道题 */
+    if (msg.type === 'QC_PAGE_INFO') {
+      const qs = S.questions || [];
+      sendResponse({
+        url: location.href,
+        title: document.title,
+        quiz: qs.length
+          ? {
+              count: qs.length,
+              done: qs.filter((q) => String(q.answer || '').trim()).length,
+              kind: qs.some((q) => q.type === 'code') ? 'code' : 'quiz'
+            }
+          : null,
+        busy: !!S.busy
+      });
+      return true;
+    }
+
     if (msg.type === 'QC_START') {
       openPanel();
       S.questions = extractAll();

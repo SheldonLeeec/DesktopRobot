@@ -50,6 +50,7 @@
   let view = 'list';       // list | chat
   let sending = false;
   let creating = false;    // 新建会话的表单是否展开
+  let bridgeOn = false;    // 浏览器桥连没连上（⚡ 按钮的亮灭）
 
   /* ---------------- 存储 ---------------- */
 
@@ -193,6 +194,10 @@
       }
       .qc-chat-hd button:hover { background: rgba(255,255,255,.08); color: #e8eaef; }
       .qc-chat-hd .new { font-size: 15px; }
+      .qc-chat-hd .solve { font-size: 13px; color: #a8bcff; }
+      .qc-chat-hd .solve:hover { background: rgba(107,141,244,.22); color: #e6edff; }
+      .qc-chat-hd .solve.off { color: #565f70; }
+      .qc-chat-hd .solve.off:hover { background: rgba(255,255,255,.05); color: #7b8496; }
 
       .qc-chat-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 
@@ -295,6 +300,7 @@
       '<div class="qc-chat-hd">' +
         '<button class="back" data-back="1" title="返回会话列表" hidden>‹</button>' +
         '<span class="ttl"><b></b><i></i></span>' +
+        '<button class="solve" data-solve-browser="1" title="让浏览器答题">⚡</button>' +
         '<button class="new" data-new="1" title="开始新对话">＋</button>' +
         '<button data-x="1" title="关闭">×</button>' +
       '</div>' +
@@ -329,6 +335,13 @@
       render();
     });
 
+    // ⚡ 让浏览器答题：活是扩展干的，这里只负责转达 + 走人
+    panel.querySelector('[data-solve-browser]').addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (Q.runBrowserSolve) Q.runBrowserSolve();
+      close();
+    });
+
     panel.querySelector('[data-send]').addEventListener('click', function (e) {
       e.stopPropagation();
       send();
@@ -343,6 +356,18 @@
     // 面板里的点击不要冒泡到机器人
     panel.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
     panel.addEventListener('click', function (e) { e.stopPropagation(); });
+
+    // 面板是懒创建的：创建完要把当前的连接状态补上
+    applyBridge();
+  }
+
+  /* ⚡ 按钮：亮着=扩展已连，灰的=没连 */
+  function applyBridge() {
+    if (!panel) return;
+    const b = panel.querySelector('[data-solve-browser]');
+    if (!b) return;
+    b.classList.toggle('off', !bridgeOn);
+    b.title = bridgeOn ? '让浏览器答题' : '浏览器未连接';
   }
 
   /* ---------------- 渲染 ---------------- */
@@ -598,6 +623,11 @@
     close: close,
     isOpen: isOpen,
     el: function () { return panel; },
+    // 浏览器桥连没连上：⚡ 按钮的亮灭
+    setBridge: function (on) {
+      bridgeOn = !!on;
+      applyBridge();
+    },
     // 给测试和外部用
     convs: function () { return store.convs; },
     setView: function (v) { view = v === 'chat' ? 'chat' : 'list'; if (isOpen()) render(); }

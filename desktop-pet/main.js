@@ -12,6 +12,7 @@ const path = require('path');
 const fs = require('fs');
 const { parseReminder } = require('./reminder-parse');
 const { AppWatch } = require('./app-watch');
+const { Bridge, DEFAULT_PORT: BRIDGE_PORT } = require('./bridge');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -44,6 +45,10 @@ let state = { x: null, y: null };
 /* 前台应用监听：拿不到就当没有，不影响其余功能 */
 const appWatch = new AppWatch();
 appWatch.on('error', () => {});
+
+/* 浏览器桥：扩展连上来之后，桌宠就能让它去干活 */
+const bridge = new Bridge();
+bridge.on('error', () => {});
 
 const stateFile = () => path.join(app.getPath('userData'), 'pet-window.json');
 
@@ -207,7 +212,7 @@ function createWindow() {
           console.error('capture failed', err);
         }
         app.quit();
-      }, process.env.PET_FAKE_APP ? 4400 : 2400);
+      }, (process.env.PET_FAKE_APP || process.env.BRIDGE_MOCK) ? 5200 : 2400);
     }
   });
 
@@ -310,7 +315,9 @@ function statusLine() {
 function menuTemplate(forTray) {
   const items = [
     { label: statusLine(), enabled: false },
+    { label: bridge.connected ? '浏览器已连接' : '浏览器未连接 · 装好扩展会自动连上', enabled: false },
     { type: 'separator' },
+    { label: '⚡  让浏览器答题', enabled: bridge.connected, click: () => send({ type: 'solve' }) },
     { label: '⏱  番茄钟面板', accelerator: 'Ctrl+Alt+P', click: openPomo },
     { label: '☑  待办与提醒', accelerator: 'Ctrl+Alt+T', click: openTodo },
     ...(focusEngine?.data.current
@@ -408,7 +415,9 @@ const DEFAULT_CONFIG = {
   apiKey: '',
   temperature: 0.7,
   chatLevel: 3,   // 闲聊：0 安静 / 1 少 / 2 正常 / 3 多
-  appLevel: 3     // 切换软件：0 不说 / 1 少 / 2 正常 / 3 多
+  appLevel: 3,    // 切换软件：0 不说 / 1 少 / 2 正常 / 3 多
+  bridgePort: BRIDGE_PORT,  // 浏览器桥端口
+  bridgeToken: ''           // 留空表示不校验（只监听本机回环）
 };
 
 const configFile = () => path.join(app.getPath('userData'), 'config.json');
@@ -523,6 +532,18 @@ ipcMain.handle('settings:save', (e, cfg) => {
     });
   }
   return { ok };
+});
+
+/* ---------------- 浏览器桥 ---------------- */
+
+ipcMain.handle('bridge:status', () => bridge.status());
+ipcMain.handle('bridge:page', () => bridge.page);
+/* 让扩展去答题：动作名交给它自己分发，这边不关心细节 */
+ipcMain.handle('bridge:solve', () => bridge.send('solve'));
+ipcMain.handle('bridge:cmd', (e, action) => {
+  const allow = new Set(['solve', 'start', 'panel', 'ping']);
+  if (!allow.has(String(action))) return { ok: false, error: 'bad-action' };
+  return bridge.send(String(action));
 });
 
 /* ---------------- 设置窗口 ---------------- */
@@ -1460,6 +1481,18 @@ if (!gotLock) {
     });
     appWatch.start();
 
+    // 浏览器桥：状态和页面快照都推给渲染层
+    bridge.on('status', (s) => {
+      if (win && !win.isDestroyed()) win.webContents.send('pet:bridge', s);
+    });
+    bridge.on('page', (p) => {
+      if (win && !win.isDestroyed()) win.webContents.send('pet:page', p);
+    });
+    {
+      const c = loadConfig();
+      bridge.start(Number(c.bridgePort) || BRIDGE_PORT, c.bridgeToken || '');
+    }
+
     // 第一次启动把配置写出来，方便直接改文件
     if (!fs.existsSync(configFile())) saveConfig(DEFAULT_CONFIG);
 
@@ -1565,6 +1598,28 @@ if (!gotLock) {
         }
         app.quit();
       }, 1500);
+    }
+
+    // 调试用：BRIDGE_MOCK=1 假装扩展连上来，验证「双击 → 答题 → 气泡」整条链
+    if (process.env.BRIDGE_MOCK) {
+      setTimeout(() => {
+        const WebSocket = require('ws');
+        const ws = new WebSocket('ws://127.0.0.1:' + (bridge.port || BRIDGE_PORT));
+        ws.on('open', () => {
+          ws.send(JSON.stringify({ t: 'hello', v: 1, browser: 'mock' }));
+          ws.send(JSON.stringify({
+            t: 'page',
+            page: { url: 'https://leetcode.cn/problems/two-sum/', title: '两数之和', quiz: { count: 5, done: 0 } }
+          }));
+        });
+        ws.on('message', (buf) => {
+          const m = JSON.parse(String(buf));
+          if (m.t !== 'cmd') return;
+          console.log('MOCK_CMD=' + m.action);
+          ws.send(JSON.stringify({ t: 'res', id: m.id, ok: true, data: { count: 5 } }));
+        });
+        setTimeout(() => send({ type: 'solve' }), 900);
+      }, 1600);
     }
 
     // 调试用：PET_FAKE_APP=music 直接推一条「换了软件」，不用真去开网易云
@@ -1960,5 +2015,6 @@ if (!gotLock) {
 
   app.on('will-quit', () => {
     try { appWatch.stop(); } catch (e) {}
+    try { bridge.stop(); } catch (e) {}
   });
 }
