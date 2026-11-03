@@ -512,8 +512,9 @@ function snapToEdges(p) {
   return { x, y };
 }
 
-ipcMain.on('pet:dragEnd', (e) => {
-  if (!win || e.sender !== win.webContents) return;
+/* 拖动结束：夹边界 + 吸附 + 记住位置 */
+function finishDrag(reason) {
+  if (!win || win.isDestroyed()) return;
   stopFollow();
   const b = win.getBounds();
   const p = snapToEdges(clampToScreen(b.x, b.y));
@@ -521,6 +522,33 @@ ipcMain.on('pet:dragEnd', (e) => {
   writeState();
   if (p.x !== b.x || p.y !== b.y) win.setPosition(p.x, p.y);
   tellSide();
+
+  // 留一份现场，方便以后查「拖到一半停住」
+  try {
+    fs.appendFileSync(
+      path.join(app.getPath('temp'), 'pet-drag.log'),
+      JSON.stringify({ at: Date.now(), reason, from: b, to: p }) + '\n'
+    );
+  } catch (e) {}
+}
+
+let cancelTimer = null;
+
+ipcMain.on('pet:dragEnd', (e) => {
+  if (!win || e.sender !== win.webContents) return;
+  if (cancelTimer) { clearTimeout(cancelTimer); cancelTimer = null; }
+  finishDrag('up');
+});
+
+/* 系统发了 pointercancel：先别结束，继续跟着鼠标走；
+   900ms 内没有真正的 pointerup 再收尾 */
+ipcMain.on('pet:dragCancel', (e) => {
+  if (!win || e.sender !== win.webContents) return;
+  if (cancelTimer) clearTimeout(cancelTimer);
+  cancelTimer = setTimeout(() => {
+    cancelTimer = null;
+    finishDrag('cancel-timeout');
+  }, 900);
 });
 
 ipcMain.on('pet:ctxmenu', (e) => {

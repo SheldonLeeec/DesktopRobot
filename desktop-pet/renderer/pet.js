@@ -187,6 +187,14 @@
 
     if (phase === 'up') {
       if (!dragging) return;
+
+      // pointercancel 不等于松手：窗口被系统挪动时会发这个事件。
+      // 真的松手一定会跟一个 pointerup，所以这里先不结束，交给主进程超时兜底
+      if (e.type === 'pointercancel') {
+        if (api) api.dragCancel();
+        return;
+      }
+
       dragging = false;
       delete el.dataset.dragging;
       if (api) api.dragEnd();
