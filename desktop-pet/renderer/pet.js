@@ -30,7 +30,13 @@
   // 扩展样式里是 right/bottom 定位，这里改成坐标定位。
   // 气泡左右两侧现在都放得下，翻边交给扩展原本的 [data-bubble] 规则
   const override = document.createElement('style');
-  override.textContent = '.qc-bot:not(.qc-wd2-prev) { right: auto !important; bottom: auto !important; left: 300px !important; top: 210px !important; }';
+  override.textContent =
+    '.qc-bot:not(.qc-wd2-prev) { right: auto !important; bottom: auto !important; left: 300px !important; top: 210px !important; }' +
+    // 便签停在左边时，把气泡翻到右边，别让纸压住话
+    '.qc-bot[data-note-side="right"] .qc-bot-bubble {' +
+    '  left: 54px !important; right: auto !important; transform-origin: 0 100% !important; }' +
+    '.qc-bot[data-note-side="right"] .qc-bot-bubble::after {' +
+    '  right: auto !important; left: -5px !important; transform: rotate(225deg) !important; }';
   Q.S.shadow.appendChild(override);
 
   /* ---------------- 气泡朝哪边 ---------------- */
@@ -98,6 +104,28 @@
     if (api && api.onCmd) {
       api.onCmd(function (cmd) {
         if (!cmd) return;
+        if (cmd.type === 'mood') {
+          if (!Q.mascot) return;
+          if (cmd.name) Q.mascot.setMood(cmd.name, cmd.ms || 0);
+          else if (Q.mascot.clearMood) Q.mascot.clearMood();
+          return;
+        }
+        if (cmd.type === 'pull') {
+          const node = Q.mascot && Q.mascot.getEl && Q.mascot.getEl();
+          if (node) {
+            if (cmd.dir) node.dataset.pull = cmd.dir;
+            else delete node.dataset.pull;
+          }
+          return;
+        }
+        if (cmd.type === 'bubbleSide') {
+          const node = Q.mascot && Q.mascot.getEl && Q.mascot.getEl();
+          if (node) {
+            if (cmd.dir) node.dataset.noteSide = cmd.dir;
+            else delete node.dataset.noteSide;
+          }
+          return;
+        }
         if (cmd.type === 'say') {
           const say = Q.mascot && (Q.mascot.sayRaw || Q.mascot.say);
           if (say) say.call(Q.mascot, cmd.text, cmd.ms || 6000, false);

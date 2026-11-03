@@ -29,7 +29,17 @@
   .qc-bot[data-dragging="1"] .qc-bot-body { transform: scale(1.06) rotate(-3deg); }
   .qc-bot:active .qc-bot-body { transform: scale(.93); }
 
+  /* 用力拖东西时的整体倾斜：单独一层，免得和身体自己的摇摆动画抢 transform */
+  .qc-bot-lean {
+    display: flex; align-items: flex-end; justify-content: center;
+    transform-origin: 50% 100%;
+    transition: transform .42s cubic-bezier(.34,1.25,.64,1);
+  }
+  .qc-bot[data-pull="left"] .qc-bot-lean { transform: rotate(-10deg) translateX(-1px); }
+  .qc-bot[data-pull="right"] .qc-bot-lean { transform: rotate(10deg) translateX(1px); }
+
   .qc-bot-body {
+    position: relative;
     width: 38px; height: 40px;
     display: flex; flex-direction: column; align-items: center;
     transform-origin: 50% 100%;
@@ -62,6 +72,29 @@
                 transform .38s cubic-bezier(.34,1.3,.64,1);
   }
   .qc-bot:hover .qc-bot-head { filter: brightness(1.08); }
+
+  /* 使劲的时候两滴汗往外冒；平时透明，淡入淡出靠 transition，不硬切 */
+  .qc-bot-sweat {
+    position: absolute; inset: 0; pointer-events: none;
+    opacity: 0; transition: opacity .3s ease;
+  }
+  .qc-bot[data-mood="strain"] .qc-bot-sweat { opacity: 1; }
+  .qc-bot-sweat i {
+    position: absolute; width: 5px; height: 7px;
+    background: linear-gradient(180deg, #e8f8ff, #8fd4ff);
+    border-radius: 50% 50% 50% 0;
+    transform: rotate(-45deg);
+    box-shadow: 0 0 5px rgba(143, 212, 255, .55);
+    animation: qc-sweat-drop 1.15s ease-in infinite;
+  }
+  .qc-bot-sweat i:nth-child(1) { left: 29px; top: 9px; }
+  .qc-bot-sweat i:nth-child(2) { left: 1px; top: 15px; animation-delay: .46s; transform: rotate(-45deg) scale(.78); }
+  @keyframes qc-sweat-drop {
+    0%   { opacity: 0; translate: 0 -2px; }
+    20%  { opacity: 1; }
+    70%  { opacity: .85; translate: 0 4px; }
+    100% { opacity: 0; translate: 0 8px; }
+  }
   .qc-bot-eyes {
     display: flex; gap: 8px;
     animation: qc-bot-look 9s ease-in-out infinite;
@@ -110,6 +143,33 @@
   .qc-bot[data-mood="sleepy"] .qc-bot-eye { height: 2.5px; border-radius: 2px; }
   /* 思考：眼珠往上瞟 */
   .qc-bot[data-mood="think"] .qc-bot-eye { transform: translateY(-1.5px); }
+
+  /* 使劲：眼睛挤成 > <，歪着脑袋，汗从两边冒出来 */
+  .qc-bot[data-mood="strain"] .qc-bot-eye {
+    width: 9px; height: 9px; border-radius: 1px; background: transparent;
+    border-top: 2.2px solid #fff; border-right: 2.2px solid #fff;
+    transform: rotate(45deg) translate(-1px, 1px);
+  }
+  .qc-bot[data-mood="strain"] .qc-bot-eye:last-child {
+    transform: rotate(-135deg) translate(-1px, -1px);
+  }
+  .qc-bot[data-mood="strain"] .qc-bot-head {
+    animation: qc-strain-head 1.1s ease-in-out infinite;
+  }
+  @keyframes qc-strain-head {
+    0%, 100% { transform: rotate(-2deg) translateY(0); }
+    50%      { transform: rotate(2deg) translateY(1px); }
+  }
+
+  /* 劲松了：眼睛、汗、脑袋一起慢慢松回去，不硬切 */
+  .qc-bot[data-mood="strain"][data-mood-out] .qc-bot-eye {
+    width: 6px; height: 9px; border-radius: 3px; background: #fff;
+    border-top-width: 0; border-right-width: 0;
+    transform: rotate(0deg) translate(0, 0);
+    transition-duration: .42s;
+  }
+  .qc-bot[data-mood="strain"][data-mood-out] .qc-bot-sweat { opacity: 0; transition-duration: .42s; }
+  .qc-bot[data-mood="strain"][data-mood-out] .qc-bot-head { animation: none; transition: transform .42s ease; }
 
   /* 被摸头：眼睛弯成月牙 + 脸颊泛红 + 冒爱心 */
   .qc-bot[data-mood="pet"] .qc-bot-eye {
@@ -1216,11 +1276,13 @@
     '</svg>';
 
   const BOT_INNER =
+    '<span class="qc-bot-lean">' +
     '<span class="qc-bot-body">' +
     '<span class="qc-bot-antenna"></span>' +
     '<span class="qc-bot-head">' +
     '<span class="qc-bot-ears">' + EARS_HTML + '</span>' +
     '<span class="qc-bot-eyes"><span class="qc-bot-eye"></span><span class="qc-bot-eye"></span></span>' +
+    '<span class="qc-bot-sweat"><i></i><i></i></span>' +
     '<span class="qc-bot-blush"><i></i><i></i></span>' +
     '<span class="qc-bot-spiral"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="' + SPIRAL + '"/></svg><svg viewBox="0 0 10 10" aria-hidden="true"><path d="' + SPIRAL + '"/></svg></span>' +
     '<span class="qc-bot-zzz"><i>z</i><i>z</i><i>z</i></span>' +
@@ -1233,7 +1295,7 @@
     '<span class="qc-bot-fly"></span>' +
     '<span class="qc-bot-qmark">?</span>' +
     '<svg class="qc-bot-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5 L10 17 L18.5 7.5"/></svg>' +
-    '</span></span>' +
+    '</span></span></span>' +
     '<span class="qc-ball"><i></i></span>' +
     '<span class="qc-car"><i class="qc-car-body"></i><i class="qc-car-cab"></i>' +
     '<i class="qc-car-w1"></i><i class="qc-car-w2"></i></span>' +
@@ -1277,6 +1339,7 @@
     pet: 920,
     yawn: 620,
     daze: 420,
+    strain: 420,
     happy: 300,
     wink: 300,
     sad: 300,
@@ -2579,5 +2642,5 @@
     };
   }
 
-  Q.mascot = { mount, getState, setState, setMood, say, settleAfter, show, destroy, moveTo, hop, rollTo, rollHome, growWeb, clearWeb, armWeb: scheduleWeb, setWebRetry: (ms) => { webRetry = Math.max(20, Number(ms) || WEB_RETRY); }, webAfter: () => WEB_AFTER, wanderOnce: wander, setSkin, nextSkin, setWear, getWear, randomWear, WEAR_ITEMS, WEAR_CN, BOT_INNER, getEl: () => el, CSS, SKINS, playFx, countTo, flyOut, peekMenu, travelTo, pickTravel, TRAVELS };
+  Q.mascot = { mount, getState, setState, setMood, clearMood, say, settleAfter, show, destroy, moveTo, hop, rollTo, rollHome, growWeb, clearWeb, armWeb: scheduleWeb, setWebRetry: (ms) => { webRetry = Math.max(20, Number(ms) || WEB_RETRY); }, webAfter: () => WEB_AFTER, wanderOnce: wander, setSkin, nextSkin, setWear, getWear, randomWear, WEAR_ITEMS, WEAR_CN, BOT_INNER, getEl: () => el, CSS, SKINS, playFx, countTo, flyOut, peekMenu, travelTo, pickTravel, TRAVELS };
 })();

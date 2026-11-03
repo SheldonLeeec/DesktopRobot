@@ -792,7 +792,7 @@ function tween(ms, fn, step = 16) {
 const easeInOut = (p) => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
 
 /* 提醒和晚间汇总共用一条便签，说话用同一句 */
-const lineOf = (r) => r.line || `${r.title}，到点啦`;
+const lineOf = (r) => r.line || '到点啦，放这儿了';
 
 function placeNoteNow(r) {
   const to = landSpot(noteSeq++);
@@ -813,21 +813,47 @@ async function walkHome(from) {
   if (!win || win.isDestroyed()) return;
   const cur = petRect();
   const dist = Math.hypot(cur.x - from.x, cur.y - from.y);
-  if (dist < 16) return;
-  const ms = Math.min(1200, Math.max(400, dist * 0.9));
-  await tween(ms, (q) => {
-    if (!win || win.isDestroyed() || followTimer) return;   // 用户抓住了它，让位
-    const e = easeInOut(q);
-    const lift = Math.abs(Math.sin(q * Math.PI * 2)) * 10;
-    moveWindow(
-      win,
-      cur.x + (from.x - cur.x) * e - PET_BOX.left,
-      cur.y + (from.y - cur.y) * e - lift - PET_BOX.top,
-      WIN_W,
-      WIN_H
-    );
-  });
-  if (!followTimer) moveWindow(win, from.x - PET_BOX.left, from.y - PET_BOX.top, WIN_W, WIN_H);
+  if (dist < 24) return;
+
+  // 回去也跳，不平移
+  const hops = Math.max(2, Math.min(4, Math.round(dist / 200)));
+  const dx = (from.x - cur.x) / hops;
+  const dy = (from.y - cur.y) / hops;
+  let cx = cur.x;
+  let cy = cur.y;
+
+  for (let i = 0; i < hops; i++) {
+    if (!win || win.isDestroyed() || followTimer) return;
+    const sx = cx;
+    const sy = cy;
+
+    await tween(60, (q) => {
+      if (followTimer) return;
+      moveWindow(win, sx - PET_BOX.left, sy + 4 * q - PET_BOX.top, WIN_W, WIN_H);
+    });
+    if (followTimer) return;
+
+    send({ type: 'hop' });
+    const tx = sx + dx;
+    const ty = sy + dy;
+    const sy0 = sy + 4;
+    await tween(380, (q) => {
+      if (followTimer) return;
+      moveWindow(
+        win,
+        sx + (tx - sx) * q - PET_BOX.left,
+        sy0 + (ty - sy0) * q - Math.sin(q * Math.PI) * 26 - PET_BOX.top,
+        WIN_W,
+        WIN_H
+      );
+    });
+    if (followTimer) return;
+
+    cx = tx;
+    cy = ty;
+    moveWindow(win, cx - PET_BOX.left, cy - PET_BOX.top, WIN_W, WIN_H);
+    await waitMs(110);
+  }
 }
 
 async function abortCeremony(note, to, home, why) {
@@ -848,6 +874,9 @@ async function runCeremony(r) {
   // 便签先藏在屏幕外，第一拍才被抽进来
   const start = edgeSpot(p);
   moveWindow(note, start.x, start.y, NOTE_W, NOTE_H);
+  if (process.env.WALK_SHOT) {
+    try { console.log('NOTE_START=x' + note.getBounds().x + ' w' + note.getBounds().width); } catch (e) {}
+  }
   note.setOpacity(1);
   note.showInactive();
   const hidden = !win || win.isDestroyed() || !win.isVisible();
@@ -864,24 +893,83 @@ async function runCeremony(r) {
   ceremonyAbort = '';
   send({ type: 'prepWalk' });
   await waitMs(120);
-  send({ type: 'hop' });
 
-  /* ① 抽：从屏幕外滑到手里，顺便从头顶绕过去 */
+  // 便签窗是新窗口，默认压在桌宠上面；把桌宠提上来，气泡才不会被纸盖住
+  if (win && !win.isDestroyed()) win.moveTop();
+
+  /* ① 一顿一顿地把它从边缘拽出来 */
   const held = heldSpot(p, to.side);
-  await tween(340, (q) => {
-    if (ceremonyAbort) return;
-    const e = 1 - Math.pow(1 - q, 3);
-    if (note && !note.isDestroyed()) {
+  send({ type: 'mood', name: 'strain' });
+  send({ type: 'pull', dir: to.side === 'left' ? 'left' : 'right' });
+
+  const TUGS = 3;
+  let px = start.x;
+  let py = start.y;
+
+  for (let i = 0; i < TUGS; i++) {
+    if (ceremonyAbort) break;
+    const tx = start.x + (held.x - start.x) * ((i + 1) / TUGS);
+    const ty = start.y + (held.y - start.y) * ((i + 1) / TUGS);
+    const fromX = px;
+    const fromY = py;
+
+    // 一拽：快出慢收，带一点上提
+    await tween(200, (q) => {
+      if (ceremonyAbort) return;
+      const e = 1 - Math.pow(1 - q, 2);
       moveWindow(
         note,
-        start.x + (held.x - start.x) * e,
-        start.y + (held.y - start.y) * e - Math.sin(q * Math.PI) * 26,
+        fromX + (tx - fromX) * e,
+        fromY + (ty - fromY) * e - Math.sin(q * Math.PI) * 7,
         NOTE_W,
         NOTE_H
       );
+    });
+    px = tx;
+    py = ty;
+    if (process.env.WALK_SHOT) {
+      try { console.log('TUG_DONE=' + i + ' x=' + note.getBounds().x); } catch (e) {}
     }
-  });
+
+    // 松一点往回收，下一把才拽得动
+    if (i < TUGS - 1) {
+      const back = 7;
+      await tween(100, (q) => {
+        if (ceremonyAbort) return;
+        moveWindow(note, px - back * q, py, NOTE_W, NOTE_H);
+      });
+      px -= back;
+      await waitMs(80);
+    }
+  }
   if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
+
+  // 最后稳稳落到手里
+  await tween(180, (q) => {
+    if (ceremonyAbort) return;
+    moveWindow(note, px + (held.x - px) * q, py + (held.y - py) * q, NOTE_W, NOTE_H);
+  });
+  px = held.x;
+  py = held.y;
+  if (process.env.WALK_SHOT) {
+    try {
+      const a = screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
+      console.log('PULL_DONE=' + JSON.stringify({
+        start: { x: start.x, y: start.y },
+        held: { x: held.x, y: held.y },
+        workArea: { left: a.x, right: a.x + a.width },
+        fullyVisible: held.x >= a.x && held.x + NOTE_W <= a.x + a.width,
+        startHidden: start.x >= a.x + a.width || start.x + NOTE_W <= a.x
+      }));
+    } catch (e) {}
+  }
+
+  // 完整露出来，停半秒，喘口气
+  await waitMs(500);
+  send({ type: 'pull', dir: '' });
+  send({ type: 'mood', name: '' });
+  await waitMs(140);
+  send({ type: 'hop' });
 
   /* ② 拖：一下一下跳过去。横向只在空中走，落地有停顿——这样才像跳，
         不然就是「一边平移一边上下浮」 */
@@ -891,10 +979,14 @@ async function runCeremony(r) {
   const CROUCH = 60;    // 起跳前压一下
   const LIFT = 30;      // 跳多高
 
-  const place = (px, py) => {
+  const placePet = (px, py) => {
     if (win && !win.isDestroyed()) {
       moveWindow(win, px - PET_BOX.left, py - PET_BOX.top, WIN_W, WIN_H);
     }
+  };
+
+  const place = (px, py) => {
+    placePet(px, py);
     if (note && !note.isDestroyed()) {
       moveWindow(
         note,
@@ -960,6 +1052,19 @@ async function runCeremony(r) {
   if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
   place(to.petX, to.petY);
 
+  /* 到地方了，原地多蹦几下 */
+  for (let i = 0; i < 3; i++) {
+    if (ceremonyAbort) break;
+    send({ type: 'hop' });
+    await tween(230, (q) => {
+      if (ceremonyAbort) return;
+      placePet(to.petX, to.petY - Math.sin(q * Math.PI) * 16);
+    });
+    placePet(to.petX, to.petY);
+    await waitMs(70);
+  }
+  if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
+
   /* ③ 放：轻轻沉一下再摆正 */
   if (note && !note.isDestroyed()) {
     await tween(160, (q) => {
@@ -969,13 +1074,17 @@ async function runCeremony(r) {
     if (!ceremonyAbort) moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
   }
 
+  if (win && !win.isDestroyed()) win.moveTop();
+  // 便签在左边就把气泡翻到右边
+  if (to.side === 'left') send({ type: 'bubbleSide', dir: 'right' });
   send({ type: 'say', text: lineOf(r), ms: 7000 });
   send({ type: 'hop' });
 
   await waitMs(1600);
 
-  /* ④ 自己走回去，便签留在中心；全程不写 pet-window.json */
+  /* ④ 自己跳回去，便签留在中心；全程不写 pet-window.json */
   await walkHome(p);
+  send({ type: 'bubbleSide', dir: '' });
 }
 
 const walkQueue = [];
@@ -1352,6 +1461,52 @@ if (!gotLock) {
           }, 1200);
         });
       }, 500);
+    }
+
+    // 调试用：BUBBLE_TEST=1 验证「便签在左边时气泡翻到右边」
+    if (process.env.BUBBLE_TEST) {
+      setTimeout(async () => {
+        try {
+          send({ type: 'bubbleSide', dir: 'right' });
+          send({ type: 'say', text: '便签放这儿了，别忘了', ms: 8000 });
+          await new Promise((r) => setTimeout(r, 700));
+          const info = await win.webContents.executeJavaScript(
+            "(function(){var s=document.getElementById('qc-pet-host').shadowRoot;" +
+            "var b=s.querySelector('.qc-bot-bubble'),r=s.querySelector('.qc-bot');" +
+            "if(!b||!r)return '{}';var rb=b.getBoundingClientRect(),rr=r.getBoundingClientRect();" +
+            "return JSON.stringify({bubbleX:Math.round(rb.x),bubbleW:Math.round(rb.width)," +
+            "robotX:Math.round(rr.x),rightOfRobot:rb.x>rr.right-2,opacity:getComputedStyle(b).opacity});})()"
+          );
+          console.log('BUBBLE_TEST=' + info);
+          if (process.env.BUBBLE_SHOT) {
+            const shot = await win.capturePage({ x: 428, y: 250, width: 520, height: 190 });
+            fs.writeFileSync(process.env.BUBBLE_SHOT, shot.toPNG());
+          }
+        } catch (e) {
+          console.log('BUBBLE_TEST_ERROR=' + e.message);
+        }
+        app.quit();
+      }, 1600);
+    }
+
+    // 调试用：MOOD_SHOT=路径 看「使劲」表情（> < + 汗 + 身体倾斜）
+    if (process.env.MOOD_SHOT) {
+      setTimeout(async () => {
+        try {
+          send({ type: 'mood', name: 'strain' });
+          send({ type: 'pull', dir: 'left' });
+          await new Promise((r) => setTimeout(r, 900));
+          const shot = await win.capturePage({ x: 428, y: 296, width: 120, height: 116 });
+          fs.writeFileSync(process.env.MOOD_SHOT, shot.resize({ width: 600, height: 580, quality: 'best' }).toPNG());
+          const errs = await win.webContents.executeJavaScript(
+            'JSON.stringify(window.__petErrors||[])'
+          );
+          console.log('mood-errors:', errs);
+        } catch (e) {
+          console.log('MOOD_SHOT_ERROR=' + e.message);
+        }
+        app.quit();
+      }, 1400);
     }
 
     // 调试用：REVIEW_TEST=1 强制跑一次晚间汇总，看便签内容
