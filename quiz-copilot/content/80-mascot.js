@@ -1988,6 +1988,9 @@
     if (e.button != null && e.button !== 0) return;
     if (e.target && e.target.closest && e.target.closest('.qc-bot-bubble')) return;
 
+    // 桌宠宿主接管拖拽：整窗移动，而不是元素在页面里挪（扩展里 Q.petDrag 不存在）
+    if (Q.petDrag) return Q.petDrag(e, 'down');
+
     const r = el.getBoundingClientRect();
     drag = {
       id: e.pointerId,
@@ -2003,6 +2006,7 @@
   }
 
   function onMove(e) {
+    if (Q.petDrag) return Q.petDrag(e, 'move');
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
@@ -2014,6 +2018,7 @@
   }
 
   function onUp(e) {
+    if (Q.petDrag) return Q.petDrag(e, 'up');
     if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
     const moved = drag.moved;
     drag = null;

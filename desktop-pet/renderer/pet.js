@@ -1,0 +1,156 @@
+/* ============================================================
+ * 桌宠宿主：定位、拖拽、点击穿透
+ * ------------------------------------------------------------
+ * 机器人本体（80-mascot.js）在扩展里是自己用 left/top 在页面里挪。
+ * 桌宠里它不能这么干——那样它只会在窗口内部滑动，窗口不动。
+ * 所以这里通过 Q.petDrag 接管拖拽：元素不动，整窗移动。
+ * ============================================================ */
+(function () {
+  const Q = window.__QC;
+  const api = window.petAPI || null;
+
+  if (!Q || !Q.mascot) {
+    console.error('[pet] 机器人模块没加载');
+    return;
+  }
+
+  /* 页面被整页放大 1.5 倍，所以这里的坐标是「放大后的 CSS 像素」。
+     520×420 的窗口 ÷ 1.5 ≈ 347×280 的视口；
+     机器人钉在右下角，左上留白给气泡（气泡最长 240，向左展开）。
+     BOT_X 必须 > 260，否则机器人会自己把气泡翻到右边去。 */
+  const BOT_X = 285;
+  const BOT_Y = 210;
+
+  const el = Q.mascot.mount();
+  if (!el) {
+    console.error('[pet] 挂载失败：Q.mascot.mount() 返回空');
+    return;
+  }
+
+  // 扩展样式里是 right/bottom 定位，这里改成坐标定位
+  const override = document.createElement('style');
+  override.textContent = '.qc-bot { right: auto !important; bottom: auto !important; }';
+  Q.S.shadow.appendChild(override);
+
+  el.style.left = BOT_X + 'px';
+  el.style.top = BOT_Y + 'px';
+
+  /* ---------------- 右键菜单交给主进程 ---------------- */
+  Q.menu = {
+    open: function () { if (api) api.ctxmenu(); }
+  };
+
+  /* 单击：现在还没有答题面板，先让它说句话，别点了没反应 */
+  const CLICK_LINES = [
+    '我在呢',
+    '今天想做点什么',
+    '番茄钟还没搬过来，快了',
+    '按右键有菜单',
+    '拖我一下试试'
+  ];
+  Q.oneKeyFlow = function () {
+    const t = CLICK_LINES[Math.floor(Math.random() * CLICK_LINES.length)];
+    Q.mascot.say(t, 2000, false);
+  };
+
+  /* ---------------- 拖拽 ---------------- */
+  let dragging = false;
+  let moved = false;
+  let downX = 0;
+  let downY = 0;
+  let suppressClick = false;
+
+  Q.petDrag = function (e, phase) {
+    if (phase === 'down') {
+      if (e.button != null && e.button !== 0) return;
+      dragging = true;
+      moved = false;
+      downX = e.screenX;
+      downY = e.screenY;
+      if (api) {
+        api.setInteractive(true);          // 拖动期间别让鼠标穿透掉
+        api.dragStart(e.screenX, e.screenY);
+      }
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      return;
+    }
+
+    if (phase === 'move') {
+      if (!dragging) return;
+      if (!moved && Math.hypot(e.screenX - downX, e.screenY - downY) < 4) return;
+      moved = true;
+      el.dataset.dragging = '1';
+      if (api) api.dragMove(e.screenX, e.screenY);
+      return;
+    }
+
+    if (phase === 'up') {
+      if (!dragging) return;
+      dragging = false;
+      delete el.dataset.dragging;
+      if (api) api.dragEnd();
+      try { el.releasePointerCapture(e.pointerId); } catch (err) {}
+
+      if (moved) {
+        // 拖完会跟一个 click，别让它触发「解题」
+        suppressClick = true;
+        setTimeout(function () { suppressClick = false; }, 120);
+      }
+    }
+  };
+
+  window.addEventListener('click', function (e) {
+    if (!suppressClick) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+
+  /* ---------------- 点击穿透 ---------------- */
+  let interactive = null;
+
+  function hitRect() {
+    const b = el.getBoundingClientRect();
+    const r = { left: b.left - 8, top: b.top - 8, right: b.right + 8, bottom: b.bottom + 8 };
+
+    const bub = el.querySelector('.qc-bot-bubble');
+    if (bub) {
+      const cs = getComputedStyle(bub);
+      const visible = parseFloat(cs.opacity) > 0.05 && cs.visibility !== 'hidden' && cs.display !== 'none';
+      if (visible) {
+        const bb = bub.getBoundingClientRect();
+        r.left = Math.min(r.left, bb.left - 6);
+        r.top = Math.min(r.top, bb.top - 6);
+        r.right = Math.max(r.right, bb.right + 6);
+        r.bottom = Math.max(r.bottom, bb.bottom + 6);
+      }
+    }
+    return r;
+  }
+
+  function syncHover(x, y) {
+    const r = hitRect();
+    const on = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    if (on === interactive) return;
+    interactive = on;
+    if (api) api.setInteractive(on);
+  }
+
+  window.addEventListener('mousemove', function (e) {
+    if (dragging) return;
+    syncHover(e.clientX, e.clientY);
+  }, { passive: true });
+
+  // 鼠标离开窗口：一定要把穿透打开，否则会继续挡住底下的窗口
+  document.addEventListener('mouseleave', function () {
+    if (dragging) return;
+    if (interactive !== false) {
+      interactive = false;
+      if (api) api.setInteractive(false);
+    }
+  });
+
+  /* ---------------- 打个招呼，确认它活着 ---------------- */
+  setTimeout(function () {
+    Q.mascot.say('我到桌面上了', 2600, false);
+  }, 500);
+})();

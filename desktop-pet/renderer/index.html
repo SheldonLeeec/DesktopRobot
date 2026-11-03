@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>QuizCopilot Pet</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    cursor: default;
+  }
+  /* 窗口本身不画任何东西，只有机器人。留出上方和左侧的空间给气泡 */
+  #stage { position: fixed; inset: 0; background: transparent; }
+</style>
+</head>
+<body>
+  <div id="stage"></div>
+
+  <!-- 先给 80-mascot.js 造一个「它以为自己在扩展里」的环境 -->
+  <script src="./shim.js"></script>
+  <!-- 台词库：必须在机器人之前 -->
+  <script src="../../quiz-copilot/content/81-lines.js"></script>
+  <!-- 机器人本体：和扩展里跑的是同一份文件 -->
+  <script src="../../quiz-copilot/content/80-mascot.js"></script>
+  <!-- 宿主逻辑：定位、拖拽、点击穿透 -->
+  <script src="./pet.js"></script>
+</body>
+</html>
