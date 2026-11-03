@@ -292,6 +292,7 @@
       sendResponse({
         url: location.href,
         title: document.title,
+        v: Q.VER,
         quiz: qs.length
           ? {
               count: qs.length,

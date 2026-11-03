@@ -227,17 +227,77 @@
   let solveTimer = null;
   function touchSolveWatch() {
     if (solveTimer) clearTimeout(solveTimer);
+    // 旧版页面脚本没有结果通道，等短一点，早点告诉用户去刷新
+    const oldExt = page && page.quiz && !page.v;
     solveTimer = setTimeout(function () {
       solveTimer = null;
       if (!Q.mascot || !Q.mascot.getState || Q.mascot.getState() !== 'thinking') return;
       setBot('warn');
-      say('这页太久没回消息，可能刷新了，再按一次', 6200);
-      settle(8000);
-    }, 180000);
+      say(oldExt ? '没收到完成消息：扩展还是旧版，去扩展页点 ↻ 再刷新这页' : '这页太久没回消息，可能刷新了，再按一次', 7200);
+      settle(9000);
+    }, oldExt ? 100000 : 180000);
   }
   function endSolveWatch() {
     if (solveTimer) clearTimeout(solveTimer);
     solveTimer = null;
+  }
+
+  /* 结果消息偶尔会丢（扩展没刷新 / service worker 刚醒）。
+     页面快照里有「这页做了几题」，拿它当第二个信号，别一直卡在思考态。 */
+  let solveMark = null;
+
+  function markSolveStart() {
+    const q = page && page.quiz;
+    solveMark = {
+      at: Date.now(),
+      url: (page && page.url) || '',
+      done: q ? Number(q.done) || 0 : 0,
+      count: q ? Number(q.count) || 0 : 0
+    };
+  }
+
+  function clearSolveMark() {
+    solveMark = null;
+  }
+
+  function finishFromPage(n) {
+    solveMark = null;
+    endSolveWatch();
+    setBot('done');
+    sayClick('这页 ' + n + ' 题好了，点这里核对', 0);
+    if (Q.mascot && Q.mascot.hop) Q.mascot.hop();
+    settle(7000);
+  }
+
+  /* 翻页就按新页重新算；同一页要看到 done 从少变多，避免把旧答案当成刚做完 */
+  function maybeFinishFromPage(p) {
+    if (!solveMark || !p || !p.quiz) return;
+
+    if (p.url !== solveMark.url) {
+      solveMark.url = p.url;
+      solveMark.at = Date.now();
+      solveMark.done = 0;
+      solveMark.count = Number(p.quiz.count) || 0;
+      return;
+    }
+
+    const count = Number(p.quiz.count) || 0;
+    const done = Number(p.quiz.done) || 0;
+    if (!count || done < count) return;
+    // 页面重载 / 重新作答会把 done 打回 0，重新起算，别拿旧进度当完成
+    if (done < solveMark.done) {
+      solveMark.done = done;
+      solveMark.at = Date.now();
+      return;
+    }
+    if (done <= solveMark.done && solveMark.done >= count) return;
+    if (Date.now() - solveMark.at < 2500) return;
+    if (Q.mascot && Q.mascot.getState && Q.mascot.getState() !== 'thinking') {
+      solveMark = null;
+      return;
+    }
+
+    finishFromPage(count);
   }
 
   /* 点详情：真正的答案在浏览器面板里，把浏览器叫到前台再打开它 */
@@ -267,6 +327,7 @@
 
     setBot('thinking');
     say('这就去看看这页', 1800);
+    markSolveStart();
 
     let r;
     try {
@@ -283,6 +344,7 @@
     }
 
     setBot('error');
+    clearSolveMark();
     const why = String((r && r.error) || '');
     if (why === 'offline') say('浏览器那边断了，等一下再按', 4000);
     else if (why === 'no-content-script') say('这页我进不去，切到题目页再叫我', 4600);
@@ -308,9 +370,12 @@
   if (api && api.onPage) {
     api.onPage(function (p) {
       page = p || page;
+      maybeFinishFromPage(page);
       // 发现这页有题，问一句「要不要我答」，同一个页面三分钟内不重复问
       const q = page && page.quiz;
       if (!q || !q.count) return;
+      // 正在答题时别插一句「要不要我答」，会把「正在填入」顶掉
+      if (Q.mascot && Q.mascot.getState && Q.mascot.getState() === 'thinking') return;
       const now = Date.now();
       if (now - lastQuizAsk < 180000) return;
       if (!bridgeOn || (Q.isBusy && Q.isBusy())) return;
@@ -344,8 +409,9 @@
         return;
       }
 
-      // 有最终结果了，拆掉超时保险
+      // 有最终结果了，拆掉超时保险和页面兜底
       endSolveWatch();
+      clearSolveMark();
 
       // 整卷的收尾（连续做题自己的结算）
       if (r.chain === 'done') {

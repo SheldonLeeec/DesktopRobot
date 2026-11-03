@@ -115,6 +115,7 @@ class Bridge extends EventEmitter {
         this.page = {
           url: String(p.url || '').slice(0, 500),
           title: String(p.title || '').slice(0, 200),
+          v: String(p.v || '').slice(0, 20),
           quiz: p.quiz && typeof p.quiz === 'object'
             ? {
                 count: Number(p.quiz.count) || 0,

@@ -159,6 +159,10 @@
       wait = RECONNECT_MIN;
       send({ t: 'hello', v: 1, browser: 'chromium', token: await token() });
       setConnected(true);
+      // 补发断线期间攒下的答题结果（hello 先走）
+      while (pendingReports.length) {
+        try { sock.send(JSON.stringify(pendingReports.shift())); } catch (e) { break; }
+      }
       scheduleSnapshot();
       snapshot();
       log('connected');
@@ -191,8 +195,20 @@
 
   /* 给 background 用：页面里答完了、出错了，顺路捎给桌宠。
      网页机器人被藏起来时，这是唯一能告诉用户「做完了」的通道。 */
+  const pendingReports = [];
+
   function report(result) {
-    send({ t: 'result', result: result || null });
+    const payload = { t: 'result', result: result || null };
+    if (ws && ws.readyState === 1) {
+      try { ws.send(JSON.stringify(payload)); } catch (e) {}
+      // 最终结果出来就补一次页面快照，桌宠的设置页/兜底逻辑能马上看到 done
+      if (result && !result.stage) setTimeout(snapshot, 400);
+      return;
+    }
+    // service worker 刚醒 / 正在重连：先排队，连上后补发，别把「做完了」弄丢
+    pendingReports.push(payload);
+    if (pendingReports.length > 20) pendingReports.shift();
+    connect();
   }
 
   try {

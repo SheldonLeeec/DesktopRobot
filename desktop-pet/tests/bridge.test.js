@@ -129,12 +129,14 @@ test('页面配置、下发设置、答题结果回传', async () => {
     page: {
       url: 'https://example.com/quiz',
       title: '小测验',
+      v: '1.25.0',
       quiz: { count: 6, done: 4 },
       cfg: { autoFill: true, autoPage: true, pageLimit: 50, hideWithBridge: false, showFab: true }
     }
   }));
   await pause(120);
   assert.equal(gotPage.quiz.count, 6);
+  assert.equal(gotPage.v, '1.25.0');
   assert.equal(gotPage.cfg.autoPage, true);
   assert.equal(gotPage.cfg.pageLimit, 50);
   assert.equal(gotPage.cfg.hideWithBridge, false);
