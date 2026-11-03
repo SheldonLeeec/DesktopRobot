@@ -18,9 +18,29 @@
   let wait = RECONNECT_MIN;
   let snapTimer = null;
   let lastPage = '';
+  let connected = false;
 
   function log() {
     try { console.log.apply(console, ['[bridge]'].concat([].slice.call(arguments))); } catch (e) {}
+  }
+
+  /* 桌宠在不在，直接决定网页里要不要显示小机器人。
+     每次连上/断开都广播一遍，已经打开的标签页不用刷新就能跟着变。 */
+  async function broadcast(on) {
+    try {
+      const tabs = await chrome.tabs.query({});
+      for (const t of tabs) {
+        if (!t || !t.id) continue;
+        chrome.tabs.sendMessage(t.id, { type: 'QC_BRIDGE', on: !!on }).catch(() => {});
+      }
+    } catch (e) {}
+  }
+
+  function setConnected(on) {
+    const next = !!on;
+    if (connected === next) return;
+    connected = next;
+    broadcast(next);
   }
 
   async function token() {
@@ -64,12 +84,51 @@
     try { ws.send(JSON.stringify(obj)); } catch (e) {}
   }
 
+  /* 桌宠是设置的中心：它把答题相关的开关推过来，这里落到 storage，
+     content script 自己的 onChanged 会接住，不用额外通知 */
+  async function applyConfig(arg) {
+    const a = arg && typeof arg === 'object' ? arg : {};
+    const patch = {};
+    if ('autoFill' in a) patch.autoFill = !!a.autoFill;
+    if ('autoPage' in a) patch.autoPage = !!a.autoPage;
+    if ('pageLimit' in a) patch.pageLimit = Math.max(1, Math.min(200, Math.round(Number(a.pageLimit) || 30)));
+    if ('hideWithBridge' in a) patch.hideWithBridge = a.hideWithBridge !== false;
+    if ('showFab' in a) patch.showFab = a.showFab !== false;
+
+    // 和设置页同样的联动：翻页必须填；不填就不翻页
+    if (patch.autoPage) patch.autoFill = true;
+    if (patch.autoFill === false) patch.autoPage = false;
+
+    try {
+      await chrome.storage.sync.set(patch);
+      return { ok: true, data: patch };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  }
+
+  /* 桌宠点「详情」：把浏览器叫到前台，再只开不合地打开面板 */
+  async function openPanelAndFocus() {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id) return { ok: false, error: 'no-tab' };
+    try { await chrome.tabs.update(tab.id, { active: true }); } catch (e) {}
+    try { if (tab.windowId) await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {}
+    try {
+      const resp = await chrome.tabs.sendMessage(tab.id, { type: 'QC_OPEN_PANEL' });
+      return { ok: true, data: resp || null };
+    } catch (e) {
+      return { ok: false, error: 'no-content-script' };
+    }
+  }
+
   async function onCmd(msg) {
     const action = String(msg.action || '');
     let r;
     if (action === 'solve') r = await toActiveTab('QC_ONEKEY');
     else if (action === 'start') r = await toActiveTab('QC_START');
     else if (action === 'panel') r = await toActiveTab('QC_TOGGLE_PANEL');
+    else if (action === 'panel-open') r = await openPanelAndFocus();
+    else if (action === 'config') r = await applyConfig(msg.arg);
     else if (action === 'ping') r = { ok: true, data: { pong: Date.now() } };
     else r = { ok: false, error: 'unknown-action' };
 
@@ -99,6 +158,7 @@
     sock.onopen = async () => {
       wait = RECONNECT_MIN;
       send({ t: 'hello', v: 1, browser: 'chromium', token: await token() });
+      setConnected(true);
       scheduleSnapshot();
       snapshot();
       log('connected');
@@ -115,6 +175,7 @@
     sock.onclose = () => {
       if (snapTimer) { clearInterval(snapTimer); snapTimer = null; }
       ws = null;
+      setConnected(false);
       retry();
     };
 
@@ -127,6 +188,16 @@
     setTimeout(connect, wait);
     wait = Math.min(RECONNECT_MAX, Math.round(wait * 1.6));
   }
+
+  /* 给 background 用：页面里答完了、出错了，顺路捎给桌宠。
+     网页机器人被藏起来时，这是唯一能告诉用户「做完了」的通道。 */
+  function report(result) {
+    send({ t: 'result', result: result || null });
+  }
+
+  try {
+    self.QCBridge = { connected: () => connected, report: report };
+  } catch (e) {}
 
   // service worker 每次被唤醒都跑一遍；已经连着就直接返回
   connect();

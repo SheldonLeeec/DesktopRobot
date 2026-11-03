@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   // 浏览器桥
   onBridge: (cb) => ipcRenderer.on('pet:bridge', (_e, s) => cb(s)),
   onPage: (cb) => ipcRenderer.on('pet:page', (_e, p) => cb(p)),
+  onResult: (cb) => ipcRenderer.on('pet:result', (_e, r) => cb(r)),
   bridgeStatus: () => ipcRenderer.invoke('bridge:status'),
   bridgeSolve: () => ipcRenderer.invoke('bridge:solve'),
   bridgeCmd: (action) => ipcRenderer.invoke('bridge:cmd', action),

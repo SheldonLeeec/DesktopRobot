@@ -184,8 +184,16 @@
     if (!cfg) return;
     if (cfg.chatLevel != null) Q.S.chatLevel = Number(cfg.chatLevel);
     if (cfg.appLevel != null && Q.chat && Q.chat.setAppLevel) Q.chat.setAppLevel(Number(cfg.appLevel));
+    if (cfg.answerHotkey != null) Q.S.answerHotkey = String(cfg.answerHotkey);
   }
   if (api && api.getConfig) api.getConfig().then(applyChatCfg).catch(function () {});
+
+  /* 把 Accelerator 写得像人话，气泡里带一句「按 Ctrl+Alt+A」 */
+  function keyText() {
+    const a = String((Q.S && Q.S.answerHotkey) || '');
+    if (!a) return '';
+    return a.replace('CommandOrControl', 'Ctrl').replace('Command', 'Cmd').replace(/\+/g, '+');
+  }
 
   /* 前台换了软件：主进程推过来，这里只负责转给话术调度 */
   if (api && api.onApp) {
@@ -204,17 +212,61 @@
     if (Q.mascot && Q.mascot.say) Q.mascot.say(text, ms || 5000, false);
   }
 
+  /* 和网页里那套一模一样的「收工」：绿头 + 对勾 + 盖章 + 可点的详情气泡 */
+  function setBot(state) {
+    if (Q.mascot && Q.mascot.setState) Q.mascot.setState(state);
+  }
+  function settle(ms) {
+    if (Q.mascot && Q.mascot.settleAfter) Q.mascot.settleAfter(ms);
+  }
+  function sayClick(text, ms) {
+    if (Q.mascot && Q.mascot.say) Q.mascot.say(text, ms == null ? 0 : ms, true);
+  }
+
+  /* 页面刷新/脚本被卸载时不会有人回结果，别让它一直卡在「思考」 */
+  let solveTimer = null;
+  function touchSolveWatch() {
+    if (solveTimer) clearTimeout(solveTimer);
+    solveTimer = setTimeout(function () {
+      solveTimer = null;
+      if (!Q.mascot || !Q.mascot.getState || Q.mascot.getState() !== 'thinking') return;
+      setBot('warn');
+      say('这页太久没回消息，可能刷新了，再按一次', 6200);
+      settle(8000);
+    }, 180000);
+  }
+  function endSolveWatch() {
+    if (solveTimer) clearTimeout(solveTimer);
+    solveTimer = null;
+  }
+
+  /* 点详情：真正的答案在浏览器面板里，把浏览器叫到前台再打开它 */
+  Q.bubbleAction = function () {
+    if (Q.mascot && Q.mascot.say) Q.mascot.say('', 0, false);
+    if (!bridgeOn || !api || !api.bridgeCmd) {
+      say('浏览器没连上，看不到详情', 3200);
+      return;
+    }
+    say('详情在浏览器面板里，我把它叫到前面', 2400);
+    try {
+      const p = api.bridgeCmd('panel-open');
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  };
+
   /* 让扩展去答题：这里只说一句，活是扩展干的 */
   async function runBrowserSolve() {
     if (!api || !api.bridgeSolve) return false;
 
     if (!bridgeOn) {
+      setBot('error');
       say('浏览器还没连上，先把扩展装上', 4200);
+      settle(6000);
       return false;
     }
 
-    if (Q.mascot && Q.mascot.setMood) Q.mascot.setMood('strain', 1200);
-    say('我去看看这页', 2000);
+    setBot('thinking');
+    say('这就去看看这页', 1800);
 
     let r;
     try {
@@ -224,17 +276,19 @@
     }
 
     if (r && r.ok) {
-      const n = page && page.quiz ? page.quiz.count : 0;
-      say(n ? '这页 ' + n + ' 道，交给我' : '开始了，我盯着这页', 4000);
-      if (Q.mascot && Q.mascot.hop) Q.mascot.hop();
+      setBot('thinking');
+      say('正在读题…', 0);
+      touchSolveWatch();
       return true;
     }
 
+    setBot('error');
     const why = String((r && r.error) || '');
-    if (why === 'offline') say('浏览器那边断了，等一下再试', 4000);
+    if (why === 'offline') say('浏览器那边断了，等一下再按', 4000);
     else if (why === 'no-content-script') say('这页我进不去，切到题目页再叫我', 4600);
     else if (why === 'timeout') say('题目有点多，我还在想', 4200);
     else say('没办成，扩展可能没加载好', 4200);
+    settle(7000);
     return false;
   }
   Q.runBrowserSolve = runBrowserSolve;
@@ -264,8 +318,101 @@
       setTimeout(function () {
         if (!Q.mascot || !Q.mascot.say) return;
         Q.mascot.setMood && Q.mascot.setMood('peek', 1600);
-        say('这页有 ' + q.count + ' 道题，双击我就开始', 6000);
+        const k = keyText();
+        say('这页有 ' + q.count + ' 道题，' + (k ? '按 ' + k + ' 或 ' : '') + '双击我', 6500);
       }, 900);
+    });
+  }
+
+  /* 答题结果：网页机器人让位之后，这里就是那个机器人——
+     进度、绿勾、盖章、可点的详情，一样不少 */
+  if (api && api.onResult) {
+    api.onResult(function (r) {
+      if (!r) return;
+
+      // 过程播报：读到几题 / 正在填
+      if (r.stage === 'read') {
+        touchSolveWatch();
+        setBot('thinking');
+        say('读到 ' + r.count + ' 题，作答中…', 0);
+        return;
+      }
+      if (r.stage === 'filling') {
+        touchSolveWatch();
+        setBot('thinking');
+        say('正在填入 ' + r.count + ' 题…', 0);
+        return;
+      }
+
+      // 有最终结果了，拆掉超时保险
+      endSolveWatch();
+
+      // 整卷的收尾（连续做题自己的结算）
+      if (r.chain === 'done') {
+        setBot('done');
+        sayClick(r.message || '全部做完，点这里核对', 0);
+        if (Q.mascot && Q.mascot.hop) Q.mascot.hop();
+        settle(7000);
+        return;
+      }
+      if (r.chain === 'stopped') {
+        setBot('idle');
+        say(r.message || '好，先停在这儿', 4200);
+        return;
+      }
+      if (r.chain === 'warn' || r.chain === 'error') {
+        setBot(r.chain === 'warn' ? 'warn' : 'error');
+        say(r.message || '先停在这儿了', 7000);
+        settle(8000);
+        return;
+      }
+
+      if (r.ok) {
+        const n = Number(r.filled != null ? r.filled : r.answered) || 0;
+        const conflict = Number(r.conflict) || 0;
+
+        if (r.code) {
+          setBot('done');
+          sayClick('代码写进去了，点这里核对', 0);
+        } else if (r.fromChain) {
+          setBot('done');
+          say('这页 ' + n + ' 题好了，接着翻', 3800);
+        } else if (r.filled) {
+          setBot(conflict ? 'warn' : 'done');
+          if (conflict && Q.mascot.setMood) Q.mascot.setMood('confused', 1900);
+          sayClick(
+            conflict
+              ? '已填 ' + n + '/' + (r.total || n) + '，' + conflict + ' 题对不上，点这里核对'
+              : '已填 ' + n + ' 题，点这里核对',
+            0
+          );
+        } else {
+          setBot(conflict ? 'warn' : 'done');
+          if (conflict && Q.mascot.setMood) Q.mascot.setMood('confused', 1900);
+          sayClick(
+            conflict
+              ? '答完 ' + n + ' 题，' + conflict + ' 题对不上，点这里看'
+              : '答完 ' + n + ' 题，点这里看答案',
+            0
+          );
+        }
+
+        if (Q.mascot && Q.mascot.hop) Q.mascot.hop();
+        settle(6000);
+        return;
+      }
+
+      setBot('error');
+      if (r.reason === 'no-question') {
+        say('这页没认出题目，切到题目页再试', 6000);
+        settle(8000);
+      } else if (r.reason === 'no-answer') {
+        say('这次没拿到答案，再试一下', 6000);
+        settle(7000);
+      } else {
+        say('答题出错了：' + String(r.error || '').slice(0, 16), 6000);
+        settle(8000);
+      }
     });
   }
 

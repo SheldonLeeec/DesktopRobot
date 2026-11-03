@@ -49,6 +49,7 @@ appWatch.on('error', () => {});
 /* 浏览器桥：扩展连上来之后，桌宠就能让它去干活 */
 const bridge = new Bridge();
 bridge.on('error', () => {});
+let bridgeWasOn = false;
 
 const stateFile = () => path.join(app.getPath('userData'), 'pet-window.json');
 
@@ -312,12 +313,22 @@ function statusLine() {
   return `${p.paused ? '已暂停' : kind + '中'} · 还剩 ${clock}`;
 }
 
+/* 菜单里给个快捷键提示；不挂 accelerator，避免和全局键重复触发 */
+function hotkeyText() {
+  return String(answerHotkey || '')
+    .replace('CommandOrControl', 'Ctrl')
+    .replace('Command', 'Cmd')
+    .replace(/\+/g, ' + ');
+}
+
 function menuTemplate(forTray) {
+  const hk = hotkeyText();
   const items = [
     { label: statusLine(), enabled: false },
     { label: bridge.connected ? '浏览器已连接' : '浏览器未连接 · 装好扩展会自动连上', enabled: false },
     { type: 'separator' },
-    { label: '⚡  让浏览器答题', enabled: bridge.connected, click: () => send({ type: 'solve' }) },
+    { label: '⚡  让浏览器答题' + (hk ? '    ' + hk : ''), enabled: bridge.connected, click: () => send({ type: 'solve' }) },
+    { label: '📋  打开答题面板', enabled: bridge.connected, click: () => bridge.send('panel-open') },
     { label: '⏱  番茄钟面板', accelerator: 'Ctrl+Alt+P', click: openPomo },
     { label: '☑  待办与提醒', accelerator: 'Ctrl+Alt+T', click: openTodo },
     ...(focusEngine?.data.current
@@ -416,6 +427,12 @@ const DEFAULT_CONFIG = {
   temperature: 0.7,
   chatLevel: 3,   // 闲聊：0 安静 / 1 少 / 2 正常 / 3 多
   appLevel: 3,    // 切换软件：0 不说 / 1 少 / 2 正常 / 3 多
+  // 答题：这些会同步给浏览器扩展，扩展照着做
+  autoFill: true,            // 答完直接写进页面
+  autoPage: false,           // 自动翻页（连续做题）
+  pageLimit: 30,             // 最多连做几页
+  hideWithBridge: true,      // 桌宠在时隐藏网页里的小机器人
+  answerHotkey: 'CommandOrControl+Alt+A',  // 全局答题快捷键
   bridgePort: BRIDGE_PORT,  // 浏览器桥端口
   bridgeToken: ''           // 留空表示不校验（只监听本机回环）
 };
@@ -519,19 +536,50 @@ ipcMain.handle('chat:send', async (e, messages) => {
   }
 });
 
-ipcMain.handle('settings:get', () => loadConfig());
-ipcMain.handle('settings:save', (e, cfg) => {
+ipcMain.handle('settings:get', () => Object.assign({}, loadConfig(), { hotkeyActive: answerHotkey }));
+ipcMain.handle('settings:save', async (e, cfg) => {
+  const prev = loadConfig();
   const next = Object.assign({}, DEFAULT_CONFIG, cfg || {});
+
+  /* 快捷键先试：被别的软件占了就保留原来的，别让设置页显示一个按了没反应的键 */
+  const wanted = String(next.answerHotkey == null ? DEFAULT_CONFIG.answerHotkey : next.answerHotkey).trim();
+  let hotkey = { ok: true, accel: wanted };
+  if (wanted !== answerHotkey) {
+    hotkey = registerAnswerHotkey(wanted);
+    if (!hotkey.ok) {
+      const back = String(prev.answerHotkey || '');
+      registerAnswerHotkey(back);
+      next.answerHotkey = back;
+      hotkey.kept = back;
+    }
+  }
+
   const ok = saveConfig(next);
+  if (!ok) {
+    // 写盘失败就把快捷键换回上一个，别留下一个只在内存里生效的键
+    registerAnswerHotkey(String(prev.answerHotkey || ''));
+    return { ok: false, hotkey: hotkey };
+  }
+
   // 说话频率改完立刻生效，不用重启桌宠
-  if (ok && win && !win.isDestroyed()) {
+  if (win && !win.isDestroyed()) {
     win.webContents.send('pet:cmd', {
       type: 'chatCfg',
       chatLevel: next.chatLevel,
-      appLevel: next.appLevel
+      appLevel: next.appLevel,
+      answerHotkey: next.answerHotkey
     });
   }
-  return { ok };
+
+  // 答题开关同步给扩展；离线就先存着，桥连上时会自动补推
+  const pushed = await pushAnswerConfig(next);
+
+  return {
+    ok: true,
+    hotkey: hotkey,
+    pushed: !!pushed.ok,
+    pushError: pushed.ok ? '' : String(pushed.error || '')
+  };
 });
 
 /* ---------------- 浏览器桥 ---------------- */
@@ -541,10 +589,106 @@ ipcMain.handle('bridge:page', () => bridge.page);
 /* 让扩展去答题：动作名交给它自己分发，这边不关心细节 */
 ipcMain.handle('bridge:solve', () => bridge.send('solve'));
 ipcMain.handle('bridge:cmd', (e, action) => {
-  const allow = new Set(['solve', 'start', 'panel', 'ping']);
+  const allow = new Set(['solve', 'start', 'panel', 'panel-open', 'config', 'ping']);
   if (!allow.has(String(action))) return { ok: false, error: 'bad-action' };
   return bridge.send(String(action));
 });
+
+/* ---------------- 答题设置 / 全局快捷键 ---------------- */
+
+/* 只把「答题怎么做」交给扩展；API Key 那些留在桌宠自己这儿 */
+function answerCfg(cfg) {
+  return {
+    autoFill: cfg.autoFill !== false,
+    autoPage: !!cfg.autoPage,
+    pageLimit: Number(cfg.pageLimit) || 30,
+    hideWithBridge: cfg.hideWithBridge !== false
+  };
+}
+
+/* 推给扩展：失败也不吵，等桥连上会自动补一次 */
+async function pushAnswerConfig(cfg) {
+  if (!bridge.connected) return { ok: false, error: 'offline' };
+  try {
+    return await bridge.send('config', answerCfg(cfg), 8000);
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+let answerHotkey = '';
+
+/* 在任何软件里按下都能让浏览器开始答题；扩展不在就直说 */
+function onAnswerHotkey() {
+  if (!bridge.connected) {
+    send({ type: 'say', text: '浏览器还没连上，先把扩展打开', ms: 4200 });
+    return;
+  }
+  // 统一走渲染层那条流程：思考态、过程播报、超时保险都在 pet.js 里
+  send({ type: 'solve' });
+}
+
+/* 换键：先撤旧的再注册新的；被别人占用就返回 ok:false，由调用方决定怎么提示 */
+function registerAnswerHotkey(accel) {
+  if (answerHotkey) {
+    try { globalShortcut.unregister(answerHotkey); } catch (e) {}
+    answerHotkey = '';
+  }
+
+  const a = String(accel || '').trim();
+  if (!a) return { ok: true, accel: '' };
+
+  let ok = false;
+  try { ok = globalShortcut.register(a, onAnswerHotkey); } catch (e) { ok = false; }
+  if (ok) answerHotkey = a;
+  return { ok: ok, accel: a };
+}
+
+/* 启动时把存下来的键装回去；如果被占用，退回默认键，设置页才不会显示一个假的 */
+function initAnswerHotkey() {
+  const c = loadConfig();
+  const want = c.answerHotkey == null ? DEFAULT_CONFIG.answerHotkey : String(c.answerHotkey);
+  const first = registerAnswerHotkey(want);
+  if (first.ok) return first;
+
+  if (want && want !== DEFAULT_CONFIG.answerHotkey) {
+    const second = registerAnswerHotkey(DEFAULT_CONFIG.answerHotkey);
+    if (second.ok) {
+      try { saveConfig(Object.assign({}, c, { answerHotkey: DEFAULT_CONFIG.answerHotkey })); } catch (e) {}
+      return second;
+    }
+  }
+  return first;
+}
+
+/* 桌宠被藏起来时，气泡和绿勾都看不见，用系统通知兜个底。
+   只报「一页/整卷的最终结果」，过程里的 read/filling 不打扰。 */
+function notifyAnswerResult(r) {
+  if (!r || r.stage) return;
+  if (!win || win.isDestroyed() || win.isVisible()) return;
+
+  let title = '答题完成';
+  let body = '';
+  if (r.chain === 'done') {
+    title = '整份做完了';
+    body = r.message || `共 ${r.pages || 0} 页 / ${r.total || 0} 题`;
+  } else if (r.chain === 'warn' || r.chain === 'error') {
+    title = '连续做题先停了';
+    body = r.message || '';
+  } else if (r.ok) {
+    body = r.code ? '代码写进去了' : r.filled ? `已填 ${r.filled} 题` : `答完 ${r.answered || 0} 题`;
+  } else {
+    title = '答题没成功';
+    body = r.reason === 'no-question' ? '这页没认出题目' : (r.error || '再试一次');
+  }
+  if (!body) return;
+
+  try {
+    const n = new Notification({ title, body: String(body).slice(0, 120) });
+    n.on('click', () => { if (win && !win.isDestroyed()) win.show(); });
+    n.show();
+  } catch (e) {}
+}
 
 /* ---------------- 设置窗口 ---------------- */
 
@@ -557,9 +701,13 @@ function openSettings() {
     return;
   }
 
+  // 设置项变多了：默认高一点，小屏幕就贴着工作区留边，内容自己滚
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const H = Math.min(820, Math.max(560, area.height - 40));
+
   settingsWin = new BrowserWindow({
     width: 480,
-    height: 560,
+    height: H,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -1472,6 +1620,16 @@ if (!gotLock) {
     } catch (e) {}
 
     initFocus();
+
+    // 快捷键要在建托盘之前装好：菜单里的提示直接照着当前配置画
+    // 藏起来以后还能叫回来：全局快捷键，任何界面都生效
+    try {
+      globalShortcut.register('CommandOrControl+Alt+Q', toggleWin);
+      globalShortcut.register('CommandOrControl+Alt+P', openPomo);
+      globalShortcut.register('CommandOrControl+Alt+T', openTodo);
+    } catch (e) {}
+    initAnswerHotkey();
+
     createWindow();
     createTray();
 
@@ -1481,12 +1639,20 @@ if (!gotLock) {
     });
     appWatch.start();
 
-    // 浏览器桥：状态和页面快照都推给渲染层
+    // 浏览器桥：状态、页面快照、答题结果都推给渲染层
     bridge.on('status', (s) => {
       if (win && !win.isDestroyed()) win.webContents.send('pet:bridge', s);
+      const on = !!(s && s.connected);
+      // 刚连上：把桌宠这边的答题设置推过去，两边不会各说各话
+      if (on && !bridgeWasOn) setTimeout(() => pushAnswerConfig(loadConfig()), 200);
+      bridgeWasOn = on;
     });
     bridge.on('page', (p) => {
       if (win && !win.isDestroyed()) win.webContents.send('pet:page', p);
+    });
+    bridge.on('result', (r) => {
+      notifyAnswerResult(r);
+      if (win && !win.isDestroyed()) win.webContents.send('pet:result', r);
     });
     {
       const c = loadConfig();
@@ -1495,13 +1661,6 @@ if (!gotLock) {
 
     // 第一次启动把配置写出来，方便直接改文件
     if (!fs.existsSync(configFile())) saveConfig(DEFAULT_CONFIG);
-
-    // 藏起来以后还能叫回来：全局快捷键，任何界面都生效
-    try {
-      globalShortcut.register('CommandOrControl+Alt+Q', toggleWin);
-      globalShortcut.register('CommandOrControl+Alt+P', openPomo);
-      globalShortcut.register('CommandOrControl+Alt+T', openTodo);
-    } catch (e) {}
 
     // 调试用：POMO_SHOT=路径 时自动开番茄窗、截一张图、退出
     if (process.env.POMO_SHOT) {
@@ -1655,6 +1814,34 @@ if (!gotLock) {
         }
         app.quit();
       }, 1600);
+    }
+
+    // 调试用：RESULT_SHOT=路径 模拟一次答题完成，看绿勾 / 盖章 / 可点的详情
+    if (process.env.RESULT_SHOT) {
+      setTimeout(async () => {
+        try {
+          const kind = process.env.RESULT_KIND || 'ok';
+          const payload = kind === 'warn'
+            ? { ok: true, filled: 4, total: 6, answered: 6, conflict: 2 }
+            : kind === 'error'
+              ? { ok: false, reason: 'error', error: '模型返回超时' }
+              : { ok: true, filled: 5, total: 5, answered: 5, conflict: 0 };
+          win.webContents.send('pet:result', payload);
+          await new Promise((r) => setTimeout(r, 900));
+          const info = await win.webContents.executeJavaScript(
+            "(function(){var s=document.getElementById('qc-pet-host').shadowRoot;" +
+            "var b=s.querySelector('.qc-bot'),t=s.querySelector('.qc-bot-bubble-txt');" +
+            "return JSON.stringify({state:b&&b.dataset.state,act:b&&b.querySelector('.qc-bot-bubble').dataset.act," +
+            "text:t?t.textContent:'',stamp:!!b&&!!b.querySelector('.qc-bot-stamp')});})()"
+          );
+          console.log('RESULT_TEST=' + info);
+          const shot = await win.capturePage({ x: 40, y: 230, width: 560, height: 220 });
+          fs.writeFileSync(process.env.RESULT_SHOT, shot.toPNG());
+        } catch (e) {
+          console.log('RESULT_SHOT_ERROR=' + e.message);
+        }
+        app.quit();
+      }, 1500);
     }
 
     // 调试用：MOOD_SHOT=路径 看「使劲」表情（> < + 汗 + 身体倾斜）
@@ -2014,6 +2201,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    try { globalShortcut.unregisterAll(); } catch (e) {}
     try { appWatch.stop(); } catch (e) {}
     try { bridge.stop(); } catch (e) {}
   });

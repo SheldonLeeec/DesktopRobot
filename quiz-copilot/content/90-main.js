@@ -11,6 +11,27 @@
 
   let flowBusy = false;
 
+  /* 结果回传：网页里的小机器人被桌宠接管后会藏起来，
+     完成情况只能靠这条消息告诉桌宠，别让用户干等 */
+  function reportResult(r) {
+    try {
+      chrome.runtime.sendMessage(
+        {
+          type: 'QC_RESULT',
+          result: Object.assign(
+            { url: location.href, title: document.title, at: Date.now() },
+            r || {}
+          )
+        },
+        () => {
+          // 后台可能没醒 / 扩展刚重载，读一下 lastError 免得控制台报红
+          try { void chrome.runtime.lastError; } catch (e) {}
+        }
+      );
+    } catch (e) {}
+  }
+  Q.reportResult = reportResult;
+
   /* ---------- 一键解题：读题 → 作答 →（自动填开着时）填入 ---------- */
   /* 「自动填」开着：点完直接把答案写进页面。
      关着：只算出答案，弹个气泡提示可以看详情。 */
@@ -59,12 +80,14 @@
           true
         );
         bot.settleAfter(10000);
+        reportResult({ ok: false, reason: 'no-question', kind: kind, fromChain: fromChain });
         return;
       }
 
       S.questions = qs;
       render();
       bot.say(`读到 ${qs.length} 题，作答中…`, 0);
+      reportResult({ stage: 'read', count: qs.length, fromChain: fromChain });
 
       // 作答阶段先别自动填，把「填」留成独立一步，节奏才看得见
       await solve({ autoFill: false });
@@ -73,6 +96,7 @@
         bot.setState('error');
         bot.say('作答失败：' + String(S.error).slice(0, 22), 6000, true);
         bot.settleAfter(7000);
+        reportResult({ ok: false, reason: 'error', error: String(S.error).slice(0, 80), fromChain: fromChain });
         return;
       }
 
@@ -82,6 +106,7 @@
         bot.setState('error');
         bot.say('没拿到答案', 6000, true);
         bot.settleAfter(7000);
+        reportResult({ ok: false, reason: 'no-answer', fromChain: fromChain });
         return;
       }
 
@@ -91,10 +116,12 @@
         if (conflict) bot.setMood('confused', 1900);
         bot.say(conflict ? `答完 ${answered} 题，${conflict} 题与解析对不上` : `答完 ${answered} 题，点这里看答案`, 0, true);
         bot.settleAfter(4200);
+        reportResult({ ok: true, answered: answered, conflict: conflict, filled: 0, total: answered, fromChain: fromChain });
         return;
       }
 
       bot.say(`正在填入 ${answered} 题…`, 0);
+      reportResult({ stage: 'filling', count: answered, fromChain: fromChain });
       const st2 = fillAll() || { ok: 0, total: answered, fail: 0 };
       const total = st2.total || answered;
 
@@ -118,10 +145,21 @@
         );
         bot.settleAfter(4200);
       }
+      reportResult({
+        ok: true,
+        answered: answered,
+        conflict: conflict,
+        filled: st2.ok,
+        failed: st2.fail,
+        total: total,
+        code: S.questions.some((q) => q.type === 'code'),
+        fromChain: fromChain
+      });
     } catch (e) {
       bot.setState('error');
       bot.say(String((e && e.message) || e).slice(0, 30), 6000, true);
       bot.settleAfter(7000);
+      reportResult({ ok: false, reason: 'exception', error: String((e && e.message) || e).slice(0, 80), fromChain: fromChain });
     } finally {
       flowBusy = false;
     }
@@ -156,6 +194,54 @@
     } catch (e) {}
   };
 
+  /* ---------- 网页里的小机器人：桌宠在时让位 ---------- */
+  /* 只藏不销毁：桌宠一断线，原样回来。设置里也能强行让它一直显示。 */
+  function mascotWanted() {
+    if (S.showFab === false) return false;
+    if (S.hideWithBridge !== false && S.bridgeOn) return false;
+    return true;
+  }
+
+  function applyMascot() {
+    if (!Q.mascot) return;
+    if (!mascotWanted()) {
+      // 藏之前把气泡收掉，免得下次露面还挂着上一轮的结果
+      try { Q.mascot.say('', 0, false); } catch (e) {}
+      if (Q.mascot.getEl && Q.mascot.getEl()) Q.mascot.show(false);
+      return;
+    }
+    Q.mascot.mount();
+    if (Q.mascot.show) Q.mascot.show(true);
+    // 重新挂载后计时牌是新的，把当前剩余时间补画上去
+    if (Q.pomo && Q.pomo.repaint) Q.pomo.repaint();
+  }
+  Q.applyMascot = applyMascot;
+
+  /* 页面刚加载时桥可能还没广播过来，主动问一次，避免先闪一下再消失 */
+  function askBridge() {
+    try {
+      chrome.runtime.sendMessage({ type: 'QC_BRIDGE_STATE' }, (r) => {
+        try { void chrome.runtime.lastError; } catch (e) {}
+        S.bridgeOn = !!(r && r.on);
+        applyMascot();
+      });
+    } catch (e) {
+      applyMascot();
+    }
+  }
+  /* 只在「以为桌宠还在」的时候复查：service worker 被系统回收时，
+     断开广播可能发不出来，靠这个兜底把机器人放回来 */
+  let bridgeWatchTimer = null;
+  function watchBridge() {
+    if (bridgeWatchTimer) return;
+    bridgeWatchTimer = setInterval(() => {
+      if (!S.bridgeOn) return;
+      askBridge();
+    }, 15000);
+  }
+  Q.watchBridge = watchBridge;
+  Q.askBridge = askBridge;
+
   /* 气泡上那个「详情」：没读到题就把完整诊断摊开，读完题就直接看答案 */
   Q.bubbleAction = () => {
     if (!S.questions.length && !S.diag && diagnose) S.diag = diagnose();
@@ -173,6 +259,14 @@
       return true;
     }
 
+    /* 桌宠点「详情」用：只开不合，避免第二次点反而把面板关掉 */
+    if (msg.type === 'QC_OPEN_PANEL') {
+      openPanel();
+      render();
+      sendResponse({ ok: true });
+      return true;
+    }
+
     if (msg.type === 'QC_ONEKEY') {
       oneKeyFlow();
       sendResponse({ ok: true });
@@ -181,6 +275,14 @@
 
     if (msg.type === 'QC_PING') {
       sendResponse({ ok: true, hasPanel: !!(S.panelEl && S.panelEl.isConnected) });
+      return true;
+    }
+
+    /* 桌宠连上 / 断开：网页里的小机器人跟着让位或回来 */
+    if (msg.type === 'QC_BRIDGE') {
+      S.bridgeOn = !!msg.on;
+      applyMascot();
+      sendResponse({ ok: true, hidden: !mascotWanted() });
       return true;
     }
 
@@ -197,6 +299,15 @@
               kind: qs.some((q) => q.type === 'code') ? 'code' : 'quiz'
             }
           : null,
+        // 让桌宠设置页能显示「浏览器里现在是什么状态」，而不是只看本地缓存
+        cfg: {
+          autoFill: !!S.autoFill,
+          autoPage: !!S.autoPage,
+          pageLimit: Number(S.pageLimit) || 30,
+          hideWithBridge: S.hideWithBridge !== false,
+          showFab: S.showFab !== false
+        },
+        bridge: !!S.bridgeOn,
         busy: !!S.busy
       });
       return true;
@@ -216,13 +327,14 @@
   function boot() {
     try {
       chrome.storage.sync.get(
-        { autoFill: true, showFab: true, botSkin: 'blue', selExplain: true, autoPage: false, pageLimit: 30, pomoCustom: 25, chatLevel: 2, botWear: null, copyFormat: 'plain' },
+        { autoFill: true, showFab: true, botSkin: 'blue', selExplain: true, autoPage: false, pageLimit: 30, hideWithBridge: true, pomoCustom: 25, chatLevel: 2, botWear: null, copyFormat: 'plain' },
         (cfg) => {
         S.autoFill = !!cfg.autoFill;
         S.autoPage = !!cfg.autoPage;
         // 兼容老配置：出现「翻页开、填关」就按联动规则修正
         if (S.autoPage) S.autoFill = true;
         S.pageLimit = Number(cfg.pageLimit) || 30;
+        S.hideWithBridge = cfg.hideWithBridge !== false;
         S.pomoCustom = Number(cfg.pomoCustom) || 25;
         S.chatLevel = cfg.chatLevel == null ? 2 : Number(cfg.chatLevel);
         S.copyFormat = cfg.copyFormat || 'plain';
@@ -231,14 +343,14 @@
         S.skin = cfg.botSkin || 'blue';
         // 换装要在 mount 之前塞进 S，mount 时会照着它把 data-* 写上去
         if (cfg.botWear && typeof cfg.botWear === 'object') S.botWear = cfg.botWear;
-        if (Q.mascot) {
-          Q.mascot.mount();
-          if (Q.mascot.setSkin) Q.mascot.setSkin(S.skin);
-        }
+        if (Q.mascot && Q.mascot.setSkin) Q.mascot.setSkin(S.skin);
         if (Q.menu && Q.menu.mount) Q.menu.mount();
         if (Q.pomo && Q.pomo.init) Q.pomo.init();
         if (Q.sel && Q.sel.init) Q.sel.init();
         if (Q.chat && Q.chat.init) Q.chat.init();
+        // 先问桌宠在不在，再决定挂不挂机器人，避免先闪一下再消失
+        askBridge();
+        watchBridge();
         // 上一页刚点过「下一页」的话，这里接着做
         if (Q.chain && Q.chain.resume) setTimeout(() => Q.chain.resume(), 500);
       });
@@ -255,6 +367,10 @@
           if (!S.autoFill) S.autoPage = false;
         }
         if (changes.pageLimit) S.pageLimit = Number(changes.pageLimit.newValue) || 30;
+        if (changes.hideWithBridge) {
+          S.hideWithBridge = changes.hideWithBridge.newValue !== false;
+          applyMascot();
+        }
         if (changes.pomoCustom) S.pomoCustom = Number(changes.pomoCustom.newValue) || 25;
         if (changes.chatLevel) S.chatLevel = changes.chatLevel.newValue == null ? 2 : Number(changes.chatLevel.newValue);
         if (changes.copyFormat) S.copyFormat = changes.copyFormat.newValue || 'plain';
@@ -265,9 +381,7 @@
         }
         if (changes.showFab) {
           S.showFab = changes.showFab.newValue !== false;
-          if (!Q.mascot) return;
-          if (S.showFab) Q.mascot.mount();
-          Q.mascot.show(S.showFab);
+          applyMascot();
           // 重新挂载后计时牌是新的，把当前剩余时间补画上去
           if (Q.pomo && Q.pomo.repaint) Q.pomo.repaint();
         }

@@ -157,8 +157,25 @@
   }
 
   /* ---------- 完成 / 报错 ---------- */
+  /* 网页机器人被桌宠接管时会藏起来，整卷的结果得单独告诉桌宠一声 */
+  function report(obj) {
+    try {
+      chrome.runtime.sendMessage(
+        {
+          type: 'QC_RESULT',
+          result: Object.assign(
+            { url: location.href, title: document.title, at: Date.now() },
+            obj || {}
+          )
+        },
+        () => { try { void chrome.runtime.lastError; } catch (e) {} }
+      );
+    } catch (e) {}
+  }
+
   function finish(kind, msg) {
     clearState();
+    report({ ok: kind === 'done', chain: kind, message: msg, pages: pages, total: total });
     const bot = Q.mascot;
     if (!bot) return;
     if (kind === 'done') {
@@ -292,6 +309,15 @@
     stopFlag = true;
     clearState();
     const bot = Q.mascot;
+    if (!silent) {
+      report({
+        ok: true,
+        chain: 'stopped',
+        message: `连续做题已停止（做到第 ${pages} 页）`,
+        pages: pages,
+        total: total
+      });
+    }
     if (bot) {
       bot.setState('idle');
       bot.say(`连续做题已停止（做到第 ${pages} 页）`, 3000, true);

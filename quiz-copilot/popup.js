@@ -8,6 +8,7 @@
     autoFill: true,
     autoPage: false,
     pageLimit: 30,
+    hideWithBridge: true,
     chatLevel: 2,
     showFab: true,
     selExplain: true,
@@ -84,6 +85,7 @@
     $('pageLimit').value = String(cfg.pageLimit || 30);
     $('chatLevel').value = String(cfg.chatLevel == null ? 2 : cfg.chatLevel);
     $('swFab').classList.toggle('on', cfg.showFab !== false);
+    $('swHidePet').classList.toggle('on', cfg.hideWithBridge !== false);
     $('swSel').classList.toggle('on', cfg.selExplain !== false);
     $('skin').value = cfg.botSkin || 'blue';
     $('copyFormat').value = cfg.copyFormat || 'plain';
@@ -128,6 +130,11 @@
     chrome.storage.sync.set({ showFab: on });
   });
 
+  $('swHidePet').addEventListener('click', () => {
+    const on = $('swHidePet').classList.toggle('on');
+    chrome.storage.sync.set({ hideWithBridge: on });
+  });
+
   $('swSel').addEventListener('click', () => {
     const on = $('swSel').classList.toggle('on');
     chrome.storage.sync.set({ selExplain: on });
@@ -161,6 +168,7 @@
         pageLimit: Number($('pageLimit').value) || 30,
         chatLevel: Number($('chatLevel').value),
         showFab: $('swFab').classList.contains('on'),
+        hideWithBridge: $('swHidePet').classList.contains('on'),
         selExplain: $('swSel').classList.contains('on'),
         botSkin: $('skin').value,
         copyFormat: $('copyFormat').value

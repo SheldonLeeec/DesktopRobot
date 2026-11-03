@@ -27,6 +27,7 @@ window.chrome = {
     getManifest: function () { return { version: '1.14.1' }; },
     getURL: function (p) { return p; },
     sendMessage: function (msg, cb) {
+      (window.__msgs = window.__msgs || []).push(msg);
       if (cb) setTimeout(function () {
         if (msg && msg.type === 'QC_EXPLAIN') cb({ ok: true, text: '这是解释正文。' });
         else cb({ ok: true, answers: [], text: 'ok' });
@@ -752,6 +753,53 @@ ${scripts}
     rec('wear survives remount', !!mb3 && mb3.dataset.hat === 'beanie' &&
       mb3.dataset.ears === 'cat' && mb3.dataset.neck === 'scarf',
       mb3 ? [mb3.dataset.hat, mb3.dataset.ears, mb3.dataset.neck].join('/') : 'none');
+
+    /* 15. 桌宠在时，网页机器人主动让位；桌宠断开就回来 */
+    Q.S.showFab = true;
+    Q.S.hideWithBridge = true;
+    Q.S.bridgeOn = true;
+    Q.applyMascot();
+    await sleep(60);
+    var mb4 = Q.mascot.getEl();
+    rec('bridge hides in-page bot', !!mb4 && getComputedStyle(mb4).display === 'none',
+      mb4 ? getComputedStyle(mb4).display : 'none');
+
+    Q.S.bridgeOn = false;
+    Q.applyMascot();
+    await sleep(60);
+    rec('bridge gone restores in-page bot', !!mb4 && getComputedStyle(mb4).display !== 'none',
+      mb4 ? getComputedStyle(mb4).display : 'none');
+
+    Q.S.hideWithBridge = false;
+    Q.S.bridgeOn = true;
+    Q.applyMascot();
+    await sleep(40);
+    rec('hideWithBridge off keeps in-page bot', !!mb4 && getComputedStyle(mb4).display !== 'none',
+      mb4 ? getComputedStyle(mb4).display : 'none');
+
+    Q.S.bridgeOn = false;
+    Q.S.hideWithBridge = true;
+    Q.applyMascot();
+    await sleep(30);
+
+    /* 16. 两个答题开关的联动 */
+    Q.setAutoFill(false);
+    rec('autoFill off drops autoPage', Q.S.autoPage === false, String(Q.S.autoPage));
+    Q.setAutoPage(true);
+    rec('autoPage forces autoFill', Q.S.autoFill === true && Q.S.autoPage === true,
+      String(Q.S.autoFill) + '/' + String(Q.S.autoPage));
+    Q.setAutoFill(true);
+    Q.setAutoPage(false);
+
+    /* 17. 结果回传：网页机器人藏起来后，桌宠靠这条消息播报 */
+    Q.reportResult({ ok: true, filled: 5, total: 5, answered: 5, conflict: 0 });
+    await sleep(80);
+    var resMsg = null;
+    for (var mi = (window.__msgs || []).length - 1; mi >= 0; mi--) {
+      if (window.__msgs[mi] && window.__msgs[mi].type === 'QC_RESULT') { resMsg = window.__msgs[mi]; break; }
+    }
+    rec('result channel sends QC_RESULT', !!resMsg && resMsg.result && resMsg.result.filled === 5,
+      resMsg ? JSON.stringify(resMsg.result) : 'none');
 
     out.textContent = 'RESULT\\n' + R.join('\\n') + '\\nDONE';
   }

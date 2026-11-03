@@ -122,10 +122,28 @@ class Bridge extends EventEmitter {
                 done: Number(p.quiz.done) || 0
               }
             : null,
+          // 扩展里实际生效的答题开关：设置页打开时照着它显示
+          cfg: p.cfg && typeof p.cfg === 'object'
+            ? {
+                autoFill: p.cfg.autoFill !== false,
+                autoPage: !!p.cfg.autoPage,
+                pageLimit: Number(p.cfg.pageLimit) || 30,
+                hideWithBridge: p.cfg.hideWithBridge !== false,
+                showFab: p.cfg.showFab !== false
+              }
+            : null,
           at: Date.now()
         };
         this.emit('page', this.page);
         this.emit('status', this.status());
+        return;
+      }
+
+      /* 页面答完 / 出错：网页机器人藏起来时靠它给桌宠报信 */
+      if (msg.t === 'result') {
+        const r = msg.result && typeof msg.result === 'object' ? msg.result : null;
+        if (!r) return;
+        this.emit('result', r);
         return;
       }
 

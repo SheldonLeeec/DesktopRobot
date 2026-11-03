@@ -10,7 +10,10 @@ const DEFAULTS = {
   baseUrl: 'https://api.deepseek.com/v1',
   apiKey: '',
   model: 'deepseek-chat',
-  autoFill: false,
+  autoFill: true,
+  autoPage: false,
+  pageLimit: 30,
+  hideWithBridge: true,   // 桌宠连着时，网页里不再挂第二个机器人
   showFab: true,
   temperature: 0.2
 };
@@ -301,6 +304,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     } catch (e) {
       sendResponse({ ok: false, error: String(e) });
     }
+    return true;
+  }
+
+  /* 页面刚加载时问一句：桌宠在不在？在的话网页里就不用再挂一个机器人 */
+  if (msg.type === 'QC_BRIDGE_STATE') {
+    let on = false;
+    try { on = !!(self.QCBridge && self.QCBridge.connected()); } catch (e) {}
+    sendResponse({ ok: true, on: on });
+    return true;
+  }
+
+  /* 页面把「这页答完了 / 出错了」回报给桌宠——网页机器人藏起来之后，
+     用户只能靠桌宠知道进展 */
+  if (msg.type === 'QC_RESULT') {
+    try { if (self.QCBridge) self.QCBridge.report(msg.result || null); } catch (e) {}
+    sendResponse({ ok: true });
     return true;
   }
 

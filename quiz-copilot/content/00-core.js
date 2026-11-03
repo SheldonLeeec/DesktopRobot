@@ -31,6 +31,8 @@
     autoFill: false,
     autoPage: false,
     pageLimit: 30,
+    hideWithBridge: true,   // 桌宠连着时不再显示网页里的小机器人
+    bridgeOn: false,        // 桌宠的浏览器桥是否连着
     pomoCustom: 25,
     chatLevel: 2,
     botWear: { hat: 'none', ears: 'none', neck: 'none' },

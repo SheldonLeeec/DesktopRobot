@@ -55,6 +55,32 @@
   .row label { flex: 1 1 0; }
   .tip { font-size: 11px; color: #6f7787; line-height: 1.6; }
   .tip code { color: #9fb6dd; }
+
+  /* 答题设置：开关直接看状态，比两个下拉省一次点击 */
+  .grp { display: flex; flex-direction: column; gap: 10px; }
+  .grp.sec { border-top: 1px solid rgba(255,255,255,.07); padding-top: 13px; margin-top: 1px; }
+  .grp-t {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .8px;
+    color: #7f8da8; text-transform: uppercase;
+  }
+  .swrow { display: flex; align-items: center; gap: 12px; }
+  .swtxt { flex: 1 1 auto; min-width: 0; }
+  .swtxt b { display: block; font-size: 12px; font-weight: 500; color: #dfe6f5; }
+  .swtxt span { display: block; font-size: 10.5px; color: #7f8da8; line-height: 1.45; margin-top: 1px; }
+  .sw {
+    position: relative; width: 40px; height: 22px; flex: 0 0 auto;
+    border-radius: 11px; background: #2a3242;
+    border: 1px solid rgba(255,255,255,.08);
+    cursor: pointer; padding: 0; transition: background .18s, border-color .18s;
+  }
+  .sw::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #8b93a3; transition: left .18s, background .18s;
+  }
+  .sw.on { background: rgba(110,140,255,.45); border-color: rgba(150,175,255,.5); }
+  .sw.on::after { left: 20px; background: #eaf1ff; }
+  .sw:focus-visible { outline: 2px solid #9abaff; outline-offset: 2px; }
   .foot {
     flex: 0 0 auto; display: flex; gap: 8px; align-items: center;
     padding: 10px 14px; border-top: 1px solid rgba(255,255,255,.07);
@@ -120,6 +146,60 @@
             <option value="3">多（12 秒一次）</option>
           </select>
         </label>
+      </div>
+
+      <div class="grp sec">
+        <div class="grp-t">答题与浏览器</div>
+
+        <div class="swrow">
+          <div class="swtxt">
+            <b>自动填入页面</b>
+            <span>算完直接写进网页；关掉只出答案，不碰页面</span>
+          </div>
+          <button class="sw on" id="swAuto" role="switch" aria-checked="true" aria-label="自动填入页面"></button>
+        </div>
+
+        <div class="swrow">
+          <div class="swtxt">
+            <b>自动翻页（连续答题）</b>
+            <span>一页做完自动点下一页，直到最后一页；按一次快捷键就整份做到底</span>
+          </div>
+          <button class="sw" id="swAutoPage" role="switch" aria-checked="false" aria-label="自动翻页"></button>
+        </div>
+
+        <div class="row">
+          <label style="flex:1.05">
+            最多连续做几页
+            <select id="pageLimit">
+              <option value="30">30 页</option>
+              <option value="50">50 页</option>
+              <option value="100">100 页</option>
+            </select>
+          </label>
+          <label style="flex:1.35">
+            答题快捷键（任何界面都生效）
+            <select id="hotkey">
+              <option value="CommandOrControl+Alt+A">Ctrl + Alt + A</option>
+              <option value="CommandOrControl+Alt+S">Ctrl + Alt + S</option>
+              <option value="CommandOrControl+Shift+A">Ctrl + Shift + A</option>
+              <option value="Alt+Shift+A">Alt + Shift + A</option>
+              <option value="">不设快捷键</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="swrow">
+          <div class="swtxt">
+            <b>桌宠在时隐藏网页小机器人</b>
+            <span>网页里不再出现第二个机器人；桌宠一关它自己回来</span>
+          </div>
+          <button class="sw on" id="swHide" role="switch" aria-checked="true" aria-label="隐藏网页小机器人"></button>
+        </div>
+
+        <div class="tip">
+          按快捷键 = 让浏览器做一遍：读题 → 作答 → 按上面的开关填入 / 翻页。<br />
+          这些开关会同步给浏览器扩展，扩展设置页里也能看到。
+        </div>
       </div>
 
       <div class="tip">
