@@ -6,5 +6,6 @@ contextBridge.exposeInMainWorld('petAPI', {
   dragMove: (x, y) => ipcRenderer.send('pet:dragMove', x, y),
   dragEnd: () => ipcRenderer.send('pet:dragEnd'),
   ctxmenu: () => ipcRenderer.send('pet:ctxmenu'),
-  quit: () => ipcRenderer.send('pet:quit')
+  quit: () => ipcRenderer.send('pet:quit'),
+  onCmd: (cb) => ipcRenderer.on('pet:cmd', (_e, cmd) => cb(cmd))
 });

@@ -6,6 +6,12 @@
  * 所以这里通过 Q.petDrag 接管拖拽：元素不动，整窗移动。
  * ============================================================ */
 (function () {
+  // 出错别静默：主进程调试截图时会把这里的内容打出来
+  window.__petErrors = window.__petErrors || [];
+  window.addEventListener('error', function (e) {
+    window.__petErrors.push(String((e && e.message) || e));
+  });
+
   const Q = window.__QC;
   const api = window.petAPI || null;
 
@@ -40,11 +46,11 @@
     open: function () { if (api) api.ctxmenu(); }
   };
 
-  /* 单击：现在还没有答题面板，先让它说句话，别点了没反应 */
+  /* 单击：让它说句话，别点了没反应 */
   const CLICK_LINES = [
     '我在呢',
     '今天想做点什么',
-    '番茄钟还没搬过来，快了',
+    '右键能开番茄钟',
     '按右键有菜单',
     '拖我一下试试'
   ];
@@ -52,6 +58,37 @@
     const t = CLICK_LINES[Math.floor(Math.random() * CLICK_LINES.length)];
     Q.mascot.say(t, 2000, false);
   };
+
+  /* ---------------- 番茄钟 ---------------- */
+  if (Q.pomo) {
+    Q.pomo.init();
+
+    if (api && api.onCmd) {
+      api.onCmd(function (cmd) {
+        if (!cmd || cmd.type !== 'pomo') return;
+        if (cmd.action === 'stop') { Q.pomo.stop(); return; }
+        Q.pomo.start(cmd.min || 25, cmd.action === 'break');
+      });
+    }
+
+    // 结束的一刻弹一条系统通知：它的气泡可能正被别的窗口挡着
+    let lastDone = false;
+    setInterval(function () {
+      const st = Q.pomo.state();
+      const done = !!(st && st.done);
+      if (done && !lastDone) {
+        try {
+          new Notification(st.isBreak ? '休息结束' : '番茄钟完成', {
+            body: st.isBreak ? '回来继续吧' : '起来走走，喝口水'
+          });
+        } catch (e) {}
+      }
+      lastDone = done;
+    }, 1000);
+  }
+
+  /* ---------------- 闲聊 ---------------- */
+  if (Q.chat) Q.chat.init();
 
   /* ---------------- 拖拽 ---------------- */
   let dragging = false;

@@ -7,7 +7,7 @@
  *   - 空白处点击穿透（不然会挡住底下所有窗口）
  * 业务逻辑一律不写在这里。
  * ============================================================ */
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -94,15 +94,20 @@ function createWindow() {
 
     // 调试用：PET_SHOT=路径 启动时，截一张窗口自身的图然后退出（验证透明通道）
     if (process.env.PET_SHOT) {
+      setTimeout(() => send({ type: 'pomo', action: 'focus', min: 25 }), 700);
       setTimeout(async () => {
         try {
           const img = await win.capturePage();
           fs.writeFileSync(process.env.PET_SHOT, img.toPNG());
+          const errs = await win.webContents.executeJavaScript(
+            'JSON.stringify(window.__petErrors || [])'
+          );
+          console.log('renderer-errors:', errs);
         } catch (err) {
           console.error('capture failed', err);
         }
         app.quit();
-      }, 1600);
+      }, 2400);
     }
   });
 
@@ -114,6 +119,37 @@ function createWindow() {
 }
 
 /* ---------------- 托盘 ---------------- */
+
+function send(cmd) {
+  if (win && !win.isDestroyed()) win.webContents.send('pet:cmd', cmd);
+}
+
+function pomoSubmenu() {
+  return {
+    label: '番茄钟',
+    submenu: [
+      { label: '专注 25 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 25 }) },
+      { label: '专注 45 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 45 }) },
+      { label: '专注 60 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 60 }) },
+      { type: 'separator' },
+      { label: '休息 5 分钟', click: () => send({ type: 'pomo', action: 'break', min: 5 }) },
+      { label: '休息 10 分钟', click: () => send({ type: 'pomo', action: 'break', min: 10 }) },
+      { type: 'separator' },
+      { label: '停止计时', click: () => send({ type: 'pomo', action: 'stop' }) }
+    ]
+  };
+}
+
+function menuTemplate() {
+  return [
+    pomoSubmenu(),
+    { type: 'separator' },
+    { label: '显示 / 隐藏', click: toggleWin },
+    { label: '回到右下角', click: recenter },
+    { type: 'separator' },
+    { label: '退出', click: () => app.quit() }
+  ];
+}
 
 function toggleWin() {
   if (!win) return;
@@ -137,12 +173,7 @@ function createTray() {
 
   tray = new Tray(img.resize({ width: 16, height: 16 }));
   tray.setToolTip('QuizCopilot 桌宠');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '显示 / 隐藏', click: toggleWin },
-    { label: '回到右下角', click: recenter },
-    { type: 'separator' },
-    { label: '退出', click: () => app.quit() }
-  ]));
+  tray.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
   tray.on('click', toggleWin);
 }
 
@@ -176,12 +207,7 @@ ipcMain.on('pet:dragEnd', (e) => {
 
 ipcMain.on('pet:ctxmenu', (e) => {
   if (!win || e.sender !== win.webContents) return;
-  Menu.buildFromTemplate([
-    { label: '显示 / 隐藏', click: toggleWin },
-    { label: '回到右下角', click: recenter },
-    { type: 'separator' },
-    { label: '退出', click: () => app.quit() }
-  ]).popup({ window: win });
+  Menu.buildFromTemplate(menuTemplate()).popup({ window: win });
 });
 
 ipcMain.on('pet:quit', () => app.quit());
@@ -197,6 +223,16 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    // Windows 上要有 AppUserModelID，系统通知才会真的弹出来
+    app.setAppUserModelId('com.quizcopilot.pet');
+
+    // file:// 页面默认拿不到通知权限，这里放行
+    try {
+      session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+        callback(permission === 'notifications');
+      });
+    } catch (e) {}
+
     createWindow();
     createTray();
 
