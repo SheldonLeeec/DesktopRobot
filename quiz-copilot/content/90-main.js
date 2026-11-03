@@ -65,7 +65,6 @@
       // 编程题没有「下一页」这回事，别让 chain 把整页吞掉：
       // 这里直接落回单页流程，先把当前题做完
       bot.say('编程题不翻页，先做这页', 2400, false);
-      reportResult({ stage: 'note', text: '编程题没有下一页，只做当前题' });
     }
 
     // 已经答完时，再点机器人 = 打开面板看答案
@@ -103,7 +102,12 @@
       S.questions = qs;
       render();
       bot.say(`读到 ${qs.length} 题，作答中…`, 0);
-      reportResult({ stage: 'read', count: qs.length, fromChain: fromChain });
+      // 把提示挂在 read 阶段上，不要发明新 stage：旧版桌宠会把它当成最终结果
+      const note =
+        S.autoPage && Q.pageKind && Q.pageKind() === 'code-judge'
+          ? '编程题没有下一页，只做当前题'
+          : '';
+      reportResult({ stage: 'read', count: qs.length, fromChain: fromChain, note: note });
 
       // 作答阶段先别自动填，把「填」留成独立一步，节奏才看得见
       await solve({ autoFill: false });

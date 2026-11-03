@@ -400,15 +400,11 @@
     api.onResult(function (r) {
       if (!r) return;
 
-      // 过程播报：编程题不翻页的提示 / 读到几题 / 正在填
-      if (r.stage === 'note') {
-        say(r.text || '这页只做当前题', 4800);
-        return;
-      }
+      // 过程播报：读到几题 / 正在填
       if (r.stage === 'read') {
         touchSolveWatch();
         setBot('thinking');
-        say('读到 ' + r.count + ' 题，作答中…', 0);
+        say(r.note || ('读到 ' + r.count + ' 题，作答中…'), 0);
         return;
       }
       if (r.stage === 'filling') {
