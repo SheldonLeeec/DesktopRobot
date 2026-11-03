@@ -6,6 +6,8 @@
  *
  *       想加词：往对应数组里加字符串就行，注意单句别超过 18 个字，
  *       气泡最多显示三行，太长会被截断。
+ *       想给某句话配表情：写成 ['一句话', 'wink']，
+ *       表情见 POOL_MOOD 上方的说明，不写就用这一类的默认表情。
  * ============================================================ */
 (() => {
   const Q = (window.__QC = window.__QC || {});
@@ -187,155 +189,242 @@
 
     /* ============================================================
      * 按「你在用什么软件」说话（只在桌宠里生效，需要前台窗口权限）
-     * 键名规则：app + 首字母大写，和 app-watch.js 里的映射表对应。
-     * 想加一个软件：在 app-watch.js 的 TABLE 里认领进程名，
-     * 再在这里加一个 appXxx 数组即可，不用改别处。
+     * 键名规则：app + 首字母大写，和 app-watch.js 里的 TABLE 对应。
+     *
+     * 写法有两种：
+     *   '一句话'                  —— 用这个池的默认表情（POOL_MOOD）
+     *   ['一句话', 'happy']       —— 这句单独指定表情
+     * 表情可用：happy / wink / think / surprised / confused / sad /
+     *          sleepy / peek / stretch / yaw
+     *
+     * 口吻：伙伴，不是监工。不评价、不催促、不喊「正事」。
      * ============================================================ */
 
-    /* 网易云 / QQ音乐 / Spotify */
+    /* 音乐 */
     appMusic: [
-      '今天有什么喜欢听的歌嘛？',
-      '这首歌循环第几遍了',
-      '这前奏一响我就精神了',
-      '戴耳机记得歇会儿耳朵',
-      '来首快的提提神？',
-      '歌单能借我听听吗',
-      '别只听歌，正事还在等你',
-      '音量别拉太满哦',
-      '这个歌单名字有点东西',
-      '听歌写作业效率真的高吗',
-      '下一首我猜是慢歌',
-      '网易云又给你推了什么'
+      ['今天有什么喜欢听的歌嘛？', 'happy'],
+      ['这首歌我也在跟着哼', 'happy'],
+      ['前奏一响，我耳朵都竖起来了', 'surprised'],
+      ['能借我一副耳朵听听吗', 'wink'],
+      ['这个旋律有点上头', 'surprised'],
+      ['歌单名字取得真有品味', 'happy'],
+      ['我猜下一首是慢歌', 'think'],
+      ['听着听着就想晃两下', 'stretch'],
+      ['这个封面好好看', 'surprised'],
+      ['你听歌的时候心情会变好吗', 'think'],
+      ['我在旁边当个安静的听众', 'happy'],
+      ['这歌让我想起点什么，说不上来', 'peek']
     ],
 
-    /* B站 / 爱奇艺 / 播放器 */
+    /* 视频 */
     appVideo: [
-      '看什么呢，带我一起',
-      '这集看完就去学习？',
-      '别一集接一集啊',
-      '弹幕比正片好看是吧',
-      '两倍速也算看完了',
-      '看久了坐直一点',
-      '这个 up 主我记住了',
-      '说好只看十分钟的',
-      '进度条出卖了你'
+      ['看什么呢，带我一起', 'happy'],
+      ['这集讲什么的呀', 'think'],
+      ['弹幕是不是比正片还热闹', 'wink'],
+      ['这个 up 主说话好有意思', 'happy'],
+      ['我坐你旁边一起看', 'happy'],
+      ['这段我看了两遍都没懂', 'confused'],
+      ['画质好好，像电影', 'surprised'],
+      ['要不要边看边吃点东西', 'wink'],
+      ['看累了就靠一下，我不吵', 'happy']
     ],
 
     /* 浏览器 */
     appBrowser: [
-      '标签页又开了一排',
-      '查资料还是摸鱼？',
-      '这么多标签，关几个吧',
-      '这个网页要我帮你读吗',
-      '找到的资料记得存下来',
-      '网页看久了眼睛会干'
+      ['又开了好多标签，像个书架', 'happy'],
+      ['这页看起来好长', 'surprised'],
+      ['要我帮你读一段吗', 'think'],
+      ['找到想要的了吗', 'think'],
+      ['这个网页配色挺舒服', 'happy'],
+      ['慢慢翻，我等你', 'happy'],
+      ['标签页多得像便利贴', 'wink']
     ],
 
-    /* 编辑器 / IDE */
+    /* 编辑器 */
     appEditor: [
-      '写代码呢，要我看着吗',
-      '这个报错让我看看？',
-      '改了这么多，提交了吗',
-      '注释写了吗',
-      '先跑一遍再改下一处',
-      '这个变量名取得不错',
-      '别熬太久，眼睛要紧'
+      ['写代码呢，我安静看着', 'think'],
+      ['这个报错让我也瞅瞅？', 'confused'],
+      ['一口气改这么多，厉害', 'surprised'],
+      ['这个变量名好可爱', 'happy'],
+      ['跑通了记得跟我说一声', 'happy'],
+      ['我帮你数括号，你专心写', 'wink'],
+      ['写累了我给你讲个冷笑话', 'wink']
     ],
 
     /* 终端 */
     appTerminal: [
-      '又在敲命令',
-      '小心 rm -rf 啊',
-      '这个报错看着眼熟',
-      '编译过了吗',
-      '先备份再动手'
+      ['又在敲命令，好酷', 'surprised'],
+      ['黑底白字看着就专业', 'think'],
+      ['这行命令我记住了', 'happy'],
+      ['我在这儿等你的结果', 'think'],
+      ['手心有点出汗', 'strain']
     ],
 
-    /* 微信 / QQ / 钉钉 */
+    /* 聊天软件 */
     appChat: [
-      '在跟谁聊呢',
-      '回消息回得手酸不',
-      '别聊太久，正事呢',
-      '有我能帮上的吗',
-      '群里又在刷屏？'
+      ['在跟谁聊呀，笑得这么开心', 'happy'],
+      ['回消息的样子好认真', 'think'],
+      ['聊得开心就好', 'happy'],
+      ['有我能帮上的就叫我', 'happy'],
+      ['群里是不是又在发表情包', 'wink']
     ],
 
-    /* Word / Excel / PPT / WPS */
+    /* 办公 */
     appOffice: [
-      '写报告呢？我陪你',
-      '表格别算错啊',
-      '这页排版挺好看',
-      '记得随时保存',
-      '离交稿还有多久'
+      ['写东西呢？我陪你', 'happy'],
+      ['这页排版看着真舒服', 'happy'],
+      ['数字我帮不了，但可以陪你数', 'wink'],
+      ['这段读起来挺顺的', 'happy'],
+      ['要不要放首歌当背景', 'think']
     ],
 
     /* 会议 */
     appMeeting: [
-      '开会呢，我先安静',
-      '开麦前记得静音',
-      '这会好像有点长',
-      '讲到哪一页了',
-      '记要点了吗'
+      ['开会呢，我先安静', 'think'],
+      ['我小声说话，你听你的', 'happy'],
+      ['这会好像有点长，辛苦啦', 'sad'],
+      ['讲到哪一页了', 'think'],
+      ['开完会要不要歇会儿', 'happy']
     ],
 
     /* 游戏 */
     appGame: [
-      '玩一会儿就回来吧',
-      '这局赢了吗',
-      '别通宵啊',
-      '带我一起玩',
-      '输了也别摔鼠标'
+      ['玩得开心吗', 'happy'],
+      ['这局赢了吗', 'surprised'],
+      ['我也想试试，看着好好玩', 'wink'],
+      ['输了也别气，我陪你再来', 'happy'],
+      ['你操作好快，我眼睛跟不上', 'surprised']
     ],
 
-    /* PDF / 阅读器 */
+    /* 阅读 */
     appPdf: [
-      '看论文呢？',
-      '这一段要我解释吗',
-      '这页看得懂吗',
-      '笔记记在哪儿了'
+      ['看论文呢', 'think'],
+      ['这一段要我念给你听吗', 'happy'],
+      ['这页字好多', 'surprised'],
+      ['没看懂我们就再读一遍', 'think']
     ],
 
     /* 设计 / 剪辑 */
     appDesign: [
-      '在做图吗',
-      '这个配色挺好看',
-      '导出前再检查一遍',
-      '图层命名该整理了'
+      ['在做图吗，颜色好好看', 'happy'],
+      ['这个配色我喜欢', 'happy'],
+      ['导出前再瞄一眼？', 'think'],
+      ['图层好多，像搭积木', 'surprised']
     ],
 
     /* 文件资源管理器 */
     appExplorer: [
-      '找文件呢',
-      '桌面该整理整理了',
-      '要我帮你记路径吗'
+      ['找文件呢', 'think'],
+      ['桌面挺热闹的', 'wink'],
+      ['要我帮你记着放哪儿了吗', 'happy']
     ],
 
-    /* 认不出来的软件兜底 */
+    /* AI 工具（WorkBuddy / ChatGPT 这类） */
+    appAi: [
+      ['准备给我加什么新功能嘛？', 'happy'],
+      ['我想吃好吃的机器人蛋糕！', 'wink'],
+      ['又在跟别的 AI 聊天，我有点吃醋', 'sad'],
+      ['这个问题好难，我也想听', 'think'],
+      ['我觉得你比它聪明', 'wink'],
+      ['要不要也问问我呀', 'happy'],
+      ['我也在偷偷学东西呢', 'peek'],
+      ['今天要写点什么厉害的', 'surprised'],
+      ['我帮不上就安静待着，不添乱', 'happy'],
+      ['夸我一句，我就更有劲了', 'wink'],
+      ['写到一半卡住的话，跟我说说', 'think'],
+      ['我在这儿给你递水', 'happy']
+    ],
+
+    /* 笔记 / 知识库 */
+    appNote: [
+      ['在记什么呢', 'think'],
+      ['这个笔记名字好认真', 'happy'],
+      ['我帮你记住就行，你安心想', 'wink'],
+      ['写得密密麻麻的', 'surprised'],
+      ['以后翻回来看会很值', 'happy'],
+      ['有想法就写下来，真好', 'happy']
+    ],
+
+    /* 工具类：远程控制 / 下载 / 网盘 */
+    appTool: [
+      ['远程呢，我在这头等你', 'think'],
+      ['在传什么好东西呀', 'think'],
+      ['下载进度我帮你盯着', 'happy'],
+      ['网盘里是不是存了好多宝贝', 'wink'],
+      ['传完了跟我说一声', 'happy']
+    ],
+
+    /* 认不出来的软件 */
     appOther: [
-      '换了个软件，我跟着看看',
-      '在忙什么呢',
-      '这个我没见过，好玩吗',
-      '需要我就叫我'
+      ['换了个软件，我跟着看看', 'think'],
+      ['在忙什么呢', 'think'],
+      ['这个我没见过，好玩吗', 'surprised'],
+      ['需要我就叫我', 'happy']
     ]
+
   };
 
   const RECENT = 3;      // 最近几句不重复
   const memory = {};     // pool 名 -> 最近说过的句子
 
-  function pick(name, fallback) {
+  /* 每个池的默认表情；句子写成 ['话', 'wink'] 时以句子里的为准 */
+  const POOL_MOOD = {
+    appMusic: 'happy',
+    appVideo: 'happy',
+    appBrowser: 'think',
+    appEditor: 'think',
+    appTerminal: 'think',
+    appChat: 'happy',
+    appOffice: 'happy',
+    appMeeting: 'think',
+    appGame: 'happy',
+    appPdf: 'think',
+    appDesign: 'happy',
+    appExplorer: 'think',
+    appAi: 'happy',
+    appNote: 'think',
+    appTool: 'think',
+    appOther: 'think',
+    tip: 'wink',
+    ask: 'peek',
+    idle: 'happy',
+    greetMorning: 'happy',
+    greetNoon: 'happy',
+    greetAfternoon: 'happy',
+    greetEvening: 'happy',
+    greetLate: 'sleepy'
+  };
+
+  const textOf = (item) => (Array.isArray(item) ? item[0] : item);
+  const moodOf = (item) => (Array.isArray(item) ? item[1] : '');
+
+  /* 抽一条：返回原始条目（可能是字符串，也可能是 ['话', '表情']） */
+  function pickItem(name) {
     const pool = POOLS[name];
-    if (!pool || !pool.length) return fallback || '';
+    if (!pool || !pool.length) return null;
     const used = memory[name] || [];
-    const fresh = pool.filter((t) => used.indexOf(t) === -1);
+    const fresh = pool.filter((it) => used.indexOf(textOf(it)) === -1);
     const list = fresh.length ? fresh : pool;
-    const text = list[Math.floor(Math.random() * list.length)];
-    memory[name] = used.concat(text).slice(-Math.min(RECENT, Math.max(1, pool.length - 1)));
-    return text;
+    const item = list[Math.floor(Math.random() * list.length)];
+    memory[name] = used.concat(textOf(item)).slice(-Math.min(RECENT, Math.max(1, pool.length - 1)));
+    return item;
+  }
+
+  function pick(name, fallback) {
+    const item = pickItem(name);
+    return item == null ? (fallback || '') : textOf(item);
+  }
+
+  /* 带表情的版本：{ text, mood }，没配表情时用池默认 */
+  function pickFx(name, fallback) {
+    const item = pickItem(name);
+    if (item == null) return { text: fallback || '', mood: '' };
+    return { text: textOf(item), mood: moodOf(item) || POOL_MOOD[name] || '' };
   }
 
   /* 一次性把整池拿走（给测试用，或者你想在预览页里全部列出来） */
   function all(name) {
-    return (POOLS[name] || []).slice();
+    return (POOLS[name] || []).map(textOf);
   }
 
   function stats() {
@@ -344,5 +433,5 @@
     return out;
   }
 
-  Q.lines = { pools: POOLS, pick, all, stats };
+  Q.lines = { pools: POOLS, pick, pickFx, all, stats, moodOf, POOL_MOOD };
 })();

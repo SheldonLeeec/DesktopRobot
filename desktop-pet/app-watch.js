@@ -12,6 +12,25 @@ const { EventEmitter } = require('events');
 
 /* 进程名（小写）→ [key, 显示名] */
 const TABLE = {
+  /* AI 工具 */
+  workbuddy: ['ai', 'WorkBuddy'],
+  chatgpt: ['ai', 'ChatGPT'],
+  claude: ['ai', 'Claude'],
+  copilot: ['ai', 'Copilot'],
+  kimi: ['ai', 'Kimi'],
+  doubao: ['ai', '豆包'],
+  qianwen: ['ai', '通义千问'],
+  tongyi: ['ai', '通义千问'],
+  yiyan: ['ai', '文心一言'],
+
+  /* 笔记 / 知识库 */
+  notion: ['note', 'Notion'],
+  obsidian: ['note', 'Obsidian'],
+  typora: ['note', 'Typora'],
+  evernote: ['note', '印象笔记'],
+  youdaonote: ['note', '有道云笔记'],
+  wiznote: ['note', '为知笔记'],
+
   /* 音乐 */
   cloudmusic: ['music', '网易云音乐'],
   neteasecloudmusic: ['music', '网易云音乐'],
@@ -19,11 +38,15 @@ const TABLE = {
   kugou: ['music', '酷狗音乐'],
   kuwo: ['music', '酷我音乐'],
   spotify: ['music', 'Spotify'],
+  foobar2000: ['music', 'foobar2000'],
 
   /* 视频 */
   potplayermini64: ['video', 'PotPlayer'],
   potplayermini: ['video', 'PotPlayer'],
+  potplayer: ['video', 'PotPlayer'],
   vlc: ['video', 'VLC'],
+  mpv: ['video', 'mpv'],
+  kmplayer: ['video', 'KMPlayer'],
   'mpc-hc64': ['video', 'MPC-HC'],
   bilibili: ['video', '哔哩哔哩'],
   iqiyi: ['video', '爱奇艺'],
@@ -35,6 +58,10 @@ const TABLE = {
   msedge: ['browser', 'Edge'],
   firefox: ['browser', 'Firefox'],
   brave: ['browser', 'Brave'],
+  vivaldi: ['browser', 'Vivaldi'],
+  opera: ['browser', 'Opera'],
+  sogouexplorer: ['browser', '搜狗浏览器'],
+  '360chrome': ['browser', '360 极速浏览器'],
   '360se': ['browser', '360 浏览器'],
   qqbrowser: ['browser', 'QQ 浏览器'],
 
@@ -55,6 +82,9 @@ const TABLE = {
   powershell: ['terminal', 'PowerShell'],
   pwsh: ['terminal', 'PowerShell'],
   conemu64: ['terminal', 'ConEmu'],
+  alacritty: ['terminal', 'Alacritty'],
+  wezterm: ['terminal', 'WezTerm'],
+  mintty: ['terminal', 'Git Bash'],
 
   /* 聊天 */
   wechat: ['chat', '微信'],
@@ -64,6 +94,10 @@ const TABLE = {
   discord: ['chat', 'Discord'],
   dingtalk: ['chat', '钉钉'],
   wxwork: ['chat', '企业微信'],
+  feishu: ['chat', '飞书'],
+  lark: ['chat', '飞书'],
+  slack: ['chat', 'Slack'],
+  line: ['chat', 'LINE'],
 
   /* 办公 */
   winword: ['office', 'Word'],
@@ -84,6 +118,17 @@ const TABLE = {
   wegame: ['game', 'WeGame'],
   yuanshen: ['game', '原神'],
   genshinimpact: ['game', '原神'],
+  epicgameslauncher: ['game', 'Epic'],
+  goggalaxy: ['game', 'GOG'],
+
+  /* 远程控制 / 下载 / 网盘 */
+  todesk: ['tool', 'ToDesk'],
+  sunloginclient: ['tool', '向日葵'],
+  anydesk: ['tool', 'AnyDesk'],
+  thunder: ['tool', '迅雷'],
+  idman: ['tool', 'IDM'],
+  baidunetdisk: ['tool', '百度网盘'],
+  onedrive: ['tool', 'OneDrive'],
 
   /* 阅读 */
   acrobat: ['pdf', 'Acrobat'],
@@ -101,9 +146,9 @@ const TABLE = {
   explorer: ['explorer', '文件资源管理器']
 };
 
-/* 自己、以及不该触发的（终端宿主、系统壳） */
+/* 自己、以及不该触发的（系统壳、输入法、开始菜单） */
 const IGNORE = new Set([
-  'electron', 'quizcopilot-pet', 'workbuddy', 'node', 'conhost',
+  'electron', 'quizcopilot-pet', 'node', 'conhost',
   'searchapp', 'shellexperiencehost', 'startmenuexperiencehost',
   'textinputhost', 'applicationframehost', 'lockapp'
 ]);

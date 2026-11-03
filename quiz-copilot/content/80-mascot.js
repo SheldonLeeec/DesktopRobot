@@ -2768,5 +2768,5 @@
     };
   }
 
-  Q.mascot = { mount, getState, setState, setMood, clearMood, say, settleAfter, show, destroy, moveTo, hop, rollTo, rollHome, growWeb, clearWeb, armWeb: scheduleWeb, setWebRetry: (ms) => { webRetry = Math.max(20, Number(ms) || WEB_RETRY); }, webAfter: () => WEB_AFTER, wanderOnce: wander, setSkin, nextSkin, setWear, getWear, randomWear, WEAR_ITEMS, WEAR_CN, BOT_INNER, getEl: () => el, CSS, SKINS, playFx, countTo, flyOut, peekMenu, travelTo, pickTravel, TRAVELS };
+  Q.mascot = { mount, getState, setState, setMood, clearMood, say, settleAfter, show, destroy, moveTo, hop, rollTo, rollHome, growWeb, clearWeb, armWeb: scheduleWeb, setWebRetry: (ms) => { webRetry = Math.max(20, Number(ms) || WEB_RETRY); }, webAfter: () => WEB_AFTER, wanderOnce: wander, setSkin, nextSkin, setWear, getWear, randomWear, WEAR_ITEMS, WEAR_CN, BOT_INNER, getEl: () => el, CSS, SKINS, playFx, countTo, flyOut, peekMenu, travelTo, pickTravel, TRAVELS, dizzyOut: runDizzyOut };
 })();

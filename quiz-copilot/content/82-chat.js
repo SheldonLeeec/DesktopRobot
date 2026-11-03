@@ -134,15 +134,20 @@
     if (appAt[key] && now - appAt[key] < APP_SAME_GAP) return '';
 
     const pool = 'app' + String(key).charAt(0).toUpperCase() + String(key).slice(1);
-    const text = pick(pool, '');
-    if (!text) return '';
+    // 每句话可以自带表情；没配就用池的默认表情
+    const got = Q.lines && Q.lines.pickFx
+      ? Q.lines.pickFx(pool, '')
+      : { text: pick(pool, ''), mood: '' };
+    if (!got.text) return '';
+
+    if (got.mood && Q.mascot && Q.mascot.setMood) Q.mascot.setMood(got.mood, 2400);
 
     lastAppAt = now;
     lastAppKey = key;
     appAt[key] = now;
-    speak(text, 5600);
+    speak(got.text, 5600);
     schedule();   // 刚说过，把下一句闲聊往后推
-    return text;
+    return got.text;
   }
 
   Q.chat = {

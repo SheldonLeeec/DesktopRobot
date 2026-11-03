@@ -192,6 +192,7 @@
   let lastY = 0;
   let lastT = 0;
   let lastDizzy = 0;
+  let dizzyTimer = null;
 
   Q.petDrag = function (e, phase) {
     if (phase === 'down') {
@@ -224,7 +225,17 @@
         const v = Math.hypot(e.screenX - lastX, e.screenY - lastY) / dt;
         if (v > 2.2 && now - lastDizzy > 1600) {
           lastDizzy = now;
-          if (Q.mascot.setMood) Q.mascot.setMood('dizzy', 1400);
+          if (Q.mascot.setMood) {
+            // 先晕：自己接管收场，别用 setMood 的定时清除——
+            // 那样会直接回正常脸，跳过「闭眼甩头」那一段
+            Q.mascot.setMood('dizzy', 0);
+            if (dizzyTimer) clearTimeout(dizzyTimer);
+            dizzyTimer = setTimeout(function () {
+              dizzyTimer = null;
+              if (Q.mascot.dizzyOut) Q.mascot.dizzyOut();
+              else if (Q.mascot.clearMood) Q.mascot.clearMood();
+            }, 1400);
+          }
         }
       }
       lastX = e.screenX;

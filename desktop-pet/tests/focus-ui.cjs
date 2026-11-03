@@ -67,6 +67,11 @@ app.whenReady().then(async()=>{
  await exec(pet,"window.__QC.chatPanel.open()");await pause(150);
  assert.ok(await exec(pet,"window.__QC.chatPanel.convs().length") >= 1);results.push('chat has at least one conversation');
  await exec(pet,"window.__QC.chatPanel.close()");
+
+ /* 按应用说话：AI 类要有台词，且每句带表情 */
+ assert.ok(await exec(pet,"window.__QC.lines.pools.appAi.length") >= 8);results.push('ai app pool exists');
+ const fx = JSON.parse(await exec(pet,"JSON.stringify(window.__QC.lines.pickFx('appAi',''))"));
+ assert.ok(fx.text && fx.mood, 'pickFx 应该同时给出文字和表情：' + JSON.stringify(fx));results.push('app line carries a mood');
  for(const tab of ['focus','tasks','stats']){await exec(panel,`window.__QC.pomoWin.setTab('${tab}')`);await pause(750);await shot(panel,'focus-'+tab+'.png');}
  await exec(panel,"window.__QC.pomoWin.setTab('focus');window.__QC.S.shadow.querySelector('details').open=true");await pause(750);await shot(panel,'focus-settings.png');
  await exec(panel,"const form=window.__QC.S.shadow.querySelector('[data-role=rhythm]');form.elements.short.value='7';form.requestSubmit();");await pause(200);assert.equal(e.data.settings.short,7);results.push('rhythm settings saved');
