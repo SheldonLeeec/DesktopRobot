@@ -268,14 +268,17 @@
       return;
     }
 
-    /* 编程题页没有「下一页」这回事，也不该被当成测验卷翻页 */
+    /* 编程题页没有「下一页」这回事，也不该被当成测验卷翻页。
+       以前这里直接 return，调用方以为在连做，桌宠就一直等不到结果；
+       现在交给单页流程先把当前题做完，并照常回传结果。 */
     if (Q.pageKind && Q.pageKind() === 'code-judge') {
       clearState();
       if (Q.mascot) {
-        Q.mascot.setState('warn');
-        Q.mascot.say('这页是编程题，连续做题先停手', 3200, true);
-        Q.mascot.settleAfter(4000);
+        Q.mascot.setState('thinking');
+        Q.mascot.say('编程题没有下一页，先做这页', 2400, false);
       }
+      if (Q.oneKeyFlow) await Q.oneKeyFlow({ single: true, redo: true });
+      else report({ ok: false, chain: 'stopped', message: '编程题没有下一页，先停在这儿' });
       return;
     }
 

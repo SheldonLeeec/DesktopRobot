@@ -697,12 +697,16 @@ ${scripts}
     document.body.appendChild(mon);
     await sleep(30);
     rec('code page detected', Q.pageKind() === 'code-judge', Q.pageKind());
+    Q.S.autoPage = true;
+    rec('autoPage skips code page', Q.shouldChain() === false, String(Q.shouldChain()));
     rec('editor textarea rejected', Q.checkFillable(edTa).ok === false, Q.checkFillable(edTa).why);
     rec('code page hint is honest', Q.noQuestionHint().indexOf('编程题') >= 0,
       Q.noQuestionHint().slice(0, 24));
     mon.remove();
     await sleep(30);
     rec('code page kind clears', Q.pageKind() === 'generic', Q.pageKind());
+    rec('autoPage allows normal page', Q.shouldChain() === true, String(Q.shouldChain()));
+    Q.S.autoPage = false;
 
     /* 12. 连续做题：按钮识别与启停 */
     function mkBtn(txt, tag) {

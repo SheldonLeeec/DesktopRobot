@@ -32,6 +32,15 @@
   }
   Q.reportResult = reportResult;
 
+  /* 编程题没有「下一页」，autoPage 对它无效。
+     以前这里直接进 chain，chain 又提前 return，结果既不做题也不回报，
+     桌宠就一直停在「做题中」。 */
+  function shouldChain() {
+    if (!S.autoPage || !Q.chain) return false;
+    return !(Q.pageKind && Q.pageKind() === 'code-judge');
+  }
+  Q.shouldChain = shouldChain;
+
   /* ---------- 一键解题：读题 → 作答 →（自动填开着时）填入 ---------- */
   /* 「自动填」开着：点完直接把答案写进页面。
      关着：只算出答案，弹个气泡提示可以看详情。 */
@@ -39,6 +48,7 @@
     const bot = Q.mascot;
     if (!bot) return;
     const fromChain = !!(opts && opts.from === 'chain');
+    const forceSingle = !!(opts && opts.single);
 
     // 连续模式跑着的时候再点机器人 = 停下，别又叠一层
     if (!fromChain && Q.chain && Q.chain.isOn()) {
@@ -47,9 +57,15 @@
     }
 
     // 「自动翻页」开着：点一下就走连续流程（chain 内部会再调回来，别递归）
-    if (!fromChain && S.autoPage && Q.chain) {
-      Q.chain.start();
-      return;
+    if (!fromChain && !forceSingle && S.autoPage && Q.chain) {
+      if (shouldChain()) {
+        Q.chain.start();
+        return;
+      }
+      // 编程题没有「下一页」这回事，别让 chain 把整页吞掉：
+      // 这里直接落回单页流程，先把当前题做完
+      bot.say('编程题不翻页，先做这页', 2400, false);
+      reportResult({ stage: 'note', text: '编程题没有下一页，只做当前题' });
     }
 
     // 已经答完时，再点机器人 = 打开面板看答案
