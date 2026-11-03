@@ -85,15 +85,16 @@ function clampToScreen(x, y) {
 }
 
 /* 气泡朝哪边：靠屏幕左缘时右边才放得下，其余情况都在左边 */
-let bubbleSide = 'left';
+let bubbleSide = null;
 
-function tellSide() {
+function tellSide(force) {
   if (!win || win.isDestroyed()) return;
   const b = win.getBounds();
   const petX = b.x + PET_BOX.left;
   const a = screen.getDisplayNearestPoint({ x: petX, y: b.y + PET_BOX.top }).workArea;
   const need = Math.round((240 + 54) * ZOOM);     // 气泡最大宽度 + 与机器人间距
   const side = (petX - need < a.x + 4) ? 'right' : 'left';
+  if (!force && side === bubbleSide) return;
   bubbleSide = side;
   try { win.webContents.send('pet:side', side); } catch (e) {}
 }
@@ -456,6 +457,7 @@ ipcMain.on('pet:setInteractive', (e, on) => {
 let followTimer = null;
 let followTarget = null;
 let followOffset = null;
+let sideTick = 0;
 
 function startFollow(target) {
   if (!target || target.isDestroyed()) return;
@@ -475,6 +477,9 @@ function startFollow(target) {
     if (followTarget === win) {
       const p = clampToScreen(nx, ny);
       followTarget.setPosition(p.x, p.y);
+      // 拖到屏幕左缘时要及时把气泡翻到右边，否则会被屏幕切掉；
+      // 每 8 帧（约 64ms）算一次，够跟手也不至于刷爆 IPC
+      if (++sideTick % 8 === 0) tellSide();
     } else {
       followTarget.setPosition(nx, ny);
     }
@@ -521,6 +526,11 @@ function finishDrag(reason) {
   state = p;
   writeState();
   if (p.x !== b.x || p.y !== b.y) win.setPosition(p.x, p.y);
+
+  // 系统偶尔会把窗口撑大（实测出现过 1008×450），尺寸一乱，后面所有换算都会偏
+  if (b.width !== WIN_W || b.height !== WIN_H) {
+    win.setBounds({ x: p.x, y: p.y, width: WIN_W, height: WIN_H });
+  }
   tellSide();
 
   // 留一份现场，方便以后查「拖到一半停住」
