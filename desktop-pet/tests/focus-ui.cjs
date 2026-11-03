@@ -49,9 +49,35 @@ app.whenReady().then(async()=>{
  await exec(panel,"window.__QC.S.shadow.querySelector('[data-pick-mode=pomo]').click()");await pause(250);
  await shot(panel,'focus-pomo.png');
  assert.equal(await exec(panel,"getComputedStyle(window.__QC.S.shadow.querySelector('.qc-pw-ring .fg')).opacity"),'0.45');results.push('idle ring dimmed, not a full bright circle');
+
+ /* 圆环点开 = 按任务拆的明细 */
+ e.data.sessions.push(
+   { id: 'sd1', taskId: 'x1', taskTitle: '物理', catId: 'study', start: Date.now() - 7200000, minutes: 45, partial: false, planned: 25 },
+   { id: 'sd2', taskId: 'x2', taskTitle: '政治', catId: 'study', start: Date.now() - 3600000, minutes: 30, partial: false, planned: 25 }
+ );
+ for (const w of windows) w.webContents.send('focus:state', e.data);
+ await pause(150);
+ await exec(panel,"window.__QC.S.shadow.querySelector('.qc-pw-ring').click()");await pause(120);
+ assert.equal(await exec(panel,"!!window.__QC.S.shadow.querySelector('.qc-pw-detail')"),true);results.push('ring opens per-task detail');
+ await shot(panel,'focus-detail.png');
+ await exec(panel,"window.__QC.S.shadow.querySelector('[data-close-detail]').click()");await pause(120);
+ assert.equal(await exec(panel,"!!window.__QC.S.shadow.querySelector('.qc-pw-detail')"),false);results.push('detail closes');
+
+ /* 聊天多会话：桌宠窗口里应该有会话存储 */
+ await exec(pet,"window.__QC.chatPanel.open()");await pause(150);
+ assert.ok(await exec(pet,"window.__QC.chatPanel.convs().length") >= 1);results.push('chat has at least one conversation');
+ await exec(pet,"window.__QC.chatPanel.close()");
  for(const tab of ['focus','tasks','stats']){await exec(panel,`window.__QC.pomoWin.setTab('${tab}')`);await pause(750);await shot(panel,'focus-'+tab+'.png');}
  await exec(panel,"window.__QC.pomoWin.setTab('focus');window.__QC.S.shadow.querySelector('details').open=true");await pause(750);await shot(panel,'focus-settings.png');
  await exec(panel,"const form=window.__QC.S.shadow.querySelector('[data-role=rhythm]');form.elements.short.value='7';form.requestSubmit();");await pause(200);assert.equal(e.data.settings.short,7);results.push('rhythm settings saved');
+ /* 切标签后窗口高度必须立刻跟上（不然会「先显示一半，再补出下半边」） */
+ await exec(panel,"window.__QC.pomoWin.setTab('focus')");await pause(220);
+ const hFocus = windows[1].getBounds().height;
+ await exec(panel,"window.__QC.pomoWin.setTab('tasks')");await pause(220);
+ const hTasks = windows[1].getBounds().height;
+ assert.ok(hFocus > hTasks, `focus 页应该比任务页高：${hFocus} vs ${hTasks}`);
+ results.push('tab switch resizes window eagerly');
+
  for(const w of windows)assert.deepEqual(await exec(w,'window.__petErrors||[]'),[]);results.push('no renderer errors');
  /* 测试会写 qc.pet.pomoMode，别把真实面板留在正计时 */
  await exec(panel,"try{localStorage.setItem('qc.pet.pomoMode','pomo')}catch(e){}");

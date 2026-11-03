@@ -11,6 +11,7 @@
   let tab = 'focus';       // focus | tasks | stats
   let range = 'today';     // today | week | month
   let mode = 'pomo';       // pomo | flow —— 空闲时用户选的计时方式
+  let detailOpen = false;  // 圆环明细：按任务拆分今天学了多久
   try { if (localStorage.getItem('qc.pet.pomoMode') === 'flow') mode = 'flow'; } catch (e) {}
   let lastSig = '';
   let ticker = null;
@@ -132,6 +133,36 @@
   }
   @keyframes qc-pw-orbit { to { stroke-dashoffset: -364; } }
   .qc-pw[data-mode="flow"] .qc-pw-time { color: #dbe5ff; }
+
+  /* 圆环可点：点开就是「今天的时间花在哪」 */
+  .qc-pw-ring[data-act] { cursor: pointer; }
+  .qc-pw-ring[data-act] .qc-pw-time { transition: color .15s; }
+  .qc-pw-ring[data-act]:hover .qc-pw-time { color: #fff; }
+  .qc-pw-stat[data-act] { cursor: pointer; transition: background .15s, border-color .15s; }
+  .qc-pw-stat[data-act]:hover { background: rgba(255,255,255,.06); border-color: rgba(160,180,240,.3); }
+
+  .qc-pw-detail {
+    margin-top: 10px; padding: 9px 10px 8px; border-radius: 10px;
+    background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.08);
+  }
+  .qc-pw-detail-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+  .qc-pw-detail-hd b { font-size: 11.5px; font-weight: 600; color: #c7d4ea; }
+  .qc-pw-detail-hd button {
+    border: none; background: transparent; color: #7b8aa3;
+    font-size: 14px; line-height: 1; cursor: pointer; padding: 0 2px;
+  }
+  .qc-pw-detail-hd button:hover { color: #e8eaef; }
+  .qc-pw-drow { display: flex; align-items: center; gap: 7px; padding: 3px 0; font-size: 11.5px; }
+  .qc-pw-drow i { width: 7px; height: 7px; border-radius: 2px; flex: 0 0 auto; }
+  .qc-pw-drow .n { flex: 1 1 auto; min-width: 0; color: #d6dff0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qc-pw-drow .c { flex: 0 0 auto; font-size: 10px; color: #7f8da6; }
+  .qc-pw-drow .v { flex: 0 0 auto; color: #9fb0cc; font-variant-numeric: tabular-nums; }
+  .qc-pw-dempty { font-size: 10.5px; color: #7f8da6; line-height: 1.7; padding: 2px 0 4px; }
+  .qc-pw-dfoot {
+    margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.07);
+    font-size: 10.5px; color: #8794ab;
+  }
 
   /* 正计时模式下的说明条（取代时长胶囊） */
   .qc-pw-note {
@@ -412,6 +443,37 @@
     const rounds = cfg.rounds || 4;
     const filled = progress.completed % rounds || (progress.next === 'long' ? rounds : 0);
 
+    /* 圆环明细：按任务拆今天的时间（物理 / 政治各算各的） */
+    const byTask = today.byTask || {};
+    const rows = Object.keys(byTask)
+      .map((k) => byTask[k])
+      .filter((r) => r.minutes > 0)
+      .sort((a, b) => b.minutes - a.minutes);
+    const detail = detailOpen
+      ? `<div class="qc-pw-detail">
+          <div class="qc-pw-detail-hd">
+            <b>今天的时间花在哪</b>
+            <button data-close-detail="1" title="收起">×</button>
+          </div>
+          ${
+            rows.length
+              ? rows
+                  .map((r) => {
+                    const c = pomo.catOf(r.catId);
+                    return `<div class="qc-pw-drow">
+                      <i style="background:${esc(c.color)}"></i>
+                      <span class="n">${esc(r.title)}</span>
+                      <span class="c">${esc(c.name)}</span>
+                      <span class="v">${r.minutes} 分${r.count ? ` · ${r.count} 个` : ''}</span>
+                    </div>`;
+                  })
+                  .join('')
+              : '<div class="qc-pw-dempty">今天还没有记录。开一轮番茄，这里就会按任务分开算。</div>'
+          }
+          <div class="qc-pw-dfoot">合计 ${today.total} 分钟 · ${today.count} 个番茄</div>
+        </div>`
+      : '';
+
     /* 空闲时：两个明确的模式卡片（点一下就切过去）；
        运行中：卡片收起来，只留一行当前模式，把空间还给计时 */
     const modeBlock = running
@@ -432,7 +494,8 @@
     return `
       ${modeBlock}
 
-      <div class="${ringCls}">
+      <div class="${ringCls}${detailOpen ? ' open' : ''}" data-act="ring" role="button" tabindex="0"
+           title="点一下看今天的时间明细">
         <svg viewBox="0 0 132 132">
           <circle class="bg" cx="66" cy="66" r="${RING_R}"></circle>
           <circle class="fg" cx="66" cy="66" r="${RING_R}"
@@ -454,11 +517,13 @@
             (_, i) => `<i class="${i < filled ? 'on' : ''}"></i>`
           ).join('')}</div>
         </div>
-        <div class="qc-pw-stat">
+        <div class="qc-pw-stat" data-act="ring" role="button" tabindex="0" title="点一下看今天的时间明细">
           <b>${today.total}<em>分</em></b>
           <span>今日专注</span>
         </div>
       </div>
+
+      ${detail}
 
       <div class="qc-pw-field">
         <div class="qc-pw-lab">这一轮做哪件事</div>
@@ -652,6 +717,9 @@
       const hd = win.querySelector('.qc-pw-hd');
       if (hd) Q.makeDraggable(win, hd, 'qcPomoPos');
     }
+
+    // 内容变了就把窗口高度跟上，别等轮询
+    if (Q.pomoWin && Q.pomoWin.fitNow) Q.pomoWin.fitNow();
   }
 
   function setMins(v) {
@@ -689,6 +757,27 @@
         refresh();
       });
     });
+
+    // 圆环 / 「今日专注」卡片：点开按任务拆的明细
+    el.querySelectorAll('[data-act="ring"]').forEach((b) => {
+      const toggle = (e) => {
+        if (e) e.stopPropagation();
+        detailOpen = !detailOpen;
+        refresh();
+      };
+      b.addEventListener('click', toggle);
+      b.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e); }
+      });
+    });
+    const closeDetail = el.querySelector('[data-close-detail]');
+    if (closeDetail) {
+      closeDetail.addEventListener('click', (e) => {
+        e.stopPropagation();
+        detailOpen = false;
+        refresh();
+      });
+    }
 
     el.querySelectorAll('[data-complete]').forEach(b => b.addEventListener('click', e => {e.stopPropagation();Q.pomo.completeTask(b.dataset.complete);}));
     const rhythm = el.querySelector('[data-role="rhythm"]');
@@ -814,6 +903,13 @@
       paintRing(Q.pomo.state());
     },
     isOpen: () => !!(win && win.isConnected),
-    setTab: (t) => { tab = t; if (win) refresh(); }
+    setTab: (t) => {
+      tab = t;
+      if (!win) return;
+      refresh();
+      // 切标签后内容高度会变，立刻把窗口调到新高度。
+      // 否则要等 pomo.js 那个 600ms 的轮询，视觉上就是「先显示一半，再补出下半边」。
+      if (Q.pomoWin && Q.pomoWin.fitNow) Q.pomoWin.fitNow();
+    }
   };
 })();

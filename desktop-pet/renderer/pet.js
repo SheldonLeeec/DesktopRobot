@@ -101,6 +101,13 @@
         e.preventDefault();
         if (api) api.openPomo();
       });
+
+      // 计时牌是机器人的后代，指针事件会冒泡到 .qc-bot 上，
+      // 那边一整套 tap 判定会顺手把聊天面板也打开（两个窗口抢焦点）。
+      // 在 capture 阶段截住，机器人就当这次点击没发生。
+      ['pointerdown', 'pointerup', 'pointercancel'].forEach(function (t) {
+        badge.addEventListener(t, function (e) { e.stopPropagation(); }, true);
+      });
     }
 
     if (api && api.onCmd) {
@@ -157,6 +164,14 @@
 
   /* ---------------- 闲聊 ---------------- */
   if (Q.chat) Q.chat.init();
+
+  /* 前台换了软件：主进程推过来，这里只负责转给话术调度 */
+  if (api && api.onApp) {
+    api.onApp(function (info) {
+      if (!info || !info.key) return;
+      if (Q.chat && Q.chat.appSay) Q.chat.appSay(info.key);
+    });
+  }
 
   /* ---------------- 拖拽 ---------------- */
   let dragging = false;

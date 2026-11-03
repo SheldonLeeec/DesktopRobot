@@ -26,6 +26,14 @@
   let count = 0;
   let timer = null;
 
+  /* 换软件时才说一句：全局 90 秒一次，同一个软件 12 分钟不重复。
+     Alt+Tab 来回切不会变成复读机。 */
+  const APP_GAP = 90000;
+  const APP_SAME_GAP = 12 * 60000;
+  let lastAppAt = 0;
+  let lastAppKey = '';
+  const appAt = {};
+
   function level() {
     const v = Number(S.chatLevel);
     return v === 0 || v === 1 || v === 2 ? v : 2;
@@ -114,10 +122,35 @@
     } catch (e) {}
   }
 
+  /* 前台换了个软件：从 appXxx 池里挑一句。
+     池名和 81-lines.js / app-watch.js 的 key 一一对应，加软件不用改这里。 */
+  function appSay(key) {
+    if (!key) return '';
+    if (level() === 0) return '';
+    if (!canSpeak()) return '';
+
+    const now = Date.now();
+    if (now - lastAppAt < APP_GAP) return '';
+    if (appAt[key] && now - appAt[key] < APP_SAME_GAP) return '';
+
+    const pool = 'app' + String(key).charAt(0).toUpperCase() + String(key).slice(1);
+    const text = pick(pool, '');
+    if (!text) return '';
+
+    lastAppAt = now;
+    lastAppKey = key;
+    appAt[key] = now;
+    speak(text, 5600);
+    schedule();   // 刚说过，把下一句闲聊往后推
+    return text;
+  }
+
   Q.chat = {
     init,
     tick,
+    appSay,
     level,
-    gap: GAP
+    gap: GAP,
+    lastApp: () => lastAppKey
   };
 })();

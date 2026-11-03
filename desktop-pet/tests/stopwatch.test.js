@@ -58,3 +58,29 @@ test('不足一分钟不记账', () => {
   e.command('stop');
   assert.equal(e.data.sessions.length, 0);
 });
+
+test('session 记下任务名，任务以后删了明细也认得出', () => {
+  const { e, advance } = setup();
+  e.command('add', { title: '物理', catId: 'study' });
+  e.command('add', { title: '政治', catId: 'study' });
+  const phy = e.data.tasks.find((t) => t.title === '物理');
+  const pol = e.data.tasks.find((t) => t.title === '政治');
+
+  e.command('select', { id: phy.id });
+  e.command('start', { min: 1, kind: 'focus', taskId: phy.id });
+  advance(61 * 1000);
+  assert.equal(e.tick(), true);
+
+  e.command('start', { min: 1, kind: 'focus', taskId: pol.id });
+  advance(61 * 1000);
+  assert.equal(e.tick(), true);
+
+  const s1 = e.data.sessions[0];
+  const s2 = e.data.sessions[1];
+  assert.equal(s1.taskTitle, '物理');
+  assert.equal(s2.taskTitle, '政治');
+
+  // 把任务删掉：session 里还留着名字
+  e.command('delete', { id: phy.id });
+  assert.equal(e.data.sessions[0].taskTitle, '物理');
+});

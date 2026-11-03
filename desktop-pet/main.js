@@ -11,6 +11,7 @@ const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, g
 const path = require('path');
 const fs = require('fs');
 const { parseReminder } = require('./reminder-parse');
+const { AppWatch } = require('./app-watch');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -24,7 +25,9 @@ if (process.env.PET_TMP_PROFILE) {
 /* 窗口比机器人本身大一圈：左右两侧都要能放下气泡（气泡最宽 240 + 间距 54）。
    机器人钉在窗口中偏右的位置，靠屏幕左缘时气泡翻到右边也不会被裁 */
 const WIN_W = 990;
-const WIN_H = 420;
+/* 高度比机器人本身高一截：上半部分给聊天 / 装扮面板用。
+   机器人坐标不变，所以 PET_BOX 也不变；多出来的透明区域是点击穿透的。 */
+const WIN_H = 520;
 const ZOOM = 1.5;
 
 const CSS_BOT_X = 300;      // 机器人在窗口内的 CSS 横坐标
@@ -33,11 +36,14 @@ const CSS_BOT_Y = 210;
 const CSS_BOT_H = 52;
 
 let win = null;
-let tray = null;
-let wardrobeWin = null;
+let tray = null;let wardrobeWin = null;
 let pomoWin = null;      // 番茄钟窗口
 let todoWin = null;      // 待办与提醒窗口
 let state = { x: null, y: null };
+
+/* 前台应用监听：拿不到就当没有，不影响其余功能 */
+const appWatch = new AppWatch();
+appWatch.on('error', () => {});
 
 const stateFile = () => path.join(app.getPath('userData'), 'pet-window.json');
 
@@ -179,7 +185,8 @@ function createWindow() {
 
     // 调试用：PET_SHOT=路径 启动时，截一张窗口自身的图然后退出（验证透明通道）
     if (process.env.PET_SHOT) {
-      setTimeout(() => send({ type: 'pomo', action: 'focus', min: 25 }), 700);
+      // 验证「按应用说话」时不能同时开专注：专注会把 chatLevel 压成 0，气泡全静音
+      if (!process.env.PET_FAKE_APP) setTimeout(() => send({ type: 'pomo', action: 'focus', min: 25 }), 700);
       setTimeout(async () => {
         try {
           const img = await win.capturePage();
@@ -200,7 +207,7 @@ function createWindow() {
           console.error('capture failed', err);
         }
         app.quit();
-      }, 2400);
+      }, process.env.PET_FAKE_APP ? 4400 : 2400);
     }
   });
 
@@ -287,16 +294,38 @@ function quickPomoSubmenu() {
   };
 }
 
+/* 菜单第一行：现在什么状态，一眼能看出来，不用点进去猜 */
+function statusLine() {
+  const p = focusEngine?.data?.current;
+  if (!p) {
+    const n = focusEngine?.data?.completed || 0;
+    return n ? `空闲 · 今天已经 ${n} 个番茄` : '空闲 · 今天还没开始';
+  }
+  const left = Math.ceil(focusEngine.remaining() / 1000);
+  const clock = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+  const kind = p.countUp ? '正计时' : p.kind === 'focus' ? '专注' : '休息';
+  return `${p.paused ? '已暂停' : kind + '中'} · 还剩 ${clock}`;
+}
+
 function menuTemplate(forTray) {
   const items = [
-    { label: '待办与提醒', click: openTodo },
-    { label: '番茄钟面板', click: openPomo },
-    ...(focusEngine?.data.current ? [{ label: focusEngine.data.current.paused ? '继续计时' : '暂停计时', click: () => { focusEngine.command(focusEngine.data.current?.paused ? 'resume' : 'pause'); saveFocus(); broadcastFocus(); } }] : []),
-    { label: '装扮…', click: () => send({ type: 'wardrobe' }) },
-    { label: '回到右下角', click: recenter },
+    { label: statusLine(), enabled: false },
     { type: 'separator' },
-    { label: '设置…', click: openSettings },
-    { label: '重启桌宠', click: () => { app.relaunch(); app.quit(); } }
+    { label: '⏱  番茄钟面板', accelerator: 'Ctrl+Alt+P', click: openPomo },
+    { label: '☑  待办与提醒', accelerator: 'Ctrl+Alt+T', click: openTodo },
+    ...(focusEngine?.data.current
+      ? [{
+          label: focusEngine.data.current.paused ? '▶  继续计时' : '⏸  暂停计时',
+          click: () => {
+            focusEngine.command(focusEngine.data.current?.paused ? 'resume' : 'pause');
+            saveFocus();
+            broadcastFocus();
+          }
+        }]
+      : []),
+    { type: 'separator' },
+    { label: '🎨  装扮…', click: () => send({ type: 'wardrobe' }) },
+    { label: '⌖  回到右下角', click: recenter }
   ];
 
   // 快速开始和显隐只放在托盘：菜单短一点，少点误触
@@ -304,9 +333,12 @@ function menuTemplate(forTray) {
     items.push({ type: 'separator' });
     items.push(quickPomoSubmenu());
     items.push({ type: 'separator' });
-    items.push({ label: '显示 / 隐藏', click: toggleWin });
+    items.push({ label: '显示 / 隐藏', accelerator: 'Ctrl+Alt+Q', click: toggleWin });
   }
 
+  items.push({ type: 'separator' });
+  items.push({ label: '⚙  设置…', click: openSettings });
+  items.push({ label: '↻  重启桌宠', click: () => { app.relaunch(); app.quit(); } });
   items.push({ type: 'separator' });
   items.push({ label: '退出', click: () => app.quit() });
   return items;
@@ -1408,6 +1440,12 @@ if (!gotLock) {
     createWindow();
     createTray();
 
+    // 前台换了软件就跟一句，说什么是 81-lines.js 里的事
+    appWatch.on('change', (info) => {
+      if (win && !win.isDestroyed()) win.webContents.send('pet:app', info);
+    });
+    appWatch.start();
+
     // 第一次启动把配置写出来，方便直接改文件
     if (!fs.existsSync(configFile())) saveConfig(DEFAULT_CONFIG);
 
@@ -1470,6 +1508,38 @@ if (!gotLock) {
           }, 1200);
         });
       }, 500);
+    }
+
+    // 调试用：BADGE_TEST=1 验证「点计时牌只开番茄钟，不会顺手弹出聊天面板」
+    if (process.env.BADGE_TEST) {
+      setTimeout(async () => {
+        try {
+          const out = await win.webContents.executeJavaScript(
+            "(function(){" +
+            "var s=document.getElementById('qc-pet-host').shadowRoot;" +
+            "var b=s.querySelector('.qc-pomo');" +
+            "if(!b) return 'no-badge';" +
+            "b.dataset.on='1';" +
+            "['pointerdown','pointerup'].forEach(function(t){b.dispatchEvent(new PointerEvent(t,{bubbles:true}));});" +
+            "b.dispatchEvent(new MouseEvent('click',{bubbles:true}));" +
+            "return JSON.stringify({chat:!!(window.__QC.chatPanel&&window.__QC.chatPanel.isOpen())});" +
+            "})()"
+          );
+          console.log('BADGE_TEST=' + out);
+        } catch (e) {
+          console.log('BADGE_TEST_ERROR=' + e.message);
+        }
+        app.quit();
+      }, 1500);
+    }
+
+    // 调试用：PET_FAKE_APP=music 直接推一条「换了软件」，不用真去开网易云
+    if (process.env.PET_FAKE_APP) {
+      setTimeout(() => {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('pet:app', { key: process.env.PET_FAKE_APP, name: '测试' });
+        }
+      }, 3200);
     }
 
     // 调试用：BUBBLE_TEST=1 验证「便签在左边时气泡翻到右边」
@@ -1658,6 +1728,31 @@ if (!gotLock) {
       setTimeout(async () => {
         try {
           await win.webContents.executeJavaScript('window.__QC.chatPanel.open()');
+          // CHAT_VIEW=chat 时先塞两个会话，验证列表→对话的布局
+          if (process.env.CHAT_VIEW === 'chat') {
+            await win.webContents.executeJavaScript(
+              "(function(){" +
+              "var store={active:'c2',convs:[" +
+              "{id:'c1',name:'小助手',persona:'chat',icon:'💬',at:Date.now()-3600000,msgs:[" +
+              "{role:'user',content:'今天有点累',at:1},{role:'assistant',content:'那就先歇十分钟，我帮你计时？',at:2}]}," +
+              "{id:'c2',name:'物理复习',persona:'study',icon:'📚',at:Date.now(),msgs:[" +
+              "{role:'user',content:'帮我把动量守恒理一遍',at:1}," +
+              "{role:'assistant',content:'先看有没有外力：合外力为零才守恒。然后写初末状态的总动量相等。',at:2}," +
+              "{role:'user',content:'那碰撞呢',at:3}," +
+              "{role:'assistant',content:'完全弹性碰撞动能也守恒；非弹性只有动量守恒。',at:4}]}]};" +
+              "localStorage.setItem('qc.chat.v3',JSON.stringify(store));" +
+              "window.__QC.chatPanel.close();window.__QC.chatPanel.open();" +
+              "window.__QC.chatPanel.setView('chat');" +
+              "})()"
+            );
+            await new Promise((r) => setTimeout(r, 400));
+          }
+          if (process.env.CHAT_VIEW === 'new') {
+            await win.webContents.executeJavaScript(
+              "window.__QC.S.shadow.querySelector('[data-new]').click()"
+            );
+            await new Promise((r) => setTimeout(r, 300));
+          }
           if (process.env.CHAT_TEST) {
             await win.webContents.executeJavaScript(
               "(function(){var s=document.getElementById('qc-pet-host').shadowRoot;" +
@@ -1827,5 +1922,9 @@ if (!gotLock) {
 
   app.on('window-all-closed', () => {
     // 托盘常驻，不退出
+  });
+
+  app.on('will-quit', () => {
+    try { appWatch.stop(); } catch (e) {}
   });
 }

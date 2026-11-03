@@ -53,9 +53,17 @@
   function stats(range='today'){
     const d=new Date();d.setHours(0,0,0,0);const today=+d;
     if(range==='week')d.setDate(d.getDate()-(d.getDay()+6)%7);if(range==='month')d.setDate(1);
-    const list=data.sessions.filter(s=>s.start>=+d),full=list.filter(s=>!s.partial),byCat={};list.forEach(s=>byCat[s.catId]=(byCat[s.catId]||0)+s.minutes);
+    const list=data.sessions.filter(s=>s.start>=+d),full=list.filter(s=>!s.partial),byCat={},byTask={};
+    list.forEach(s=>{
+      byCat[s.catId]=(byCat[s.catId]||0)+s.minutes;
+      // 明细按「这一轮做的是哪件事」拆：物理、政治各算各的
+      const k=s.taskId||'';
+      const row=byTask[k]||(byTask[k]={taskId:k,title:s.taskTitle||(data.tasks.find(t=>t.id===k)?.title)||'未选任务',catId:s.catId||'other',minutes:0,count:0});
+      row.minutes+=s.minutes;
+      if(!s.partial)row.count++;
+    });
     const byDay=Array.from({length:7},(_,i)=>{const a=new Date(today);a.setDate(a.getDate()-6+i);const b=new Date(a);b.setDate(b.getDate()+1);return {date:a,minutes:data.sessions.filter(s=>s.start>=+a&&s.start<+b).reduce((n,s)=>n+s.minutes,0)};});
-    return {total:list.reduce((n,s)=>n+s.minutes,0),count:full.length,partial:list.length-full.length,byCat,byDay,list};
+    return {total:list.reduce((n,s)=>n+s.minutes,0),count:full.length,partial:list.length-full.length,byCat,byTask,byDay,list};
   }
   api.onFocusState(accept);
   Q.pomo={init,load:init,state,fmt,paint,repaint:paint,stats,isLoaded:()=>ready,isOn:()=>!!data.current,run,command,

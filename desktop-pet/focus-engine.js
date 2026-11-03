@@ -78,7 +78,8 @@ class FocusEngine {
     const elapsed=this.elapsedOf(p);
     if(elapsed<60000 || this.data.sessions.some(s=>s.id===p.id)) return;
     const task=this.data.tasks.find(t=>t.id===p.taskId);
-    this.data.sessions.push({id:p.id,taskId:p.taskId||'',catId:task?.catId||'other',start:p.startedAt,minutes:Math.floor(elapsed/60000),partial,planned:p.countUp?0:p.total/60000});
+    // taskTitle 一起存进 session：任务以后被删了，明细里也还认得出「物理」「政治」
+    this.data.sessions.push({id:p.id,taskId:p.taskId||'',taskTitle:task?.title||'',catId:task?.catId||'other',start:p.startedAt,minutes:Math.floor(elapsed/60000),partial,planned:p.countUp?0:p.total/60000});
     this.data.sessions=this.data.sessions.slice(-2000);
     if(!partial && task) task.done=(task.done||0)+1;
   }

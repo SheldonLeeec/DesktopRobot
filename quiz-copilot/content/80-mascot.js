@@ -1446,8 +1446,8 @@
   const PET_STROKES = 4;       // 窗口内来回这么多次算摸头
   const PET_IDLE_MS = 1100;    // 停下这么久就结束摸头
   const SWEEP_WINDOW = 1500;   // 镜像扫视的判定窗口
-  const WEB_AFTER = 90000;     // 多久没人理它就结网（比睡着晚 40 秒，睡着也照样结）
-  const WEB_RETRY = 8000;      // 时间到了但有表情/在忙，过这么久再看一眼
+  const WEB_AFTER = 1800000;   // 半小时没人理它才结网（结太快像没人要）
+  const WEB_RETRY = 30000;     // 时间到了但有表情/在忙，过这么久再看一眼
 
   /* 待机时随机换的表情（权重加起来 0.52，剩下 48% 就是单纯眨个眼） */
   const IDLE_MOODS = [

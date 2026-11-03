@@ -39,7 +39,10 @@
 
   setTimeout(fit, 60);
   setTimeout(fit, 400);
-  setInterval(fit, 600);
+  setInterval(fit, 1000);
+
+  // 面板自己知道内容变了，让它立刻调一次，别等这里轮询
+  if (Q.pomoWin) Q.pomoWin.fitNow = fit;
 
   // 卡片上的 × 只从 DOM 摘掉，不会关窗口
   if (shadow) {
