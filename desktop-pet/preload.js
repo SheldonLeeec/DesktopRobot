@@ -7,5 +7,10 @@ contextBridge.exposeInMainWorld('petAPI', {
   dragEnd: () => ipcRenderer.send('pet:dragEnd'),
   ctxmenu: () => ipcRenderer.send('pet:ctxmenu'),
   quit: () => ipcRenderer.send('pet:quit'),
-  onCmd: (cb) => ipcRenderer.on('pet:cmd', (_e, cmd) => cb(cmd))
+  onCmd: (cb) => ipcRenderer.on('pet:cmd', (_e, cmd) => cb(cmd)),
+  openPomo: () => ipcRenderer.send('pomo:open'),
+  closePomo: () => ipcRenderer.send('pomo:close'),
+  dragPomoStart: () => ipcRenderer.send('pomo:dragStart'),
+  dragPomoEnd: () => ipcRenderer.send('pomo:dragEnd'),
+  resizePomo: (h) => ipcRenderer.send('pomo:resize', h)
 });

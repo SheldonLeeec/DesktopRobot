@@ -6,12 +6,6 @@
  * 所以这里通过 Q.petDrag 接管拖拽：元素不动，整窗移动。
  * ============================================================ */
 (function () {
-  // 出错别静默：主进程调试截图时会把这里的内容打出来
-  window.__petErrors = window.__petErrors || [];
-  window.addEventListener('error', function (e) {
-    window.__petErrors.push(String((e && e.message) || e));
-  });
-
   const Q = window.__QC;
   const api = window.petAPI || null;
 
@@ -63,12 +57,31 @@
   if (Q.pomo) {
     Q.pomo.init();
 
+    // 倒计时牌可以点：打开番茄钟面板
+    const badge = el.querySelector('.qc-pomo');
+    if (badge) {
+      const bs = document.createElement('style');
+      bs.textContent = '.qc-pomo{pointer-events:none}.qc-pomo[data-on="1"]{pointer-events:auto;cursor:pointer}';
+      Q.S.shadow.appendChild(bs);
+
+      badge.addEventListener('click', function (e) {
+        e.stopPropagation();
+        e.preventDefault();
+        if (api) api.openPomo();
+      });
+    }
+
     if (api && api.onCmd) {
       api.onCmd(function (cmd) {
         if (!cmd || cmd.type !== 'pomo') return;
         if (cmd.action === 'stop') { Q.pomo.stop(); return; }
         Q.pomo.start(cmd.min || 25, cmd.action === 'break');
       });
+    }
+
+    // 番茄窗里开始/停止 → 这边跟着变（两个窗口共享 localStorage）
+    if (Q.watchStore) {
+      Q.watchStore(function () { Q.pomo.init(); });
     }
 
     // 结束的一刻弹一条系统通知：它的气泡可能正被别的窗口挡着
@@ -161,6 +174,17 @@
         r.bottom = Math.max(r.bottom, bb.bottom + 6);
       }
     }
+
+    // 倒计时牌在头顶，也要能点
+    const pomo = el.querySelector('.qc-pomo');
+    if (pomo && pomo.dataset.on === '1') {
+      const pb = pomo.getBoundingClientRect();
+      r.left = Math.min(r.left, pb.left - 4);
+      r.top = Math.min(r.top, pb.top - 4);
+      r.right = Math.max(r.right, pb.right + 4);
+      r.bottom = Math.max(r.bottom, pb.bottom + 4);
+    }
+
     return r;
   }
 

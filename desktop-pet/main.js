@@ -19,7 +19,7 @@ const ZOOM = 1.5;
 
 let win = null;
 let tray = null;
-let dragOffset = null;
+let pomoWin = null;      // 番茄钟窗口
 let state = { x: null, y: null };
 
 const stateFile = () => path.join(app.getPath('userData'), 'pet-window.json');
@@ -38,16 +38,34 @@ function writeState() {
 
 function defaultPos() {
   const a = screen.getPrimaryDisplay().workArea;
-  return { x: a.x + a.width - WIN_W - 16, y: a.y + a.height - WIN_H - 16 };
+  return {
+    x: a.x + a.width - PET_BOX.right - 24,
+    y: a.y + a.height - PET_BOX.bottom - 8
+  };
 }
+
+/* 机器人在窗口里的位置（DIP 像素）：
+   整页 zoom 1.5，机器人 CSS 坐标 (285,210)-(335,262) → 窗口内 (427,315)-(502,393)。
+   夹边界必须按「机器人的框」算，不能按窗口算——窗口左边 427px 全是给气泡留的空白，
+   按窗口算的话机器人永远够不到屏幕左边。 */
+const PET_BOX = { left: 427, top: 315, right: 502, bottom: 393 };
 
 /* 换显示器 / 分辨率变了以后，别让它停在屏幕外面找不着 */
 function clampToScreen(x, y) {
   const center = { x: Math.round(x + WIN_W / 2), y: Math.round(y + WIN_H / 2) };
   const a = screen.getDisplayNearestPoint(center).workArea;
+  const M = 6;   // 贴着边留一点缝，别和任务栏/边框糊在一起
+
   return {
-    x: Math.min(Math.max(x, a.x - 24), a.x + a.width - WIN_W + 24),
-    y: Math.min(Math.max(y, a.y - 24), a.y + a.height - WIN_H + 24)
+    // 机器人左边缘 >= 工作区左边缘：窗口可以跑到屏幕外，机器人必须露着
+    x: Math.min(
+      Math.max(x, a.x - PET_BOX.left + M),
+      a.x + a.width - PET_BOX.right - M
+    ),
+    y: Math.min(
+      Math.max(y, a.y - PET_BOX.top + M),
+      a.y + a.height - PET_BOX.bottom - M
+    )
   };
 }
 
@@ -128,6 +146,8 @@ function pomoSubmenu() {
   return {
     label: '番茄钟',
     submenu: [
+      { label: '打开番茄钟面板…', click: openPomo },
+      { type: 'separator' },
       { label: '专注 25 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 25 }) },
       { label: '专注 45 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 45 }) },
       { label: '专注 60 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 60 }) },
@@ -177,6 +197,54 @@ function createTray() {
   tray.on('click', toggleWin);
 }
 
+/* ---------------- 番茄钟窗口 ---------------- */
+
+function openPomo() {
+  if (pomoWin && !pomoWin.isDestroyed()) {
+    if (pomoWin.isMinimized()) pomoWin.restore();
+    pomoWin.show();
+    pomoWin.focus();
+    return;
+  }
+
+  const a = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const W = 440;
+  const H = Math.min(700, a.height - 60);
+
+  pomoWin = new BrowserWindow({
+    width: W,
+    height: H,
+    x: Math.round(a.x + a.width - W - 24),
+    y: Math.round(a.y + 24),
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  pomoWin.setAlwaysOnTop(true);
+  pomoWin.setMenuBarVisibility(false);
+  pomoWin.loadFile(path.join(__dirname, 'renderer', 'pomo.html'));
+
+  pomoWin.once('ready-to-show', () => pomoWin.show());
+  pomoWin.on('closed', () => { pomoWin = null; });
+}
+
+function closePomo() {
+  if (pomoWin && !pomoWin.isDestroyed()) pomoWin.close();
+  pomoWin = null;
+}
+
 /* ---------------- 渲染层通信 ---------------- */
 
 ipcMain.on('pet:setInteractive', (e, on) => {
@@ -184,20 +252,43 @@ ipcMain.on('pet:setInteractive', (e, on) => {
   win.setIgnoreMouseEvents(!on, { forward: true });
 });
 
-ipcMain.on('pet:dragStart', (e, sx, sy) => {
+/* 拖动：主进程直接跟鼠标位置。
+   渲染层的 e.screenX 会受页面 zoom 影响（我们用了 1.5），换算容易错，
+   干脆完全不信任它——用系统光标坐标，窗口自己贴上去。 */
+let followTimer = null;
+let followTarget = null;
+let followOffset = null;
+
+function startFollow(target) {
+  if (!target || target.isDestroyed()) return;
+  const b = target.getBounds();
+  const p = screen.getCursorScreenPoint();
+  followTarget = target;
+  followOffset = { x: p.x - b.x, y: p.y - b.y };
+  if (followTimer) clearInterval(followTimer);
+  followTimer = setInterval(() => {
+    if (!followTarget || followOffset == null || followTarget.isDestroyed()) return;
+    const q = screen.getCursorScreenPoint();
+    followTarget.setPosition(Math.round(q.x - followOffset.x), Math.round(q.y - followOffset.y));
+  }, 8);
+}
+
+function stopFollow() {
+  if (followTimer) { clearInterval(followTimer); followTimer = null; }
+  followTarget = null;
+  followOffset = null;
+}
+
+ipcMain.on('pet:dragStart', (e) => {
   if (!win || e.sender !== win.webContents) return;
-  const b = win.getBounds();
-  dragOffset = { x: sx - b.x, y: sy - b.y };
+  startFollow(win);
 });
 
-ipcMain.on('pet:dragMove', (e, sx, sy) => {
-  if (!win || !dragOffset || e.sender !== win.webContents) return;
-  win.setPosition(Math.round(sx - dragOffset.x), Math.round(sy - dragOffset.y));
-});
+ipcMain.on('pet:dragMove', () => {});   // 位置已由主进程接管
 
 ipcMain.on('pet:dragEnd', (e) => {
   if (!win || e.sender !== win.webContents) return;
-  dragOffset = null;
+  stopFollow();
   const b = win.getBounds();
   const p = clampToScreen(b.x, b.y);
   state = p;
@@ -211,6 +302,24 @@ ipcMain.on('pet:ctxmenu', (e) => {
 });
 
 ipcMain.on('pet:quit', () => app.quit());
+
+/* 番茄钟窗口 */
+ipcMain.on('pomo:open', (e) => {
+  if (win && e.sender === win.webContents) openPomo();
+});
+ipcMain.on('pomo:close', () => closePomo());
+ipcMain.on('pomo:dragStart', () => startFollow(pomoWin));
+ipcMain.on('pomo:dragEnd', () => stopFollow());
+
+/* 窗口跟着卡片高度走：透明区域不会盖住底下的东西 */
+ipcMain.on('pomo:resize', (e, h) => {
+  if (!pomoWin || pomoWin.isDestroyed()) return;
+  const maxH = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea.height - 40;
+  const H = Math.max(220, Math.min(Math.round(Number(h) || 640), maxH));
+  const b = pomoWin.getBounds();
+  if (b.height === H) return;
+  pomoWin.setBounds({ x: b.x, y: b.y, width: b.width, height: H });
+});
 
 /* ---------------- 生命周期 ---------------- */
 
@@ -235,6 +344,30 @@ if (!gotLock) {
 
     createWindow();
     createTray();
+
+    // 调试用：POMO_SHOT=路径 时自动开番茄窗、截一张图、退出
+    if (process.env.POMO_SHOT) {
+      setTimeout(() => {
+        openPomo();
+        const w = pomoWin;
+        if (!w) return;
+        w.webContents.once('did-finish-load', () => {
+          setTimeout(async () => {
+            try {
+              const img = await w.capturePage();
+              fs.writeFileSync(process.env.POMO_SHOT, img.toPNG());
+              const errs = await w.webContents.executeJavaScript(
+                'JSON.stringify(window.__petErrors || [])'
+              );
+              console.log('pomo-errors:', errs);
+            } catch (err) {
+              console.error('pomo capture failed', err);
+            }
+            app.quit();
+          }, 1400);
+        });
+      }, 500);
+    }
 
     // 分辨率/显示器变化后重新收进屏幕内
     screen.on('display-metrics-changed', () => {

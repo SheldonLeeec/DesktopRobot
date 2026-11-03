@@ -10,6 +10,12 @@
 (function () {
   const KEY = 'qc.pet.store';
 
+  // 出错别静默：调试截图时主进程会把这里的内容打出来
+  window.__petErrors = window.__petErrors || [];
+  window.addEventListener('error', function (e) {
+    window.__petErrors.push(String((e && e.message) || e));
+  });
+
   function read() {
     try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
   }
@@ -67,5 +73,44 @@
     document.documentElement.appendChild(host);
     S.hostEl = host;
     S.shadow = host.attachShadow({ mode: 'open' });
+  };
+
+  /* ---------- 3. 扩展里零散依赖的几个小工具 ---------- */
+
+  // 89-pomowin.js 用它转义
+  Q.esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+
+  // 扩展里是「在页面内拖动卡片」，桌宠里改成「拖整个窗口」
+  Q.makeDraggable = function (el, handle) {
+    if (!handle || !window.petAPI) return;
+    handle.style.cursor = 'move';
+    handle.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('button')) return;
+      window.petAPI.dragPomoStart();
+    });
+    window.addEventListener('pointerup', function () {
+      window.petAPI.dragPomoEnd();
+    });
+  };
+
+  Q.wardrobe = { close: function () {} };
+  Q.closePanel = function () {};
+  Q.applySavedPos = function () {};        // 位置由窗口自己记
+
+  /* ---------- 4. 跨窗口同步：两个 file:// 窗口共享 localStorage ---------- */
+  Q.watchStore = function (onChange) {
+    let last = null;
+    setInterval(function () {
+      const raw = localStorage.getItem(KEY) || '';
+      if (last === null) { last = raw; return; }
+      if (raw === last) return;
+      last = raw;
+      onChange();
+    }, 1200);
   };
 })();

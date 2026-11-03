@@ -321,6 +321,9 @@
   }
 
   function tick() {
+    // Q.pomoPassive：只刷新显示，不做结算（桌宠的番茄窗用它，避免两个窗口各记一次账）
+    if (Q.pomoPassive) { paint(); return; }
+
     const p = S.pomo;
     if (!p || !p.end) {
       if (timer) { clearInterval(timer); timer = null; }
