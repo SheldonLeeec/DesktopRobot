@@ -161,7 +161,9 @@ function quickPomoSubmenu() {
 function menuTemplate(forTray) {
   const items = [
     { label: '番茄钟面板', click: openPomo },
-    { label: '回到右下角', click: recenter }
+    { label: '回到右下角', click: recenter },
+    { type: 'separator' },
+    { label: '设置…', click: openSettings }
   ];
 
   // 快速开始和显隐只放在托盘：菜单短一点，少点误触
@@ -230,6 +232,121 @@ function createTray() {
   tray.setToolTip('QuizCopilot 桌宠');
   tray.setContextMenu(Menu.buildFromTemplate(menuTemplate(true)));
   tray.on('click', toggleWin);
+}
+
+/* ---------------- 配置 & 模型调用 ---------------- */
+
+const DEFAULT_CONFIG = {
+  baseUrl: 'https://api.deepseek.com/v1',
+  model: 'deepseek-chat',
+  apiKey: '',
+  temperature: 0.7
+};
+
+const configFile = () => path.join(app.getPath('userData'), 'config.json');
+
+function loadConfig() {
+  try {
+    const raw = fs.readFileSync(configFile(), 'utf8');
+    const o = JSON.parse(raw);
+    return Object.assign({}, DEFAULT_CONFIG, o && typeof o === 'object' ? o : {});
+  } catch (e) {
+    return Object.assign({}, DEFAULT_CONFIG);
+  }
+}
+
+function saveConfig(next) {
+  try {
+    fs.mkdirSync(path.dirname(configFile()), { recursive: true });
+    fs.writeFileSync(configFile(), JSON.stringify(next, null, 2), 'utf8');
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+ipcMain.handle('chat:send', async (e, messages) => {
+  const cfg = loadConfig();
+  if (!cfg.apiKey) return { ok: false, error: 'no-key' };
+
+  const base = String(cfg.baseUrl || '').replace(/\/+$/, '');
+  const url = /\/chat\/completions$/i.test(base) ? base : base + '/chat/completions';
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + cfg.apiKey
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature: Number(cfg.temperature) || 0.7,
+        messages: Array.isArray(messages) ? messages : []
+      })
+    });
+
+    const json = await res.json().catch(() => null);
+
+    if (!res.ok) {
+      const msg =
+        (json && json.error && (json.error.message || json.error.type)) || 'HTTP ' + res.status;
+      return { ok: false, error: String(msg).slice(0, 160) };
+    }
+
+    const text =
+      json && json.choices && json.choices[0] && json.choices[0].message
+        ? json.choices[0].message.content
+        : '';
+
+    return { ok: true, text: String(text || ''), usage: (json && json.usage) || null };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err).slice(0, 160) };
+  }
+});
+
+ipcMain.handle('settings:get', () => loadConfig());
+ipcMain.handle('settings:save', (e, cfg) => ({ ok: saveConfig(Object.assign({}, DEFAULT_CONFIG, cfg || {})) }));
+
+/* ---------------- 设置窗口 ---------------- */
+
+let settingsWin = null;
+
+function openSettings() {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.show();
+    settingsWin.focus();
+    return;
+  }
+
+  settingsWin = new BrowserWindow({
+    width: 460,
+    height: 420,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  settingsWin.setMenuBarVisibility(false);
+  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+  settingsWin.once('ready-to-show', () => settingsWin.show());
+  settingsWin.on('closed', () => { settingsWin = null; });
+}
+
+function closeSettings() {
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
+  settingsWin = null;
 }
 
 /* ---------------- 番茄钟窗口 ---------------- */
@@ -343,6 +460,16 @@ ipcMain.on('pomo:open', (e) => {
   if (win && e.sender === win.webContents) openPomo();
 });
 ipcMain.on('pomo:close', () => closePomo());
+ipcMain.on('settings:close', () => closeSettings());
+ipcMain.on('settings:dragStart', () => startFollow(settingsWin));
+ipcMain.on('settings:dragEnd', () => stopFollow());
+ipcMain.on('pet:focus', () => {
+  if (!win || win.isDestroyed()) return;
+  if (!win.isVisible()) win.show();
+  win.setAlwaysOnTop(true);
+  win.moveTop();
+  win.focus();
+});
 ipcMain.on('pomo:dragStart', () => startFollow(pomoWin));
 ipcMain.on('pomo:dragEnd', () => stopFollow());
 
@@ -379,6 +506,9 @@ if (!gotLock) {
 
     createWindow();
     createTray();
+
+    // 第一次启动把配置写出来，方便直接改文件
+    if (!fs.existsSync(configFile())) saveConfig(DEFAULT_CONFIG);
 
     // 藏起来以后还能叫回来：全局快捷键，任何界面都生效
     try {
@@ -432,6 +562,54 @@ if (!gotLock) {
         }));
         setTimeout(() => app.quit(), 300);
       }, 900);
+    }
+
+    // 调试用：CHAT_SHOT=路径 时打开聊天面板并截图
+    if (process.env.CHAT_SHOT) {
+      setTimeout(async () => {
+        try {
+          await win.webContents.executeJavaScript('window.__QC.chatPanel.open()');
+          if (process.env.CHAT_TEST) {
+            await win.webContents.executeJavaScript(
+              "(function(){var s=document.getElementById('qc-pet-host').shadowRoot;" +
+              "var i=s.querySelector('.qc-chat-in input');i.value='你好，你是谁';" +
+              "s.querySelector('[data-send]').click();})()"
+            );
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+          await new Promise((r) => setTimeout(r, 600));
+          const img = await win.capturePage();
+          fs.writeFileSync(process.env.CHAT_SHOT, img.toPNG());
+          const errs = await win.webContents.executeJavaScript(
+            'JSON.stringify(window.__petErrors || [])'
+          );
+          console.log('chat-errors:', errs);
+        } catch (err) {
+          console.error('chat capture failed', err);
+        }
+        app.quit();
+      }, 1200);
+    }
+
+    // 调试用：SETTINGS_SHOT=路径 时打开设置窗口并截图
+    if (process.env.SETTINGS_SHOT) {
+      setTimeout(() => {
+        openSettings();
+        const w = settingsWin;
+        if (!w) return;
+        w.webContents.once('did-finish-load', () => {
+          setTimeout(async () => {
+            try {
+              const img = await w.capturePage();
+              fs.writeFileSync(process.env.SETTINGS_SHOT, img.toPNG());
+              console.log('settings-shot ok');
+            } catch (err) {
+              console.error('settings shot failed', err);
+            }
+            app.quit();
+          }, 900);
+        });
+      }, 400);
     }
 
     // 分辨率/显示器变化后重新收进屏幕内

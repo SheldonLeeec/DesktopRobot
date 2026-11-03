@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>设置</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    -webkit-user-select: none; user-select: none;
+  }
+  .card {
+    position: absolute; inset: 10px;
+    background: #15171e; color: #e8eaef;
+    border: 1px solid rgba(255,255,255,.09);
+    border-radius: 14px;
+    box-shadow: 0 20px 56px rgba(0,0,0,.6);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .hd {
+    display: flex; align-items: center; gap: 8px;
+    padding: 12px 14px 10px; border-bottom: 1px solid rgba(255,255,255,.07);
+    cursor: move;
+  }
+  .hd b { font-size: 13px; font-weight: 600; }
+  .hd .sub { font-size: 11px; color: #6f7787; }
+  .hd .x {
+    margin-left: auto; border: none; background: transparent; color: #7b8394;
+    font-size: 16px; line-height: 1; cursor: pointer; padding: 0 4px;
+  }
+  .hd .x:hover { color: #e8eaef; }
+  .body { flex: 1 1 auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  label { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: #9aa3b4; }
+  input {
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
+    border-radius: 8px; padding: 8px 10px; color: #e8eaef;
+    font-family: inherit; font-size: 12.5px; outline: none;
+    -webkit-user-select: text; user-select: text;
+  }
+  input:focus { border-color: rgba(110,160,255,.55); }
+  .row { display: flex; gap: 10px; }
+  .row label { flex: 1 1 0; }
+  .tip { font-size: 11px; color: #6f7787; line-height: 1.6; }
+  .tip code { color: #9fb6dd; }
+  .foot {
+    flex: 0 0 auto; display: flex; gap: 8px; align-items: center;
+    padding: 10px 14px; border-top: 1px solid rgba(255,255,255,.07);
+  }
+  .foot .msg { font-size: 11.5px; color: #6f7787; margin-right: auto; }
+  button.pri {
+    border: none; border-radius: 8px; padding: 7px 16px; cursor: pointer;
+    background: #3b7bff; color: #fff; font-size: 12.5px; font-family: inherit;
+  }
+  button.ghost {
+    border: 1px solid rgba(255,255,255,.14); border-radius: 8px; padding: 7px 14px;
+    background: transparent; color: #c3cad6; font-size: 12.5px; cursor: pointer; font-family: inherit;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="hd">
+      <b>设置</b>
+      <span class="sub">模型与密钥</span>
+      <button class="x" data-x="1" title="关闭">×</button>
+    </div>
+
+    <div class="body">
+      <label>
+        API 地址
+        <input id="baseUrl" placeholder="https://api.deepseek.com/v1" />
+      </label>
+
+      <div class="row">
+        <label>
+          模型
+          <input id="model" placeholder="deepseek-chat" />
+        </label>
+        <label style="max-width:92px">
+          温度
+          <input id="temperature" placeholder="0.7" />
+        </label>
+      </div>
+
+      <label>
+        API Key
+        <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
+      </label>
+
+      <div class="tip">
+        只存在本机 <code>%APPDATA%\quizcopilot-pet\config.json</code>，不会上传。
+        视觉题可以把模型换成支持图片的，例如 <code>deepseek-flash</code> 或 <code>qwen3-vl-flash</code>。
+      </div>
+    </div>
+
+    <div class="foot">
+      <span class="msg" id="msg"></span>
+      <button class="ghost" data-x="1">取消</button>
+      <button class="pri" id="save">保存</button>
+    </div>
+  </div>
+
+  <script src="./settings.js"></script>
+</body>
+</html>

@@ -12,5 +12,14 @@ contextBridge.exposeInMainWorld('petAPI', {
   closePomo: () => ipcRenderer.send('pomo:close'),
   dragPomoStart: () => ipcRenderer.send('pomo:dragStart'),
   dragPomoEnd: () => ipcRenderer.send('pomo:dragEnd'),
-  resizePomo: (h) => ipcRenderer.send('pomo:resize', h)
+  resizePomo: (h) => ipcRenderer.send('pomo:resize', h),
+
+  // 聊天 / 设置
+  chatSend: (messages) => ipcRenderer.invoke('chat:send', messages),
+  focusWindow: () => ipcRenderer.send('pet:focus'),
+  getConfig: () => ipcRenderer.invoke('settings:get'),
+  saveConfig: (cfg) => ipcRenderer.invoke('settings:save', cfg),
+  closeSettings: () => ipcRenderer.send('settings:close'),
+  dragSettingsStart: () => ipcRenderer.send('settings:dragStart'),
+  dragSettingsEnd: () => ipcRenderer.send('settings:dragEnd')
 });

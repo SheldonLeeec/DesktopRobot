@@ -44,17 +44,10 @@
     }
   };
 
-  /* 单击：让它说句话，别点了没反应 */
-  const CLICK_LINES = [
-    '我在呢',
-    '今天想做点什么',
-    '右键能开番茄钟',
-    '按右键有菜单',
-    '拖我一下试试'
-  ];
+  /* 单击：打开聊天面板（双击还是蹦一下，三连戳还是嫌烦） */
   Q.oneKeyFlow = function () {
-    const t = CLICK_LINES[Math.floor(Math.random() * CLICK_LINES.length)];
-    Q.mascot.say(t, 2000, false);
+    if (Q.chatPanel) Q.chatPanel.open();
+    else Q.mascot.say('我还不会说话', 1800, false);
   };
 
   /* ---------------- 番茄钟 ---------------- */
@@ -187,6 +180,18 @@
       r.top = Math.min(r.top, pb.top - 4);
       r.right = Math.max(r.right, pb.right + 4);
       r.bottom = Math.max(r.bottom, pb.bottom + 4);
+    }
+
+    // 聊天面板打开时，整块区域都得可点
+    if (Q.chatPanel && Q.chatPanel.isOpen && Q.chatPanel.isOpen()) {
+      const ce = Q.chatPanel.el && Q.chatPanel.el();
+      if (ce) {
+        const cb = ce.getBoundingClientRect();
+        r.left = Math.min(r.left, cb.left - 4);
+        r.top = Math.min(r.top, cb.top - 4);
+        r.right = Math.max(r.right, cb.right + 4);
+        r.bottom = Math.max(r.bottom, cb.bottom + 4);
+      }
     }
 
     return r;
