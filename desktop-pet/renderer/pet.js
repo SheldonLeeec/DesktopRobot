@@ -35,13 +35,14 @@
   el.style.left = BOT_X + 'px';
   el.style.top = BOT_Y + 'px';
 
+  // 清掉可能残留的歪头状态（旧版本会挂上 lookmenu 且没人摘）
+  delete el.dataset.lookmenu;
+
   /* ---------------- 右键菜单交给主进程 ---------------- */
   Q.menu = {
-    open: function () {
-      // 原生菜单不会触发页面里的「探头看菜单」，这里手动补一下
-      if (Q.mascot.peekMenu) Q.mascot.peekMenu(true);
-      if (api) api.ctxmenu();
-    }
+    // 原生菜单不经过页面，探头动画在这里没有「关掉」的时机，
+    // 一歪就是永久的（动画 fill 是 both），索性不要
+    open: function () { if (api) api.ctxmenu(); }
   };
 
   /* 单击：打开聊天面板（双击还是蹦一下，三连戳还是嫌烦） */
