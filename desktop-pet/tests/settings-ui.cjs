@@ -43,6 +43,7 @@ app.whenReady().then(async () => {
       hide: document.getElementById('swHide').classList.contains('on'),
       limit: document.getElementById('pageLimit').value,
       key: document.getElementById('hotkey').value,
+      scale: document.getElementById('petScale').value,
       h: document.getElementById('swAuto').getAttribute('aria-checked')
     })`);
     assert.equal(st.auto, true, '默认自动填入应开着');
@@ -50,6 +51,7 @@ app.whenReady().then(async () => {
     assert.equal(st.hide, true, '默认桌宠在时隐藏网页机器人');
     assert.equal(st.limit, '30');
     assert.equal(st.key, 'CommandOrControl+Alt+A');
+    assert.equal(st.scale, '1', '默认桌宠大小是标准');
     assert.equal(st.h, 'true');
     results.push('initial switches');
 
@@ -75,6 +77,7 @@ app.whenReady().then(async () => {
       document.getElementById('temperature').value = '0.7';
       document.getElementById('pageLimit').value = '50';
       document.getElementById('hotkey').value = 'CommandOrControl+Alt+S';
+      document.getElementById('petScale').value = '0.7';
       document.getElementById('swAutoPage').click();
       document.getElementById('save').click();
     `);
@@ -88,6 +91,7 @@ app.whenReady().then(async () => {
     assert.equal(saved.hideWithBridge, true);
     assert.equal(saved.answerHotkey, 'CommandOrControl+Alt+S');
     assert.equal(saved.apiKey, 'sk-test');
+    assert.equal(saved.petScale, 0.7, '桌宠大小要一起保存');
     results.push('save payload');
 
     await pause(500);

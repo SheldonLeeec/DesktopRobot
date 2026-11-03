@@ -119,6 +119,10 @@
     if (api && api.onCmd) {
       api.onCmd(function (cmd) {
         if (!cmd) return;
+        if (cmd.type === 'scale') {
+          applyPetSize(cmd.value);
+          return;
+        }
         if (cmd.type === 'perform') {
           if (!Q.motion.perform(cmd.id)) Q.mascot.say('等我忙完，再给你表演。',2400,false);
           return;
@@ -184,12 +188,28 @@
   /* ---------------- 闲聊 ---------------- */
   if (Q.chat) Q.chat.init();
 
+  /* 桌宠大小：只缩放机器人本体（气泡、计时牌跟着它一起缩），
+     主进程会按同一比例重算贴边边界和拖拽命中框。 */
+  function applyPetSize(scale, sync) {
+    const v = Math.max(0.7, Math.min(1, Number(scale) || 1));
+    if (Q.S) Q.S.petScale = v;
+    const node = Q.mascot && Q.mascot.getEl ? Q.mascot.getEl() : null;
+    if (node) {
+      node.style.transform = v === 1 ? '' : 'scale(' + v + ')';
+      node.style.transformOrigin = '50% 100%';
+    }
+    if (sync !== false && api && api.setPetScale) api.setPetScale(v);
+    return v;
+  }
+  Q.applyPetSize = applyPetSize;
+
   /* 说话频率由设置页决定：启动读一次，改完主进程会推过来 */
   function applyChatCfg(cfg) {
     if (!cfg) return;
     if (cfg.chatLevel != null) Q.S.chatLevel = Number(cfg.chatLevel);
     if (cfg.appLevel != null && Q.chat && Q.chat.setAppLevel) Q.chat.setAppLevel(Number(cfg.appLevel));
     if (cfg.answerHotkey != null) Q.S.answerHotkey = String(cfg.answerHotkey);
+    if (cfg.petScale != null) applyPetSize(cfg.petScale);
   }
   if (api && api.getConfig) api.getConfig().then(applyChatCfg).catch(function () {});
 

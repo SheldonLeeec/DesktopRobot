@@ -51,6 +51,8 @@
     $('temperature').value = cfg.temperature == null ? '0.7' : String(cfg.temperature);
     $('chatLevel').value = String(cfg.chatLevel == null ? 2 : cfg.chatLevel);
     $('appLevel').value = String(cfg.appLevel == null ? 3 : cfg.appLevel);
+    const ps = Number(cfg.petScale);
+    $('petScale').value = [0.7, 0.8, 0.9, 1].indexOf(ps) >= 0 ? String(ps) : '1';
 
     setSw($('swAuto'), cfg.autoFill !== false);
     setSw($('swAutoPage'), !!cfg.autoPage);
@@ -85,6 +87,7 @@
       temperature: $('temperature').value.trim() === '' ? 0.7 : Number($('temperature').value),
       chatLevel: Number($('chatLevel').value),
       appLevel: Number($('appLevel').value),
+      petScale: Number($('petScale').value) || 1,
       autoFill: swOn($('swAuto')),
       autoPage: swOn($('swAutoPage')),
       pageLimit: Number($('pageLimit').value) || 30,

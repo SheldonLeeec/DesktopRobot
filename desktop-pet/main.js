@@ -13,6 +13,7 @@ const fs = require('fs');
 const { parseReminder } = require('./reminder-parse');
 const { AppWatch } = require('./app-watch');
 const { Bridge, DEFAULT_PORT: BRIDGE_PORT } = require('./bridge');
+const { petBox } = require('./wardrobe-bounds');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -74,13 +75,11 @@ function defaultPos() {
 }
 
 /* 机器人在窗口里的位置（DIP 像素）= CSS 坐标 × 1.5。
-   夹边界必须按「机器人的框」算，不能按窗口算——窗口两侧全是给气泡留的空白。 */
-const PET_BOX = {
-  left: Math.round(CSS_BOT_X * ZOOM),
-  top: Math.round(CSS_BOT_Y * ZOOM),
-  right: Math.round((CSS_BOT_X + CSS_BOT_W) * ZOOM),
-  bottom: Math.round((CSS_BOT_Y + CSS_BOT_H) * ZOOM)
-};
+   夹边界必须按「机器人的框」算，不能按窗口算——窗口两侧全是给气泡留的空白。
+   缩放围绕机器人底边中心，换尺寸时底边不动，配件也一起缩。 */
+const PET_BOX = petBox(1, null, { x: CSS_BOT_X, y: CSS_BOT_Y, w: CSS_BOT_W, h: CSS_BOT_H, zoom: ZOOM });
+let petScale = 1;          // 0.7 - 1，设置里的「桌宠大小」
+let currentWear = null;    // 最近一次衣橱上报的穿搭，换尺寸时要一起算边界
 
 /* 直接尊重系统工作区，不猜测自动隐藏任务栏的高度。 */
 function bottomReserve(d) {
@@ -121,15 +120,48 @@ function clampToScreen(x, y) {
 }
 
 // 配饰露在头顶/下巴外的部分也要留在屏幕内；未穿戴时不增加空白边界。
+function updatePetBox(scale, wear) {
+  const box = petBox(scale, wear == null ? currentWear : wear, {
+    x: CSS_BOT_X, y: CSS_BOT_Y, w: CSS_BOT_W, h: CSS_BOT_H, zoom: ZOOM
+  });
+  PET_BOX.left = box.left;
+  PET_BOX.top = box.top;
+  PET_BOX.right = box.right;
+  PET_BOX.bottom = box.bottom;
+}
+
+/* 换桌宠大小：主进程只负责边界和贴边，视觉缩放由渲染层做。
+   底边保持不动，所以窗口位置不主动挪，只在贴边时夹一下。 */
+function applyPetScale(scale, wear) {
+  petScale = Math.max(0.7, Math.min(1, Number(scale) || 1));
+  updatePetBox(petScale, wear == null ? currentWear : wear);
+  if (!win || win.isDestroyed()) return petScale;
+  const b = win.getBounds();
+  const p = clampToScreen(b.x, b.y);
+  if (p.x !== b.x || p.y !== b.y) {
+    moveWindow(win, p.x, p.y, b.width, b.height);
+    state = p;
+    writeState();
+  }
+  tellSide(true);
+  return petScale;
+}
+
 ipcMain.on('pet:outfitBounds', (e, wear={}) => {
   if (!win || e.sender !== win.webContents) return;
-  const {top:topExtra,bottom:bottomExtra,right:rightExtra} = require('./wardrobe-bounds').wearInsets(wear);
-  PET_BOX.left = Math.round(CSS_BOT_X * ZOOM);
-  PET_BOX.right = Math.round((CSS_BOT_X + CSS_BOT_W + rightExtra) * ZOOM);
-  PET_BOX.top = Math.round((CSS_BOT_Y - topExtra) * ZOOM);
-  PET_BOX.bottom = Math.round((CSS_BOT_Y + CSS_BOT_H + bottomExtra) * ZOOM);
+  currentWear = wear;
+  updatePetBox(petScale, currentWear);
   const b = win.getBounds(), p = clampToScreen(b.x, b.y);
-  if (p.x !== b.x || p.y !== b.y) { win.setPosition(p.x,p.y); state=p; writeState(); }
+  if (p.x !== b.x || p.y !== b.y) {
+    moveWindow(win, p.x, p.y, b.width, b.height);
+    state = p;
+    writeState();
+  }
+});
+
+ipcMain.on('pet:scale', (e, scale) => {
+  if (!win || e.sender !== win.webContents) return;
+  applyPetScale(scale, currentWear);
 });
 
 /* 气泡朝哪边：靠屏幕左缘时右边才放得下，其余情况都在左边 */
@@ -140,7 +172,7 @@ function tellSide(force) {
   const b = win.getBounds();
   const petX = b.x + PET_BOX.left;
   const a = screen.getDisplayNearestPoint({ x: petX, y: b.y + PET_BOX.top }).workArea;
-  const need = Math.round((240 + 54) * ZOOM);     // 气泡最大宽度 + 与机器人间距
+  const need = Math.round((240 + 54) * ZOOM * petScale);     // 气泡最大宽度 + 与机器人间距
   const side = (petX - need < a.x + 4) ? 'right' : 'left';
   if (!force && side === bubbleSide) return;
   bubbleSide = side;
@@ -431,6 +463,7 @@ const DEFAULT_CONFIG = {
   temperature: 0.7,
   chatLevel: 3,   // 闲聊：0 安静 / 1 少 / 2 正常 / 3 多
   appLevel: 3,    // 切换软件：0 不说 / 1 少 / 2 正常 / 3 多
+  petScale: 1,    // 桌宠大小：0.7 小 / 0.8 / 0.9 / 1 标准
   // 答题：这些会同步给浏览器扩展，扩展照着做
   autoFill: true,            // 答完直接写进页面
   autoPage: false,           // 自动翻页（连续做题）
@@ -544,6 +577,7 @@ ipcMain.handle('settings:get', () => Object.assign({}, loadConfig(), { hotkeyAct
 ipcMain.handle('settings:save', async (e, cfg) => {
   const prev = loadConfig();
   const next = Object.assign({}, DEFAULT_CONFIG, cfg || {});
+  next.petScale = Math.max(0.7, Math.min(1, Number(next.petScale) || 1));
 
   /* 快捷键先试：被别的软件占了就保留原来的，别让设置页显示一个按了没反应的键 */
   const wanted = String(next.answerHotkey == null ? DEFAULT_CONFIG.answerHotkey : next.answerHotkey).trim();
@@ -573,7 +607,10 @@ ipcMain.handle('settings:save', async (e, cfg) => {
       appLevel: next.appLevel,
       answerHotkey: next.answerHotkey
     });
+    // 大小也立刻生效：主进程先算边界，渲染层再做视觉缩放
+    win.webContents.send('pet:cmd', { type: 'scale', value: next.petScale });
   }
+  applyPetScale(next.petScale, currentWear);
 
   // 答题开关同步给扩展；离线就先存着，桥连上时会自动补推
   const pushed = await pushAnswerConfig(next);
@@ -707,7 +744,7 @@ function openSettings() {
 
   // 设置项变多了：默认高一点，小屏幕就贴着工作区留边，内容自己滚
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const H = Math.min(820, Math.max(560, area.height - 40));
+  const H = Math.min(890, Math.max(560, area.height - 40));
 
   settingsWin = new BrowserWindow({
     width: 480,
@@ -1626,6 +1663,10 @@ if (!gotLock) {
 
     initFocus();
 
+    // 先按存下来的大小算好机器人边界，再建窗口，首帧就不会按错尺寸贴边
+    const bootCfg = loadConfig();
+    applyPetScale(bootCfg.petScale);
+
     // 快捷键要在建托盘之前装好：菜单里的提示直接照着当前配置画
     // 藏起来以后还能叫回来：全局快捷键，任何界面都生效
     try {
@@ -1660,8 +1701,7 @@ if (!gotLock) {
       if (win && !win.isDestroyed()) win.webContents.send('pet:result', r);
     });
     {
-      const c = loadConfig();
-      bridge.start(Number(c.bridgePort) || BRIDGE_PORT, c.bridgeToken || '');
+      bridge.start(Number(bootCfg.bridgePort) || BRIDGE_PORT, bootCfg.bridgeToken || '');
     }
 
     // 第一次启动把配置写出来，方便直接改文件

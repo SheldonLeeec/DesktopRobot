@@ -40,6 +40,13 @@ app.whenReady().then(async()=>{try{
   assert.equal(await run(pet,`!!__QC.mascot.getEl().dataset.performance`),false);checks.push('interaction expressions take priority');
   await run(pet,`__QC.mascot.clearMood();__QC.mascot.setMood('happy',100);__QC.mascot.setState('thinking');__QC.mascot.setState('idle');__QC.mascot.setMood('wink',800)`);await wait(180);
   assert.equal(await run(pet,`__QC.mascot.getEl().dataset.mood`),'wink');checks.push('old mood timeout does not erase new expression');
+  await run(pet,`__QC.applyPetSize(0.7)`);
+  const scaled=await run(pet,`(()=>{const n=__QC.mascot.getEl(),r=n.getBoundingClientRect();return {w:r.width,h:r.height,tf:getComputedStyle(n).transform};})()`);
+  assert.ok(Math.abs(scaled.w-35)<1.5,'scaled width '+scaled.w);
+  assert.ok(Math.abs(scaled.h-36.4)<1.5,'scaled height '+scaled.h);
+  assert.match(scaled.tf,/matrix\(0\.7/);
+  await run(pet,`__QC.applyPetSize(1)`);
+  checks.push('pet size scales around the bottom center');
   pet.webContents.debugger.attach('1.3');await pet.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await run(pet,`__QC.motion.cancel(__QC.mascot.getEl());__QC.mascot.clearMood();__QC.motion.perform('magic')`);
   assert.equal(await run(pet,`__QC.mascot.getEl().querySelectorAll('.qc-stage-particles').length`),0);checks.push('reduced motion keeps feedback without animated particles');

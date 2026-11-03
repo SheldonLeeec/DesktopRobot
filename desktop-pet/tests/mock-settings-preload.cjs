@@ -8,6 +8,7 @@ const cfg = {
   temperature: 0.7,
   chatLevel: 3,
   appLevel: 3,
+  petScale: 1,
   autoFill: true,
   autoPage: false,
   pageLimit: 30,

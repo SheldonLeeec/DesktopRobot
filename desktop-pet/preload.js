@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   focusCommand: (action, arg) => ipcRenderer.invoke('focus:command', action, arg),
   onFocusState: (cb) => ipcRenderer.on('focus:state', (_e, data) => cb(data)),
   outfitBounds: (wear) => ipcRenderer.send('pet:outfitBounds', wear),
+  setPetScale: (scale) => ipcRenderer.send('pet:scale', scale),
   openWardrobe: () => ipcRenderer.send('wardrobe:open'),
   closeWardrobe: () => ipcRenderer.send('wardrobe:close'),
   perform: (id) => ipcRenderer.send('wardrobe:perform', id),
