@@ -21,6 +21,8 @@
   const BOT_X = 300;
   const BOT_Y = 210;
 
+  // Restore all clothing slots before mounting (including newly added outfits).
+  chrome.storage.sync.get({botWear:null}, cfg => { if(cfg.botWear) Q.S.botWear=cfg.botWear; });
   const el = Q.mascot.mount();
   if (!el) {
     console.error('[pet] 挂载失败：Q.mascot.mount() 返回空');
@@ -311,6 +313,37 @@
       interactive = false;
       if (api) api.setInteractive(false);
     }
+  });
+
+  // 衣橱与桌宠共享穿搭；只在用户换装时播放动作和台词。
+  let lastDressLine = 0;
+  function syncOutfit(data, feedback) {
+    if (!data) return;
+    if (data.wear) Q.mascot.setWear(data.wear, {save:false});
+    if (data.skin) Q.mascot.setSkin(data.skin);
+    api?.outfitBounds?.(Q.mascot.getWear());
+    if (feedback && Date.now()-lastDressLine>1200) {
+      lastDressLine=Date.now();
+      const lines=data.wear?.outfit==='sailor'?['船长，今天去哪里？','准备出发，风向刚刚好。']:data.wear?.hat==='crown'?['今天也是闪闪发光的一天。','小皇冠戴好啦！']:['这一套，我喜欢。','换个心情，继续陪你。','整理一下衣角，出发！','今天的穿搭由你决定。'];
+      const themed = {
+        chef: ['今天的菜单：开心加倍。','小厨师准备开工啦！'],
+        pirate: ['船员集合，向快乐出发！','今天的宝藏，就是陪着你。'],
+        frog: ['下雨也有好心情。','呱，雨天出门记得带伞。'],
+        sleepcap: ['晚安模式，轻轻陪着你。','星星和我，都准备好啦。'],
+        pumpkin: ['不给糖，就卖个萌。','南瓜灯亮起来啦！'],
+        cowboy: ['帽檐压低，冒险开始。','西部小机器人，报到！'],
+        leaf: ['今天也要长高一点点。','头上发芽，心情开花。'],
+        captain: ['航向已定，陪你出发。','新的旅程，新的好心情。']
+      }[data.wear?.hat] || lines;
+      Q.mascot.say(themed[Math.floor(Math.random()*themed.length)],3500,false);
+      Q.mascot.playFx('wear',760);
+    }
+  }
+  api?.outfitBounds?.(Q.mascot.getWear());
+  if (api?.onWardrobeChanged) api.onWardrobeChanged(data=>syncOutfit(data,true));
+  window.addEventListener('storage', e=>{
+    if(e.key!=='qc.pet.store')return;
+    try {const s=JSON.parse(e.newValue||'{}');syncOutfit({wear:s.botWear,skin:s.botSkin},false);}catch(_){}
   });
 
   /* ---------------- 打个招呼，确认它活着 ---------------- */

@@ -6,12 +6,17 @@
   function state(){
     const p=data.current;
     if(!p)return {running:false,done:!!data.notice,label:'专注',ratio:1,left:'',next:data.next};
+    if(p.countUp){
+      const ms=Math.max(0,p.paused?(p.elapsed||0):Date.now()-p.startedAt);
+      return {running:true,paused:p.paused,done:false,countUp:true,left:fmt(ms),ms,ratio:1,total:0,isBreak:false,label:'专注',task:data.tasks.find(t=>t.id===p.taskId)};
+    }
     const ms=Math.max(0,p.paused?p.remaining:p.end-Date.now());
     return {running:true,paused:p.paused,done:false,left:fmt(ms),ms,ratio:ms/p.total,total:p.total,isBreak:p.kind!=='focus',label:p.kind==='focus'?'专注':p.kind==='long'?'长休息':'短休息',task:data.tasks.find(t=>t.id===p.taskId)};
   }
   function paint(){
     const st=state(),el=Q.mascot?.getEl?.(),tag=el?.querySelector('.qc-pomo');
     if(tag){tag.dataset.on=st.running?'1':'0';tag.dataset.mode=st.isBreak?'break':'focus';const t=tag.querySelector('.qc-pomo-t'),bar=tag.querySelector('.qc-pomo-bar i');if(t)t.textContent=(st.paused?'Ⅱ ':'')+st.left;if(bar)bar.style.width=(st.ratio*100)+'%';}
+    if(Q.S.shadow){const pw=Q.S.shadow.querySelector('.qc-pw');if(pw)pw.dataset.countup=st.countUp?'1':'0';}
     // Quiet companionship while concentrating; restore the user's normal idle chatter afterwards.
     Q.S.chatLevel=st.running&&!st.isBreak&&!st.paused&&data.settings.quietFocus?0:2;
     if(el)el.dataset.focus=st.running&&!st.isBreak?'1':'0';
@@ -55,6 +60,7 @@
   api.onFocusState(accept);
   Q.pomo={init,load:init,state,fmt,paint,repaint:paint,stats,isLoaded:()=>ready,isOn:()=>!!data.current,run,command,
     start:(min,isBreak,taskId)=>command('start',{min,kind:isBreak?(data.next==='long'?'long':'short'):'focus',taskId}),
+    startCountUp:taskId=>command('start',{countUp:true,taskId}),
     startNext:()=>command('start',{kind:data.next}),stop:()=>command('stop'),pause:()=>command('pause'),resume:()=>command('resume'),
     cats:()=>data.cats,catOf:id=>data.cats.find(c=>c.id===id)||{name:'其他',color:'#a78bfa'},tasks:()=>data.tasks,taskOf:id=>data.tasks.find(t=>t.id===id),curTask:()=>data.selected,
     setTask:id=>command('select',{id}),addTask:(title,catId,dueAt)=>command('add',{title,catId,dueAt}),delTask:id=>command('delete',{id}),completeTask:id=>command('complete',{id}),setTaskDue:(id,dueAt)=>command('taskDue',{id,dueAt}),

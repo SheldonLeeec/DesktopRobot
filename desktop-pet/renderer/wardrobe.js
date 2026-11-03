@@ -1,177 +1,98 @@
-/* ============================================================
- * 装扮面板
- * ------------------------------------------------------------
- * 扩展里那个衣橱是 400px 宽的独立窗口，桌宠窗口只有 349 CSS 宽，
- * 塞不进去。这里做一个同样数据源（WEAR_ITEMS / WEAR_CN）的紧凑版：
- * 三行 chip，点一下立刻穿上，改完写回 storage。
- * ============================================================ */
-(function () {
-  const Q = window.__QC;
-  if (!Q || !Q.S || !Q.mascot) return;
-
-  const ROWS = [
-    { key: 'hat', label: '帽子' },
-    { key: 'ears', label: '耳朵' },
-    { key: 'neck', label: '颈部' }
-  ];
-
-  let panel = null;
-  let bodyEl = null;
-
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
+(() => {
+  const Q=window.__QC,api=window.petAPI;
+  if(!Q?.mascot)return;
+  if(document.body.dataset.wardrobe!=='window') {
+    Q.wardrobePanel={open:()=>{Q.chatPanel?.close();api?.openWardrobe();},close:()=>{},isOpen:()=>false,el:()=>null};
+    Q.wardrobe={close:()=>{}};return;
   }
-
-  function current() {
-    try { return Q.mascot.getWear() || {}; } catch (e) { return {}; }
+  Q.ensureHost();const root=Q.S.shadow;
+  const css=document.createElement('style');css.textContent=Q.mascot.CSS;root.append(css);
+  const link=document.createElement('link');link.rel='stylesheet';link.href=new URL('./wardrobe.css',location.href).href;root.append(link);
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const KINDS=['hat','ears','neck','outfit'];
+  const tabs=[['sets','搭配推荐'],['hat','帽子'],['ears','耳饰'],['neck','颈饰'],['outfit','服装'],['saved','我的收藏']];
+  const skins={blue:['星河蓝','#7995ff'],mint:['薄荷绿','#40c9a0'],peach:['蜜桃粉','#ff9d8b'],ink:['石墨灰','#7e8796']};
+  const blank={hat:'none',ears:'none',neck:'none',outfit:'none'};
+  const presets=[
+    {name:'海风来信',skin:'blue',wear:{hat:'bucket',outfit:'sailor'}},
+    {name:'草莓画家',skin:'peach',wear:{hat:'beret',neck:'star',outfit:'overalls'}},
+    {name:'星夜魔法',skin:'blue',wear:{hat:'witch',outfit:'cape'}},
+    {name:'周末出游',skin:'mint',wear:{hat:'cap',neck:'bandana',outfit:'jacket'}},
+    {name:'猫咪值班',skin:'ink',wear:{ears:'cat',neck:'bell'}},
+    {name:'庆祝时刻',skin:'peach',wear:{hat:'party',neck:'bow',outfit:'sailor'}},
+    {name:'云朵烘焙师',skin:'peach',wear:{hat:'chef',outfit:'apron'}},
+    {name:'七海冒险家',skin:'ink',wear:{hat:'pirate',neck:'medal',outfit:'jacket'}},
+    {name:'西部来客',skin:'peach',wear:{hat:'cowboy',neck:'bandana',outfit:'overalls'}},
+    {name:'月光舞会',skin:'ink',wear:{hat:'tophat',neck:'pearl',outfit:'tuxedo'}},
+    {name:'青蛙雨天',skin:'mint',wear:{hat:'frog',outfit:'raincoat'}},
+    {name:'春日野餐',skin:'peach',wear:{hat:'straw',neck:'camera',outfit:'overalls'}},
+    {name:'晚安小熊',skin:'blue',wear:{hat:'sleepcap',neck:'moon',outfit:'knit'}},
+    {name:'南瓜派对',skin:'peach',wear:{hat:'pumpkin',outfit:'cape'}},
+    {name:'樱花祭',skin:'peach',wear:{hat:'sakura',neck:'ribbon',outfit:'kimono'}},
+    {name:'森林精灵',skin:'mint',wear:{hat:'leaf',ears:'elf',neck:'badge',outfit:'cape'}},
+    {name:'远航日记',skin:'blue',wear:{hat:'captain',neck:'camera',outfit:'sailor'}},
+    {name:'冬日来信',skin:'peach',wear:{hat:'antler',neck:'headscarf',outfit:'knit'}},
+    {name:'奶酪巡逻队',skin:'blue',wear:{ears:'mouse',neck:'ticket',outfit:'space'}},
+    {name:'蜂蜜小熊',skin:'peach',wear:{ears:'bear',neck:'heart',outfit:'honey'}}
+  ].map(p=>({...p,wear:{...blank,...p.wear}}));
+  let raw={};try{raw=JSON.parse(localStorage.getItem('qc.pet.store')||'{}');}catch(_){}
+  Q.S.botWear=raw.botWear||blank;
+  let current={wear:Q.mascot.getWear(),skin:skins[raw.botSkin]?raw.botSkin:'blue'};
+  let category='sets',query='',undo=[],favorites=[];
+  try{const v=JSON.parse(localStorage.getItem('qc.pet.outfits')||'[]');if(Array.isArray(v))favorites=v.filter(x=>x&&typeof x.name==='string'&&x.wear).slice(0,24);}catch(_){}
+  function bot(wear,skin,extra=''){
+    return `<span class="qc-bot mannequin ${extra}" data-state="idle" data-skin="${esc(skin)}" ${KINDS.map(k=>`data-${k}="${esc(wear[k]||'none')}"`).join(' ')}>${Q.mascot.BOT_INNER}</span>`;
   }
-
-  function build() {
-    if (panel) return;
-
-    const st = document.createElement('style');
-    st.textContent = `
-      .qc-wd2 {
-        position: absolute; left: 10px; top: 8px;
-        width: 258px; height: 248px;
-        display: none; flex-direction: column;
-        background: #15171e; color: #e8eaef;
-        border: 1px solid rgba(255,255,255,.09);
-        border-radius: 12px;
-        box-shadow: 0 16px 40px rgba(0,0,0,.55);
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-        font-size: 12px;
-        overflow: hidden;
-      }
-      .qc-wd2.on { display: flex; }
-      .qc-wd2-hd {
-        display: flex; align-items: center; gap: 8px;
-        padding: 7px 9px 6px; border-bottom: 1px solid rgba(255,255,255,.07);
-        font-size: 11.5px; color: #9aa3b4; flex: 0 0 auto;
-      }
-      .qc-wd2-hd .grow { flex: 1 1 auto; }
-      /* 实时预览：把机器人的 DOM 原样搬一份，缩到 72% */
-      .qc-wd2-prev {
-        position: relative !important; left: auto !important; top: auto !important;
-        right: auto !important; bottom: auto !important;
-        width: 50px; height: 52px; flex: 0 0 auto;
-        transform: scale(.72); transform-origin: center;
-        margin: -10px -6px;
-        pointer-events: none;
-      }
-      .qc-wd2-prev * { animation: none !important; }
-      .qc-wd2-hd button {
-        border: none; background: transparent; color: #7b8394;
-        font-size: 14px; line-height: 1; cursor: pointer; padding: 0 2px;
-      }
-      .qc-wd2-hd button:hover { color: #e8eaef; }
-      .qc-wd2-body { flex: 1 1 auto; overflow-y: auto; padding: 8px 9px; }
-      .qc-wd2-body::-webkit-scrollbar { width: 5px; }
-      .qc-wd2-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
-      .qc-wd2-row { margin-bottom: 9px; }
-      .qc-wd2-row:last-child { margin-bottom: 0; }
-      .qc-wd2-lb { font-size: 10.5px; color: #6f7787; margin-bottom: 4px; }
-      .qc-wd2-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-      .qc-wd2-chip {
-        border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04);
-        color: #c3cad6; border-radius: 999px; padding: 2px 9px;
-        font-size: 11px; line-height: 17px; cursor: pointer; font-family: inherit;
-      }
-      .qc-wd2-chip:hover { background: rgba(255,255,255,.1); color: #e8eaef; }
-      .qc-wd2-chip.on { background: #3b7bff; border-color: #3b7bff; color: #fff; }
-    `;
-    Q.S.shadow.appendChild(st);
-
-    panel = document.createElement('div');
-    panel.className = 'qc-wd2';
-    panel.innerHTML =
-      '<div class="qc-wd2-hd"><span class="title">今日穿搭<span class="subtitle">点一下换装，自动保存</span></span><span class="grow"></span>' +
-      '<span class="qc-bot qc-wd2-prev" data-state="idle"></span>' +
-      '<button data-x="1" title="关闭">×</button></div>' +
-      '<div class="qc-wd2-body"></div>';
-    Q.S.shadow.appendChild(panel);
-
-    bodyEl = panel.querySelector('.qc-wd2-body');
-
-    panel.querySelector('[data-x]').addEventListener('click', function (e) {
-      e.stopPropagation();
-      close();
-    });
-
-    panel.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
-    panel.addEventListener('click', function (e) { e.stopPropagation(); });
-
-    render();
+  const card=document.createElement('section');card.className='studio';
+  card.innerHTML=`<header><div class="brand"><span class="brand-mark">✦</span><div><h1>机器人衣橱</h1><p>给每天的陪伴，换一点新鲜感</p></div></div><button class="close" aria-label="关闭衣橱">×</button></header>
+    <main><aside><div class="stage"><span class="stage-label">TODAY'S LOOK</span><div class="hero"></div><div class="pedestal"></div><span class="stage-caption">你的专属小伙伴</span></div><div class="outfit-summary"></div><div class="skin-row" aria-label="机身颜色"></div><div class="tools"><button data-action="random">✦ 灵感搭配</button><button data-action="undo">↶ 撤销</button><button data-action="reset">清空配饰</button></div><form class="save-look"><input maxlength="16" aria-label="收藏名称" placeholder="给这套穿搭取个名字"><button type="submit">收藏</button></form><p class="save-note">最多收藏 24 套，随时一键换回</p></aside>
+    <section class="collection"><nav aria-label="配饰分类"></nav><div class="collection-heading"><h2></h2><span class="count"></span></div><input class="search" type="search" aria-label="搜索当前分类" placeholder="搜索当前分类，例如：帽、猫、星…"><div class="grid"></div></section></main>
+    <footer><span class="status" role="status" aria-live="polite">选中即穿戴 · 自动保存</span><button class="done">穿好了</button></footer>`;
+  root.append(card);
+  const $=s=>card.querySelector(s);
+  function status(text){$('.status').textContent=text;}
+  function render(){
+    $('.hero').innerHTML=bot(current.wear,current.skin,'hero-bot');
+    $('.outfit-summary').textContent=KINDS.filter(k=>current.wear[k]!=='none').map(k=>Q.mascot.WEAR_CN[k][current.wear[k]]).join(' · ')||'轻装上阵，也很可爱';
+    $('.skin-row').innerHTML=Object.entries(skins).map(([id,[label,color]])=>`<button title="${label}" aria-label="${label}" aria-pressed="${current.skin===id}" data-skin="${id}" style="--swatch:${color}">${current.skin===id?'✓':''}</button>`).join('');
+    $('nav').innerHTML=tabs.map(([id,label])=>`<button data-tab="${id}" aria-pressed="${category===id}">${label}</button>`).join('');
+    $('[data-action=undo]').disabled=!undo.length;
+    let choices=[];
+    if(category==='sets')choices=presets.map((p,i)=>({...p,id:i}));
+    else if(category==='saved')choices=favorites.map((p,i)=>({...p,id:i}));
+    else choices=Q.mascot.WEAR_ITEMS[category].map(id=>({id,name:Q.mascot.WEAR_CN[category][id],wear:{...current.wear,[category]:id},skin:current.skin}));
+    const total=choices.length;
+    if(query)choices=choices.filter(p=>(p.name+' '+KINDS.map(k=>Q.mascot.WEAR_CN[k][p.wear[k]]||'').join(' ')).includes(query));
+    $('h2').textContent=tabs.find(t=>t[0]===category)[1];$('.count').textContent=query?choices.length+' / '+total+' 款':total+' 款';
+    $('.grid').innerHTML=choices.map(p=>{const selected=JSON.stringify(p.wear)===JSON.stringify(current.wear)&&p.skin===current.skin;return `<div class="item-wrap"><button class="item ${selected?'selected':''}" data-item="${esc(p.id)}" aria-pressed="${selected}" title="${esc(p.name)}"><span class="mini-stage">${bot(p.wear,p.skin)}</span><span class="item-name">${esc(p.name)}</span>${selected?'<span class="check">✓</span>':''}</button>${category==='saved'?`<button class="delete" data-delete="${p.id}" aria-label="删除收藏 ${esc(p.name)}">×</button>`:''}</div>`;}).join('') || (query?'<p class="empty">没有找到，换个关键词试试。</p>':'<p class="empty">还没有收藏。<br>搭配好后，在左侧给它起个名字吧。</p>');
   }
-
-  function render() {
-    const items = Q.mascot.WEAR_ITEMS || {};
-    const names = Q.mascot.WEAR_CN || {};
-    const cur = current();
-
-    // 实时预览：把机器人的 DOM 原样搬一份进来，改哪件立刻能看到
-    const prev = panel.querySelector('.qc-wd2-prev');
-    if (prev) {
-      if (!prev.dataset.ready) {
-        prev.innerHTML = Q.mascot.BOT_INNER || '';
-        prev.dataset.ready = '1';
-      }
-      prev.dataset.hat = cur.hat || 'none';
-      prev.dataset.ears = cur.ears || 'none';
-      prev.dataset.neck = cur.neck || 'none';
+  function apply(next,label,remember=true){
+    if(remember){undo.push(JSON.parse(JSON.stringify(current)));undo=undo.slice(-20);}
+    current={wear:Q.mascot.setWear(next.wear),skin:skins[next.skin]?next.skin:'blue'};
+    chrome.storage.sync.set({botSkin:current.skin});
+    api?.wardrobeChanged(current);
+    render();const hero=$('.hero');hero.classList.remove('changing');void hero.offsetWidth;hero.classList.add('changing');
+    status(label+' · 已保存');
+  }
+  card.addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.classList.contains('close')||b.classList.contains('done'))return api?.closeWardrobe();
+    if(b.dataset.tab){category=b.dataset.tab;query='';$('.search').value='';render();card.querySelector(`[data-tab="${category}"]`)?.focus();return;}
+    if(b.dataset.skin){apply({...current,skin:b.dataset.skin},skins[b.dataset.skin][0]);return;}
+    if(b.dataset.delete!==undefined){favorites.splice(Number(b.dataset.delete),1);localStorage.setItem('qc.pet.outfits',JSON.stringify(favorites));render();status('已移除收藏，当前穿搭不变');return;}
+    if(b.dataset.item!==undefined){
+      const id=b.dataset.item;
+      if(category==='sets'||category==='saved'){const p=(category==='sets'?presets:favorites)[Number(id)];apply(p,p.name);}
+      else {apply({...current,wear:{...current.wear,[category]:id}},Q.mascot.WEAR_CN[category][id]);}
+      const target=card.querySelector(`[data-item="${id}"]`);target?.focus({preventScroll:true});return;
     }
-
-    bodyEl.innerHTML = ROWS.map(function (row) {
-      const list = items[row.key] || ['none'];
-      const now = cur[row.key] || 'none';
-      const chips = list.map(function (id) {
-        const label = (names[row.key] && names[row.key][id]) || id;
-        return '<button class="qc-wd2-chip' + (id === now ? ' on' : '') +
-          '" data-k="' + esc(row.key) + '" data-v="' + esc(id) + '">' + esc(label) + '</button>';
-      }).join('');
-      return '<div class="qc-wd2-row"><div class="qc-wd2-lb">' + row.label + '</div>' +
-        '<div class="qc-wd2-chips">' + chips + '</div></div>';
-    }).join('');
-
-    bodyEl.querySelectorAll('[data-k]').forEach(function (b) {
-      b.addEventListener('click', function (e) {
-        e.stopPropagation();
-        const k = b.getAttribute('data-k');
-        const v = b.getAttribute('data-v');
-        const next = Object.assign({}, current());
-        next[k] = v;
-        Q.mascot.setWear(next);
-        render();
-        if (Q.mascot.hop) Q.mascot.hop();
-      });
-    });
-  }
-
-  function open() {
-    build();
-    if (Q.chatPanel && Q.chatPanel.isOpen && Q.chatPanel.isOpen()) Q.chatPanel.close();
-    render();
-    panel.classList.add('on');
-    if (window.petAPI && window.petAPI.focusWindow) window.petAPI.focusWindow();
-  }
-
-  function close() {
-    if (!panel) return;
-    panel.classList.remove('on');
-  }
-
-  function isOpen() {
-    return !!(panel && panel.classList.contains('on'));
-  }
-
-  Q.wardrobePanel = { open: open, close: close, isOpen: isOpen, el: function () { return panel; } };
-
-  // 89-pomowin 打开番茄窗时会调用 Q.wardrobe.close()，接到这里
-  Q.wardrobe = { close: close };
-
-  window.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && isOpen()) close();
+    if(b.dataset.action==='undo'&&undo.length)apply(undo.pop(),'已撤销',false);
+    if(b.dataset.action==='reset')apply({wear:blank,skin:current.skin},'轻装上阵');
+    if(b.dataset.action==='random') {const options=presets.filter(p=>JSON.stringify(p.wear)!==JSON.stringify(current.wear)||p.skin!==current.skin);const p=options[Math.floor(Math.random()*options.length)];apply(p,p.name);}
   });
+  $('.search').addEventListener('input',()=>{query=$('.search').value.trim();render();});
+  $('.save-look').addEventListener('submit',e=>{e.preventDefault();const input=$('.save-look input');const name=input.value.trim()||'我的穿搭 '+(favorites.length+1);if(favorites.length>=24){status('收藏已满，先到「我的收藏」移除一套');return;}favorites.push({...JSON.parse(JSON.stringify(current)),name});localStorage.setItem('qc.pet.outfits',JSON.stringify(favorites));input.value='';category='saved';query='';$('.search').value='';render();status('已收藏「'+name+'」');});
+  window.addEventListener('keydown',e=>{if(e.key==='Escape')api?.closeWardrobe();});
+  render();
+  window.__wardrobe={current:()=>current,apply,presets};
 })();

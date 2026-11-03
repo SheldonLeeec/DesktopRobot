@@ -34,6 +34,7 @@ const CSS_BOT_H = 52;
 
 let win = null;
 let tray = null;
+let wardrobeWin = null;
 let pomoWin = null;      // 番茄钟窗口
 let todoWin = null;      // 待办与提醒窗口
 let state = { x: null, y: null };
@@ -106,6 +107,17 @@ function clampToScreen(x, y) {
     )
   };
 }
+
+// 配饰露在头顶/下巴外的部分也要留在屏幕内；未穿戴时不增加空白边界。
+ipcMain.on('pet:outfitBounds', (e, wear={}) => {
+  if (!win || e.sender !== win.webContents) return;
+  const topExtra = wear.hat === 'party' ? 4 : (wear.hat === 'witch' || wear.ears === 'bunny') ? 2 : 0;
+  const bottomExtra = (wear.neck && wear.neck !== 'none') || (wear.outfit && wear.outfit !== 'none') ? 7 : 0;
+  PET_BOX.top = Math.round((CSS_BOT_Y - topExtra) * ZOOM);
+  PET_BOX.bottom = Math.round((CSS_BOT_Y + CSS_BOT_H + bottomExtra) * ZOOM);
+  const b = win.getBounds(), p = clampToScreen(b.x, b.y);
+  if (p.x !== b.x || p.y !== b.y) { win.setPosition(p.x,p.y); state=p; writeState(); }
+});
 
 /* 气泡朝哪边：靠屏幕左缘时右边才放得下，其余情况都在左边 */
 let bubbleSide = null;
@@ -245,8 +257,10 @@ function initFocus() {
     }
     if (tray) {
       const p = focusEngine.data.current;
-      const seconds = Math.ceil(focusEngine.remaining()/1000);
-      tray.setToolTip(p ? `${p.paused?'已暂停':p.kind==='focus'?'专注':'休息'} · ${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}` : 'QuizCopilot 桌宠');
+      const ms = p && p.countUp ? focusEngine.elapsedOf(p) : focusEngine.remaining();
+      const seconds = Math.ceil(ms / 1000);
+      const label = p ? (p.paused ? '已暂停' : p.countUp ? '正计时' : p.kind === 'focus' ? '专注' : '休息') : '';
+      tray.setToolTip(p ? `${label} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : 'QuizCopilot 桌宠');
     }
   }, 1000);
 }
@@ -505,6 +519,22 @@ function closeSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
   settingsWin = null;
 }
+
+/* ---------------- 独立衣橱 ---------------- */
+function openWardrobe() {
+  if (wardrobeWin && !wardrobeWin.isDestroyed()) { wardrobeWin.show(); wardrobeWin.focus(); return; }
+  const a = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const width = Math.min(760, a.width - 24), height = Math.min(620, a.height - 24);
+  wardrobeWin = new BrowserWindow({width,height,x:Math.round(a.x+(a.width-width)/2),y:Math.round(a.y+(a.height-height)/2),
+    frame:false,transparent:true,backgroundColor:'#00000000',hasShadow:false,resizable:true,minWidth:480,minHeight:420,
+    alwaysOnTop:true,show:false,webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false}});
+  wardrobeWin.loadFile(path.join(__dirname,'renderer','wardrobe.html'));
+  wardrobeWin.once('ready-to-show',()=>wardrobeWin.show());
+  wardrobeWin.on('closed',()=>{wardrobeWin=null;});
+}
+ipcMain.on('wardrobe:open',openWardrobe);
+ipcMain.on('wardrobe:close',e=>{if(wardrobeWin && e.sender===wardrobeWin.webContents)wardrobeWin.close();});
+ipcMain.on('wardrobe:changed',(e,data)=>{if(wardrobeWin && e.sender===wardrobeWin.webContents && win)win.webContents.send('wardrobe:changed',data);});
 
 /* ---------------- 番茄钟窗口 ---------------- */
 

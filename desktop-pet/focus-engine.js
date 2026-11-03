@@ -7,6 +7,12 @@ class FocusEngine {
     this.data.settings={...DEFAULTS,...saved.settings};
   }
   remaining(p=this.data.current) {return p ? Math.max(0,p.paused ? p.remaining : p.end-this.now()) : 0;}
+  /* 正计时是一路累加，没有终点；倒数用 total - 剩余 */
+  elapsedOf(p=this.data.current) {
+    if(!p) return 0;
+    if(!p.countUp) return Math.max(0,p.total-this.remaining(p));
+    return Math.max(0,p.paused ? (p.elapsed||0) : this.now()-p.startedAt);
+  }
   migrate(old={}) {
     if(this.data.migrated) return;
     for(const [key,legacy] of [['tasks','qcTasks'],['sessions','qcSessions'],['cats','qcCats']]) if(Array.isArray(old[legacy]) && old[legacy].length) this.data[key]=old[legacy];
@@ -69,16 +75,16 @@ class FocusEngine {
 
   record(p,partial) {
     if(p.kind!=='focus') return;
-    const elapsed=p.total-this.remaining(p);
+    const elapsed=this.elapsedOf(p);
     if(elapsed<60000 || this.data.sessions.some(s=>s.id===p.id)) return;
     const task=this.data.tasks.find(t=>t.id===p.taskId);
-    this.data.sessions.push({id:p.id,taskId:p.taskId||'',catId:task?.catId||'other',start:p.startedAt,minutes:Math.floor(elapsed/60000),partial,planned:p.total/60000});
+    this.data.sessions.push({id:p.id,taskId:p.taskId||'',catId:task?.catId||'other',start:p.startedAt,minutes:Math.floor(elapsed/60000),partial,planned:p.countUp?0:p.total/60000});
     this.data.sessions=this.data.sessions.slice(-2000);
     if(!partial && task) task.done=(task.done||0)+1;
   }
   tick() {
     const p=this.data.current;
-    if(!p || p.paused || this.remaining(p)>0) return false;
+    if(!p || p.countUp || p.paused || this.remaining(p)>0) return false;
     this.record(p,false);
     if(p.kind==='focus') this.data.completed++;
     this.data.next=p.kind==='focus' ? (this.data.completed%this.data.settings.rounds===0?'long':'short') : 'focus';
@@ -93,6 +99,11 @@ class FocusEngine {
       case 'migrate': this.migrate(arg); break;
       case 'start': {
         if(p) break; // Prevent accidental replacement of an active or paused round.
+        if(arg.countUp){
+          if(arg.taskId!==undefined) d.selected=arg.taskId;
+          d.current={id:'p'+this.now()+'-'+Math.random().toString(36).slice(2,8),kind:'focus',taskId:d.selected,total:0,remaining:0,end:0,startedAt:this.now(),paused:false,countUp:true,elapsed:0};
+          d.notice=null;break;
+        }
         const kind=['focus','short','long'].includes(arg.kind)?arg.kind:d.next;
         const min=Math.round(Number(arg.min)||d.settings[kind]);
         const total=Math.min(180,Math.max(1,min))*60000;
@@ -100,8 +111,8 @@ class FocusEngine {
         d.current={id:'p'+this.now()+'-'+Math.random().toString(36).slice(2,8),kind,taskId:kind==='focus'?d.selected:'',total,remaining:total,end:this.now()+total,startedAt:this.now(),paused:false};
         d.notice=null;break;
       }
-      case 'pause': if(p && !p.paused) {p.remaining=this.remaining(p);p.paused=true;} break;
-      case 'resume': if(p?.paused) {p.end=this.now()+p.remaining;p.paused=false;} break;
+      case 'pause': if(p && !p.paused) {if(p.countUp) p.elapsed=this.elapsedOf(p); else p.remaining=this.remaining(p);p.paused=true;} break;
+      case 'resume': if(p?.paused) {if(p.countUp) p.startedAt=this.now()-(p.elapsed||0); else p.end=this.now()+p.remaining;p.paused=false;} break;
       case 'stop': if(p) this.record(p,true);d.current=null;d.notice=null;d.next='focus';break;
       case 'select': d.selected=String(arg.id||'');break;
       case 'add': {

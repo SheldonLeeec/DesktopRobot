@@ -115,6 +115,14 @@
   }
   .qc-pw-break:hover { background: rgba(52,211,153,.24); }
   .qc-pw-break:disabled { opacity: .5; cursor: default; }
+  .qc-pw-link {
+    display: block; width: 100%; margin-top: 8px; padding: 5px 0;
+    background: transparent; border: none; color: #8fb6e6;
+    font: inherit; font-size: 12px; cursor: pointer; text-align: center;
+  }
+  .qc-pw-link:hover { color: #cfe0ff; text-decoration: underline; }
+  /* 正计时没有目标，把环压暗一点，别让人以为快满了 */
+  .qc-pw[data-countup="1"] .qc-pw-ring .fg { opacity: .35; }
 
   /* ---- 任务 ---- */
   .qc-pw-add { display: flex; gap: 6px; margin-bottom: 10px; }
@@ -287,7 +295,11 @@
 
     const ringCls = 'qc-pw-ring' + (running && st.isBreak ? ' break' : '') + (st.done ? ' done' : '');
     const ringVal = running ? st.left : String(mins).padStart(2, '0') + ':00';
-    const sub = st.paused ? '已暂停 · 放心处理别的事' : st.done ? '下一轮，由你开始' : running ? (st.isBreak ? '离开屏幕，放松一下' : taskName) : '准备开始';
+    const sub = st.paused ? '已暂停 · 放心处理别的事'
+      : st.done ? '下一轮，由你开始'
+      : st.countUp ? '正计时 · 不计目标'
+      : running ? (st.isBreak ? '离开屏幕，放松一下' : taskName)
+      : '准备开始';
     const cfg = pomo.settings();
     const progress = pomo.progress();
     const today = pomo.stats('today');
@@ -331,7 +343,8 @@
                <button class="qc-pw-break" data-act="break">${progress.next==='long'?'长休息 · '+cfg.long:'短休息 · '+cfg.short} 分</button>`
         }
       </div>
-      <p class="focus-hint">${running ? '结束会保留已专注的分钟；暂停不计时。' : '完成后提醒你，下一轮不会自行开始。'}</p>
+      ${running ? '' : '<button class="qc-pw-link" data-act="stopwatch">正计时 · 不设时长</button>'}
+      <p class="focus-hint">${running ? (st.countUp ? '正计时不会自动结束，点「结束本轮」才记账。' : '结束会保留已专注的分钟；暂停不计时。') : '完成后提醒你，下一轮不会自行开始。'}</p>
       <details class="focus-settings"><summary>节奏设置 · ${cfg.focus} / ${cfg.short} / ${cfg.long} 分钟</summary>
       <form data-role="rhythm"><div class="focus-grid">${[['focus','专注分钟'],['short','短休息'],['long','长休息'],['rounds','几轮长休息'],['goal','每日目标']].map(([k,label])=>`<label>${label}<input name="${k}" type="number" min="1" max="${k==='rounds'?12:k==='goal'?30:180}" value="${cfg[k]}" required></label>`).join('')}</div>
       <label class="focus-quiet"><input name="quietFocus" type="checkbox" ${cfg.quietFocus?'checked':''}>专注时暂停桌宠闲聊</label>
@@ -532,10 +545,16 @@
       });
     }
 
-    el.querySelectorAll('[data-act="start"], [data-act="break"], [data-act="stop"], [data-act="pause"], [data-act="resume"]').forEach((b) => {
+    el.querySelectorAll('[data-act="start"], [data-act="break"], [data-act="stop"], [data-act="pause"], [data-act="resume"], [data-act="stopwatch"]').forEach((b) => {
       b.addEventListener('click', () => {
         const act = b.getAttribute('data-act');
         if (act === 'pause' || act === 'resume') { Q.pomo[act](); return; }
+        if (act === 'stopwatch') {
+          const s = el.querySelector('[data-role="task"]');
+          Q.pomo.startCountUp(s ? s.value : '');
+          refresh();
+          return;
+        }
         if (act === 'stop') {
           Q.pomo.stop();
           refresh();

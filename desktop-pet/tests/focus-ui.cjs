@@ -21,7 +21,14 @@ app.whenReady().then(async()=>{
  assert.equal(await exec(panel,"!!window.__QC.S.shadow.querySelector('[data-act=resume]')"),true);results.push('resume control rendered');
  await exec(panel,"window.__QC.pomo.resume()");await exec(panel,"window.__QC.pomo.stop()");
  await exec(panel,"window.__QC.S.shadow.querySelector('[data-act=break]').click()");await pause(100);assert.equal(e.data.current.total,300000);results.push('break button starts five minutes, not 25');
- await exec(panel,'window.__QC.pomo.stop()');await exec(panel,"window.__QC.pomo.addTask('整理今日笔记','study')");await exec(panel,"window.__QC.pomoWin.setTab('tasks')");await pause(100);
+ await exec(panel,'window.__QC.pomo.stop()');
+ await exec(panel,"window.__QC.S.shadow.querySelector('[data-act=stopwatch]').click()");await pause(120);
+ assert.equal(e.data.current.countUp,true);results.push('stopwatch starts');
+ assert.equal(await exec(pet,'window.__QC.pomo.state().countUp'),true);results.push('stopwatch shows on pet');
+ await pause(450);
+ fs.writeFileSync(path.join(output,'focus-stopwatch.png'),(await panel.capturePage()).toPNG());
+ await exec(panel,'window.__QC.pomo.stop()');
+ await exec(panel,"window.__QC.pomo.addTask('整理今日笔记','study')");await exec(panel,"window.__QC.pomoWin.setTab('tasks')");await pause(100);
  await exec(panel,"window.__QC.S.shadow.querySelector('[data-complete]').click()");await pause(100);assert.equal(e.data.tasks[0].completed,true);results.push('complete task');
  for(const tab of ['focus','tasks','stats']){await exec(panel,`window.__QC.pomoWin.setTab('${tab}')`);await pause(750);fs.writeFileSync(path.join(output,'focus-'+tab+'.png'),(await panel.capturePage()).toPNG());}
  await exec(panel,"window.__QC.pomoWin.setTab('focus');window.__QC.S.shadow.querySelector('details').open=true");await pause(750);fs.writeFileSync(path.join(output,'focus-settings.png'),(await panel.capturePage()).toPNG());
