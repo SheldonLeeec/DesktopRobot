@@ -155,10 +155,9 @@
       lastX = e.screenX;
       lastY = e.screenY;
       lastT = Date.now();
-      if (api) {
-        api.setInteractive(true);          // 拖动期间别让鼠标穿透掉
-        api.dragStart(e.screenX, e.screenY);
-      }
+      // 注意：这里不要再调 setInteractive(true)。
+      // 悬停时它已经是可交互状态，按下时再改窗口样式会打断指针捕获
+      if (api) api.dragStart(e.screenX, e.screenY);
       try { el.setPointerCapture(e.pointerId); } catch (err) {}
       return;
     }

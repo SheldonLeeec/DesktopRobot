@@ -438,9 +438,16 @@ function closePomo() {
 
 /* ---------------- 渲染层通信 ---------------- */
 
+/* 记录当前的穿透状态：拖动时反复调用 setIgnoreMouseEvents 会让 Windows
+   重建分层窗口，指针捕获被打断，拖到一半就断——所以只在真的变化时才调 */
+let ignoreState = true;
+
 ipcMain.on('pet:setInteractive', (e, on) => {
   if (!win || e.sender !== win.webContents) return;
-  win.setIgnoreMouseEvents(!on, { forward: true });
+  const ignore = !on;
+  if (ignore === ignoreState) return;
+  ignoreState = ignore;
+  win.setIgnoreMouseEvents(ignore, { forward: true });
 });
 
 /* 拖动：主进程直接跟鼠标位置。
@@ -487,11 +494,29 @@ ipcMain.on('pet:dragStart', (e) => {
 
 ipcMain.on('pet:dragMove', () => {});   // 位置已由主进程接管
 
+/* 松手时贴边：离边缘 56px 以内就直接吸过去。
+   拖到一半被打断时，也能靠这一下贴住 */
+function snapToEdges(p) {
+  const d = screen.getDisplayNearestPoint({ x: p.x + PET_BOX.left, y: p.y + PET_BOX.top });
+  const a = d.workArea;
+  const S = 56;
+  const bottomLimit = a.y + a.height - bottomReserve(d);
+  let x = p.x;
+  let y = p.y;
+
+  if (p.x + PET_BOX.left - a.x <= S) x = a.x - PET_BOX.left;
+  if (a.x + a.width - (p.x + PET_BOX.right) <= S) x = a.x + a.width - PET_BOX.right;
+  if (p.y + PET_BOX.top - a.y <= S) y = a.y - PET_BOX.top;
+  if (bottomLimit - (p.y + PET_BOX.bottom) <= S) y = bottomLimit - PET_BOX.bottom;
+
+  return { x, y };
+}
+
 ipcMain.on('pet:dragEnd', (e) => {
   if (!win || e.sender !== win.webContents) return;
   stopFollow();
   const b = win.getBounds();
-  const p = clampToScreen(b.x, b.y);
+  const p = snapToEdges(clampToScreen(b.x, b.y));
   state = p;
   writeState();
   if (p.x !== b.x || p.y !== b.y) win.setPosition(p.x, p.y);
@@ -705,6 +730,33 @@ if (!gotLock) {
           console.log('PET_DIAG done');
           app.quit();
         }, 800);
+      });
+    }
+
+    // 调试用：LEFT_TEST=1 直接把窗口推到左极限，看系统认不认这个坐标
+    if (process.env.LEFT_TEST) {
+      win.webContents.once('did-finish-load', () => {
+        setTimeout(async () => {
+          const a = screen.getPrimaryDisplay().workArea;
+          const limit = clampToScreen(a.x - 2000, 400);
+          win.setBounds({ x: limit.x, y: limit.y, width: WIN_W, height: WIN_H });
+          await new Promise((r) => setTimeout(r, 300));
+          let dom = '{}';
+          try {
+            dom = await win.webContents.executeJavaScript(
+              "(function(){var h=document.getElementById('qc-pet-host').shadowRoot;" +
+              "var r=h.querySelector('.qc-bot').getBoundingClientRect();" +
+              "return JSON.stringify({x:r.x,y:r.y});})()"
+            );
+          } catch (e) {}
+          console.log('LEFT_TEST=' + JSON.stringify({
+            want: limit,
+            got: win.getBounds(),
+            dom: JSON.parse(dom),
+            workArea: a
+          }));
+          app.quit();
+        }, 900);
       });
     }
 
