@@ -841,6 +841,9 @@ async function walkHome(from) {
 }
 
 async function abortCeremony(note, to, home, why) {
+  // 被用户打断时，别把「使劲」的样子留在脸上
+  send({ type: 'pull', dir: '' });
+  send({ type: 'mood', name: '' });
   // 用户抓着便签：别把纸抢回去；否则把它放到该在的位置
   if (why !== 'note' && note && !note.isDestroyed()) {
     moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
@@ -945,12 +948,12 @@ async function runCeremony(r) {
   }
 
   send({ type: 'mood', name: 'strain' });
-  send({ type: 'pull', dir: side === 'right' ? 'left' : 'right' });
 
-  // ③ 一段一段往外拽：机器人朝屏幕中心退，纸被拉着从边上露出来
+  // ③ 一段一段往外拽：每段都是「先倾过去 → 使劲拉 → 回正喘口气」
   const SLIP = 7;
   const TUGS = 3;
   const dir = side === 'right' ? -1 : 1;
+  const lean = side === 'right' ? 'left' : 'right';
   const targetNoteX = side === 'right' ? a.x + a.width - NOTE_W - 6 : a.x + 6;
   const total = Math.abs(grab.noteX - targetNoteX);
   const chunk = (total + SLIP * (TUGS - 1)) / TUGS;
@@ -961,7 +964,13 @@ async function runCeremony(r) {
   for (let i = 0; i < TUGS; i++) {
     if (ceremonyAbort) break;
     const from = cx;
-    await tween(200, (q) => {
+
+    // 先倾过去，站稳了再使劲
+    send({ type: 'pull', dir: lean });
+    await waitMs(200);
+    if (ceremonyAbort) break;
+
+    await tween(380, (q) => {
       if (ceremonyAbort) return;
       const e = 1 - Math.pow(1 - q, 2);
       placeBoth(from + dir * chunk * e, cy);
@@ -969,20 +978,23 @@ async function runCeremony(r) {
     if (ceremonyAbort) break;
     cx = from + dir * chunk;
 
+    // 这一段到位，回正、松劲
+    send({ type: 'pull', dir: '' });
+    await waitMs(240);
     if (process.env.WALK_SHOT) {
       try { console.log('TUG_DONE=' + i + ' x=' + note.getBounds().x); } catch (e) {}
     }
 
-    // 松一点往回滑，显得费劲
+    // 松一点往回滑，下一把才拽得动
     if (i < TUGS - 1) {
       const f2 = cx;
-      await tween(100, (q) => {
+      await tween(120, (q) => {
         if (ceremonyAbort) return;
         placeBoth(f2 - dir * SLIP * q, cy);
       });
       if (ceremonyAbort) break;
       cx = f2 - dir * SLIP;
-      await waitMs(80);
+      await waitMs(110);
     }
   }
   if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
