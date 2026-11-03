@@ -59,3 +59,29 @@
 .task-check {background:#96a9ec15;border:1px solid #a4b7fa40;color:#b7c9ff;border-radius:6px;min-width:25px;height:25px;cursor:pointer;}
 .qc-pw .qc-pw-body {min-height:0;scrollbar-width:thin;scrollbar-color:#65739455 transparent;}
 .qc-bot[data-focus="1"] .qc-pomo {border-color:#a8b5ff88;}
+
+/* Consistent hierarchy and keyboard affordances across utility windows. */
+:is(.wrap,.card,.qc-pw,.qc-chat) {color:#edf2ff;}
+:is(.wrap,.card) .hd {padding:16px 18px;background:#ffffff04;}
+:is(.wrap,.card) .ttl {font-size:16px;font-weight:650;}
+:is(.wrap,.card,.qc-pw,.qc-chat) :is(input,select,textarea):focus-visible {outline:2px solid #aebeff;outline-offset:2px;}
+:is(.wrap,.card,.qc-pw,.qc-chat) button:focus-visible {outline:2px solid #aebeff;outline-offset:2px;}
+.wrap .sec {background:#ffffff03;border:1px solid #a4b5dc25;border-radius:14px;padding:16px;margin-bottom:14px;}
+.wrap .sec-hd {margin-bottom:13px;font-size:15px;}
+.wrap .hint {color:#b0bdd5;line-height:1.7;}
+.wrap .ipt,.wrap .sel {min-height:36px;background:#111b2d;border-color:#98afd03d;border-radius:9px;}
+.wrap .btn {min-height:36px;min-width:50px;background:#7189db30;border-color:#9aaff65e;}
+.wrap .chips {gap:8px;flex-wrap:wrap;}
+.wrap .chips button {padding:7px 11px;border-radius:8px;}
+.wrap .list {padding:0;}
+.wrap .list li {padding-top:12px;padding-bottom:12px;}
+.wrap .body {padding:16px;scrollbar-width:thin;scrollbar-color:#62769a transparent;}
+.qc-pw.qc-pw .qc-pw-tabs {padding:8px 12px;gap:8px;background:#0d152333;}
+.qc-pw.qc-pw .qc-pw-tab {border-radius:9px;padding:9px 12px;}
+.qc-pw.qc-pw .qc-pw-tab.on {background:#8299ec30;color:#eef2ff;box-shadow:inset 0 0 0 1px #a4b6fb40;}
+.qc-pw.qc-pw .qc-pw-time {font-variant-numeric:tabular-nums;letter-spacing:1px;}
+.qc-pw.qc-pw .qc-pw-go {min-height:40px;border-radius:11px;background:linear-gradient(135deg,#7896ed,#8e80d9);color:white;font-weight:650;}
+.qc-pw.qc-pw .qc-pw-actions {gap:10px;}
+.card .tip {line-height:1.8;color:#b2bfd8;}
+.card .foot {border-top:1px solid #9eafd526;padding-top:16px;}
+@media(prefers-reduced-motion:reduce){.wrap *, .card *, .qc-pw *{transition:none!important;scroll-behavior:auto!important;}}

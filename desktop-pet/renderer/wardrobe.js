@@ -9,10 +9,10 @@
   const css=document.createElement('style');css.textContent=Q.mascot.CSS;root.append(css);
   const link=document.createElement('link');link.rel='stylesheet';link.href=new URL('./wardrobe.css',location.href).href;root.append(link);
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const KINDS=['hat','ears','neck','outfit'];
-  const tabs=[['sets','搭配推荐'],['hat','帽子'],['ears','耳饰'],['neck','颈饰'],['outfit','服装'],['saved','我的收藏']];
+  const KINDS=['hat','ears','neck','outfit','prop'];
+  const tabs=[['sets','搭配推荐'],['hat','帽子'],['ears','耳饰'],['neck','颈饰'],['outfit','服装'],['prop','手持道具'],['saved','我的收藏']];
   const skins={blue:['星河蓝','#7995ff'],mint:['薄荷绿','#40c9a0'],peach:['蜜桃粉','#ff9d8b'],ink:['石墨灰','#7e8796']};
-  const blank={hat:'none',ears:'none',neck:'none',outfit:'none'};
+  const blank={hat:'none',ears:'none',neck:'none',outfit:'none',prop:'none'};
   const presets=[
     {name:'海风来信',skin:'blue',wear:{hat:'bucket',outfit:'sailor'}},
     {name:'草莓画家',skin:'peach',wear:{hat:'beret',neck:'star',outfit:'overalls'}},
@@ -34,31 +34,55 @@
     {name:'冬日来信',skin:'peach',wear:{hat:'antler',neck:'headscarf',outfit:'knit'}},
     {name:'奶酪巡逻队',skin:'blue',wear:{ears:'mouse',neck:'ticket',outfit:'space'}},
     {name:'蜂蜜小熊',skin:'peach',wear:{ears:'bear',neck:'heart',outfit:'honey'}}
+,
+    {"name": "月球漫游员", "skin": "blue", "wear": {"hat": "astronaut", "outfit": "astronaut", "prop": "flag"}},
+    {"name": "星愿魔法师", "skin": "blue", "wear": {"hat": "witch", "outfit": "wizard", "prop": "wand"}},
+    {"name": "午后绅士", "skin": "ink", "wear": {"hat": "tophat", "neck": "bow", "outfit": "tuxedo", "prop": "cane"}},
+    {"name": "海底来信", "skin": "mint", "wear": {"hat": "diver", "outfit": "diving"}},
+    {"name": "紫丁香雨天", "skin": "peach", "wear": {"hat": "frog", "outfit": "raincoat", "prop": "umbrella"}},
+    {"name": "王国守护者", "skin": "blue", "wear": {"hat": "crown", "outfit": "armor", "prop": "shield"}},
+    {"name": "星光音乐节", "skin": "peach", "wear": {"hat": "phones", "outfit": "sports", "prop": "mic"}},
+    {"name": "夜行小灯", "skin": "mint", "wear": {"hat": "leaf", "outfit": "explorer", "prop": "lantern"}},
+    {"name": "彩虹工作室", "skin": "peach", "wear": {"hat": "beret", "outfit": "apron", "prop": "brush"}},
+    {"name": "观星俱乐部", "skin": "blue", "wear": {"hat": "aviator", "outfit": "space", "prop": "telescope"}},
+    {"name": "蔷薇舞会", "skin": "peach", "wear": {"hat": "crown", "outfit": "royal", "prop": "flower"}},
+    {"name": "云端气球", "skin": "mint", "wear": {"hat": "straw", "outfit": "hoodie", "prop": "balloon"}},
+    {"name": "糖果小龙", "skin": "mint", "wear": {"outfit": "dragon", "prop": "lollipop"}},
+    {"name": "魔法图书馆", "skin": "blue", "wear": {"hat": "witch", "outfit": "wizard", "prop": "book"}},
+    {"name": "森林侦探", "skin": "ink", "wear": {"hat": "tophat", "outfit": "detective", "prop": "telescope"}},
+    {"name": "小小消防员", "skin": "peach", "wear": {"hat": "firehat", "outfit": "firefighter", "prop": "flag"}},
+    {"name": "温柔治愈师", "skin": "mint", "wear": {"outfit": "doctor", "prop": "flower"}},
+    {"name": "晚安星云", "skin": "blue", "wear": {"hat": "sleepcap", "outfit": "pajamas", "prop": "book"}},
+    {"name": "剑与星光", "skin": "ink", "wear": {"hat": "crown", "outfit": "armor", "prop": "sword"}}
   ].map(p=>({...p,wear:{...blank,...p.wear}}));
   let raw={};try{raw=JSON.parse(localStorage.getItem('qc.pet.store')||'{}');}catch(_){}
   Q.S.botWear=raw.botWear||blank;
   let current={wear:Q.mascot.getWear(),skin:skins[raw.botSkin]?raw.botSkin:'blue'};
   let category='sets',query='',undo=[],favorites=[];
-  try{const v=JSON.parse(localStorage.getItem('qc.pet.outfits')||'[]');if(Array.isArray(v))favorites=v.filter(x=>x&&typeof x.name==='string'&&x.wear).slice(0,24);}catch(_){}
+  try{const v=JSON.parse(localStorage.getItem('qc.pet.outfits')||'[]');if(Array.isArray(v))favorites=v.filter(x=>x&&typeof x.name==='string'&&x.wear).slice(0,24).map(p=>({...p,wear:{...blank,...p.wear}}));}catch(_){}
   function bot(wear,skin,extra=''){
     return `<span class="qc-bot mannequin ${extra}" data-state="idle" data-skin="${esc(skin)}" ${KINDS.map(k=>`data-${k}="${esc(wear[k]||'none')}"`).join(' ')}>${Q.mascot.BOT_INNER}</span>`;
   }
   const card=document.createElement('section');card.className='studio';
   card.innerHTML=`<header><div class="brand"><span class="brand-mark">✦</span><div><h1>机器人衣橱</h1><p>给每天的陪伴，换一点新鲜感</p></div></div><button class="close" aria-label="关闭衣橱">×</button></header>
-    <main><aside><div class="stage"><span class="stage-label">TODAY'S LOOK</span><div class="hero"></div><div class="pedestal"></div><span class="stage-caption">你的专属小伙伴</span></div><div class="outfit-summary"></div><div class="skin-row" aria-label="机身颜色"></div><div class="tools"><button data-action="random">✦ 灵感搭配</button><button data-action="undo">↶ 撤销</button><button data-action="reset">清空配饰</button></div><form class="save-look"><input maxlength="16" aria-label="收藏名称" placeholder="给这套穿搭取个名字"><button type="submit">收藏</button></form><p class="save-note">最多收藏 24 套，随时一键换回</p></aside>
+    <main><aside><div class="stage"><span class="stage-label">TODAY'S LOOK</span><div class="hero"></div><div class="pedestal"></div><span class="stage-caption">你的专属小伙伴</span></div><div class="performance-controls"><select aria-label="选择表演动作" class="action-picker"><option value="theme">穿搭专属动作</option></select><button data-action="perform">▶ 试试动作</button></div><p class="action-hint"></p><div class="outfit-summary"></div><div class="skin-row" aria-label="机身颜色"></div><div class="tools"><button data-action="random">✦ 灵感搭配</button><button data-action="undo">↶ 撤销</button><button data-action="reset">清空配饰</button></div><form class="save-look"><input maxlength="16" aria-label="收藏名称" placeholder="给这套穿搭取个名字"><button type="submit">收藏</button></form><p class="save-note">最多收藏 24 套，随时一键换回</p></aside>
     <section class="collection"><nav aria-label="配饰分类"></nav><div class="collection-heading"><h2></h2><span class="count"></span></div><input class="search" type="search" aria-label="搜索当前分类" placeholder="搜索当前分类，例如：帽、猫、星…"><div class="grid"></div></section></main>
     <footer><span class="status" role="status" aria-live="polite">选中即穿戴 · 自动保存</span><button class="done">穿好了</button></footer>`;
   root.append(card);
+  const picker=card.querySelector('.action-picker');
+  Object.entries(Q.motion.actions).forEach(([id,a])=>{const option=document.createElement('option');option.value=id;option.textContent=a.name;picker.append(option);});
   const $=s=>card.querySelector(s);
   function status(text){$('.status').textContent=text;}
   function render(){
+    Q.motion.cancel($('.hero-bot'));
     $('.hero').innerHTML=bot(current.wear,current.skin,'hero-bot');
+    $('.action-hint').textContent='专属动作 · '+Q.motion.actions[Q.motion.themed(current.wear)].name;
     $('.outfit-summary').textContent=KINDS.filter(k=>current.wear[k]!=='none').map(k=>Q.mascot.WEAR_CN[k][current.wear[k]]).join(' · ')||'轻装上阵，也很可爱';
     $('.skin-row').innerHTML=Object.entries(skins).map(([id,[label,color]])=>`<button title="${label}" aria-label="${label}" aria-pressed="${current.skin===id}" data-skin="${id}" style="--swatch:${color}">${current.skin===id?'✓':''}</button>`).join('');
     $('nav').innerHTML=tabs.map(([id,label])=>`<button data-tab="${id}" aria-pressed="${category===id}">${label}</button>`).join('');
     $('[data-action=undo]').disabled=!undo.length;
     let choices=[];
-    if(category==='sets')choices=presets.map((p,i)=>({...p,id:i}));
+    if(category==='sets'){const all=presets.map((p,i)=>({...p,id:i}));choices=[...all.slice(20),...all.slice(0,20)];}
     else if(category==='saved')choices=favorites.map((p,i)=>({...p,id:i}));
     else choices=Q.mascot.WEAR_ITEMS[category].map(id=>({id,name:Q.mascot.WEAR_CN[category][id],wear:{...current.wear,[category]:id},skin:current.skin}));
     const total=choices.length;
@@ -72,6 +96,7 @@
     chrome.storage.sync.set({botSkin:current.skin});
     api?.wardrobeChanged(current);
     render();const hero=$('.hero');hero.classList.remove('changing');void hero.offsetWidth;hero.classList.add('changing');
+    Q.motion.preview($('.hero-bot'),Q.motion.themed(current.wear));
     status(label+' · 已保存');
   }
   card.addEventListener('click',e=>{
@@ -86,6 +111,7 @@
       else {apply({...current,wear:{...current.wear,[category]:id}},Q.mascot.WEAR_CN[category][id]);}
       const target=card.querySelector(`[data-item="${id}"]`);target?.focus({preventScroll:true});return;
     }
+    if(b.dataset.action==='perform'){const id=picker.value==='theme'?Q.motion.themed(current.wear):picker.value;Q.motion.preview($('.hero-bot'),id);api?.perform?.(id);status(Q.motion.actions[id].name+' · 桌宠空闲时同步表演');return;}
     if(b.dataset.action==='undo'&&undo.length)apply(undo.pop(),'已撤销',false);
     if(b.dataset.action==='reset')apply({wear:blank,skin:current.skin},'轻装上阵');
     if(b.dataset.action==='random') {const options=presets.filter(p=>JSON.stringify(p.wear)!==JSON.stringify(current.wear)||p.skin!==current.skin);const p=options[Math.floor(Math.random()*options.length)];apply(p,p.name);}

@@ -694,7 +694,7 @@
     100% { opacity: 1; transform: scale(1); filter: brightness(1); }
   }
 
-  @keyframes qc-bot-breathe { 0%, 100% { transform: scale(1) } 50% { transform: scale(1.04) } }
+  @keyframes qc-bot-breathe { 0%, 100% { transform: scale(1) } 50% { transform: scale(1.02) } }
   @keyframes qc-bot-blink { 0%, 93%, 100% { transform: scaleY(1) } 96% { transform: scaleY(.1) } }
   @keyframes qc-bot-look {
     0%, 42% { transform: translateX(0) }
@@ -1065,6 +1065,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .qc-bot *, .qc-bot *::before, .qc-bot *::after { animation: none !important; transition: none !important; }
     .qc-bot-body, .qc-bot-head, .qc-bot-eyes, .qc-bot-eye,
     .qc-bot-antenna::after, .qc-bot-tick path, .qc-bot-zzz i,
     .qc-bot-heart, .qc-bot-spiral, .qc-bot-spiral svg,
@@ -1177,6 +1178,52 @@
   .qc-bot[data-outfit="apron"] .qc-bot-outfit > i[data-i="apron"] {opacity:1;transform:none;}
   .qc-bot[data-outfit="armor"] .qc-bot-outfit > i[data-i="armor"] {opacity:1;transform:none;}
   .qc-bot[data-outfit="honey"] .qc-bot-outfit > i[data-i="honey"] {opacity:1;transform:none;}
+
+  .qc-bot-prop {position:absolute;left:32px;top:3px;width:24px;height:34px;z-index:6;pointer-events:none;transform-origin:5px 23px;}
+  .qc-bot-prop>i {position:absolute;inset:0;display:block;opacity:0;transition:opacity .2s;}
+  .qc-bot-prop svg {width:100%;height:100%;overflow:visible;}
+  .qc-bot-hat>i[data-i="astronaut"] {width:50px;height:44px;left:-6px;top:-8px;}
+  .qc-bot[data-hat="astronaut"] .qc-bot-hat>i[data-i="astronaut"] {opacity:1;transform:none;}
+  .qc-bot-hat>i[data-i="diver"] {width:50px;height:44px;left:-6px;top:-8px;}
+  .qc-bot[data-hat="diver"] .qc-bot-hat>i[data-i="diver"] {opacity:1;transform:none;}
+  .qc-bot-hat>i[data-i="aviator"] {width:44px;height:22px;left:-3px;top:-18px;}
+  .qc-bot[data-hat="aviator"] .qc-bot-hat>i[data-i="aviator"] {opacity:1;transform:none;}
+  .qc-bot-hat>i[data-i="firehat"] {width:44px;height:22px;left:-3px;top:-18px;}
+  .qc-bot[data-hat="firehat"] .qc-bot-hat>i[data-i="firehat"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="astronaut"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="astronaut"] .qc-bot-outfit>i[data-i="astronaut"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="diving"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="diving"] .qc-bot-outfit>i[data-i="diving"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="wizard"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="wizard"] .qc-bot-outfit>i[data-i="wizard"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="detective"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="detective"] .qc-bot-outfit>i[data-i="detective"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="doctor"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="doctor"] .qc-bot-outfit>i[data-i="doctor"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="firefighter"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="firefighter"] .qc-bot-outfit>i[data-i="firefighter"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="dragon"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="dragon"] .qc-bot-outfit>i[data-i="dragon"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="royal"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="royal"] .qc-bot-outfit>i[data-i="royal"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="pajamas"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="pajamas"] .qc-bot-outfit>i[data-i="pajamas"] {opacity:1;transform:none;}
+  .qc-bot-outfit>i[data-i="explorer"] {width:48px;height:20px;left:-4px;top:0;}
+  .qc-bot[data-outfit="explorer"] .qc-bot-outfit>i[data-i="explorer"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="wand"] .qc-bot-prop>i[data-i="wand"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="cane"] .qc-bot-prop>i[data-i="cane"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="umbrella"] .qc-bot-prop>i[data-i="umbrella"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="sword"] .qc-bot-prop>i[data-i="sword"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="book"] .qc-bot-prop>i[data-i="book"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="balloon"] .qc-bot-prop>i[data-i="balloon"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="lantern"] .qc-bot-prop>i[data-i="lantern"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="brush"] .qc-bot-prop>i[data-i="brush"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="mic"] .qc-bot-prop>i[data-i="mic"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="telescope"] .qc-bot-prop>i[data-i="telescope"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="flower"] .qc-bot-prop>i[data-i="flower"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="flag"] .qc-bot-prop>i[data-i="flag"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="lollipop"] .qc-bot-prop>i[data-i="lollipop"] {opacity:1;transform:none;}
+  .qc-bot[data-prop="shield"] .qc-bot-prop>i[data-i="shield"] {opacity:1;transform:none;}
 `;
 
   /* 晕眩用的螺旋线（10×10 的 viewBox 里绕 2.2 圈） */
@@ -1221,7 +1268,7 @@
      全部挂在 .qc-bot-head 里面，这样能跟着呼吸、歪头、干完活抖一下一起动；
      放外面的话帽子会浮在一个正在呼吸的脑袋上，一眼假。
      SVG 用 currentColor 取皮肤色，具体颜色在 CSS 里按配件指定。 */
-  const WEAR_KINDS = ['hat', 'ears', 'neck', 'outfit'];
+  const WEAR_KINDS = ['hat', 'ears', 'neck', 'outfit', 'prop'];
   const WEAR_ITEMS = {
     hat: ['none', 'cap', 'beanie', 'crown', 'grad', 'santa', 'witch', 'phones', 'beret', 'bucket', 'flower', 'party'],
     ears: ['none', 'cat', 'bunny', 'dog'],
@@ -1376,6 +1423,19 @@
   Object.assign(WEAR_CN.outfit, {"hoodie": "奶油连帽衫", "tuxedo": "星光燕尾服", "raincoat": "柠檬雨衣", "knit": "雪花毛衣", "space": "星际制服", "kimono": "樱色浴衣", "sports": "薄荷运动服", "apron": "咖啡师围裙", "armor": "小骑士护甲", "honey": "蜜蜂条纹衫"});
   Object.assign(OUTFIT_SVG, {"hoodie": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#e5c7a9\"/><path d=\"M8 0q12 10 24 0l-3 8H11z\" fill=\"#f9e6cb\"/><path d=\"M16 5v5m8-5v5\" stroke=\"#a98268\"/><path d=\"M14 11q6-4 12 0\" stroke=\"#ba987a\" fill=\"none\"/></svg>", "tuxedo": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#35405b\"/><path d=\"M11 0l9 13L29 0\" fill=\"#edf0f7\"/><path d=\"M17 4l-4-2v5l4-2m6-1 4-2v5l-4-2\" fill=\"#c58cb0\"/><circle cx=\"20\" cy=\"9\" r=\"1\" fill=\"#4c5672\"/></svg>", "raincoat": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#ebca69\"/><path d=\"M8 0l12 5L32 0l-4 8-8-3-8 3z\" fill=\"#fff0a5\"/><path d=\"M20 5v9\" stroke=\"#b7994e\"/><circle cx=\"22\" cy=\"8\" r=\".7\" fill=\"#8c784a\"/><path d=\"M4 9h8m16 0h8\" stroke=\"#b7994e\"/></svg>", "knit": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#c58498\"/><path d=\"M3 5h34M3 11h34\" stroke=\"#f1d7dd\"/><path d=\"M8 7l2 2 2-2 2 2 2-2 2 2 2-2 2 2 2-2 2 2 2-2 2 2 2-2\" stroke=\"#f5e2e4\" fill=\"none\"/></svg>", "space": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#e2e9f3\"/><path d=\"M2 1h36v4H2z\" fill=\"#647a9d\"/><path d=\"M20 5v9\" stroke=\"#9babc2\"/><rect x=\"5\" y=\"7\" width=\"8\" height=\"4\" rx=\"1\" fill=\"#557faf\"/><circle cx=\"29\" cy=\"8\" r=\"2\" fill=\"#f0b466\"/><path d=\"M27 8h4\" stroke=\"#e07d63\"/></svg>", "kimono": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#c586ac\"/><path d=\"M9 0l21 12M31 0L10 12\" stroke=\"#f6dfe8\" stroke-width=\"3\"/><path d=\"M2 10h36v4H2z\" fill=\"#9b6589\"/><g fill=\"#f7c6df\"><circle cx=\"6\" cy=\"5\" r=\"2\"/><circle cx=\"34\" cy=\"7\" r=\"2\"/></g></svg>", "sports": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#69b7ae\"/><path d=\"M20 0v14\" stroke=\"#e0f2e8\" stroke-width=\"2\"/><path d=\"M5 1v11m30-11v11\" stroke=\"#c9eee0\" stroke-width=\"2\"/><path d=\"M27 6l2 2 4-4\" stroke=\"#f1faf4\" fill=\"none\"/></svg>", "apron": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#8e7165\"/><path d=\"M8 0h4v8H8zm20 0h4v8h-4\" fill=\"#d5bd9d\"/><path d=\"M14 7h12v6H14z\" fill=\"#b1977f\"/><path d=\"M18 8v3h4V8m0 1h2v2h-2\" stroke=\"#ede1c9\" fill=\"none\"/></svg>", "armor": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#8d9aaa\"/><path d=\"M3 2l8 2v8L3 10m34-8-8 2v8l8-2\" fill=\"#bcc9d2\"/><path d=\"M15 2h10v8l-5 4-5-4z\" fill=\"#667c98\"/><path d=\"M20 4v7m-3-4h6\" stroke=\"#e7d09b\" stroke-width=\"1.5\"/></svg>", "honey": "<svg viewBox=\"0 0 40 14\" aria-hidden=\"true\"><path d=\"M1 1h38v11Q20 17 1 12z\" fill=\"#e9c46a\"/><path d=\"M1 5h38v3H1zm0 6h38v2H1z\" fill=\"#61524a\"/><path d=\"M7 0l5 4m21-4-5 4\" stroke=\"#fff1b6\" stroke-width=\"3\"/></svg>"});
 
+
+  // Original vector wardrobe: each piece shares the robot head anchor.
+  WEAR_ITEMS.hat.push(...["astronaut", "diver", "aviator", "firehat"]);
+  Object.assign(WEAR_CN.hat,{"astronaut": "漫游太空头盔", "diver": "深海潜水头盔", "aviator": "云端飞行帽", "firehat": "勇气消防帽"});
+  Object.assign(HAT_SVG,{"astronaut": "<svg viewBox=\"0 0 50 44\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"44\" height=\"37\" rx=\"17\" stroke=\"#e5f5ff\" stroke-width=\"4\"/><path d=\"M12 11Q22 5 34 11\" stroke=\"#fff\" stroke-width=\"2\" opacity=\".8\"/><rect x=\"0\" y=\"17\" width=\"5\" height=\"12\" rx=\"2\" fill=\"#a1cbe5\"/><rect x=\"45\" y=\"17\" width=\"5\" height=\"12\" rx=\"2\" fill=\"#a1cbe5\"/><path d=\"M14 40h22\" stroke=\"#89b7d1\" stroke-width=\"4\"/></svg>", "diver": "<svg viewBox=\"0 0 50 44\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><rect x=\"4\" y=\"3\" width=\"42\" height=\"37\" rx=\"17\" stroke=\"#e6b672\" stroke-width=\"4\"/><path d=\"M17 2h16M5 30h-4M45 30h4\" stroke=\"#94673d\" stroke-width=\"3\"/><circle cx=\"8\" cy=\"11\" r=\"2\" fill=\"#fff0cb\"/><circle cx=\"42\" cy=\"11\" r=\"2\" fill=\"#fff0cb\"/><path d=\"M13 40h24\" stroke=\"#a57440\" stroke-width=\"4\"/></svg>", "aviator": "<svg viewBox=\"0 0 44 22\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 19V12Q8 1 22 2Q36 1 39 12v7\" fill=\"#8a614a\" stroke=\"#d6a779\" stroke-width=\"2\"/><rect x=\"10\" y=\"8\" width=\"11\" height=\"8\" rx=\"4\" fill=\"#9cdeec\" stroke=\"#f4c67a\" stroke-width=\"2\"/><rect x=\"23\" y=\"8\" width=\"11\" height=\"8\" rx=\"4\" fill=\"#9cdeec\" stroke=\"#f4c67a\" stroke-width=\"2\"/><path d=\"M21 11h2\" stroke=\"#f4c67a\" stroke-width=\"2\"/></svg>", "firehat": "<svg viewBox=\"0 0 44 22\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M7 16Q7 3 22 3Q37 3 37 16\" fill=\"#ef6f56\" stroke=\"#f7b788\"/><path d=\"M3 17h38\" stroke=\"#ffc95e\" stroke-width=\"4\" stroke-linecap=\"round\"/><path d=\"m22 6 5 3-2 6h-6l-2-6z\" fill=\"#ffe6a0\"/></svg>"});
+  WEAR_ITEMS.outfit.push(...["astronaut", "diving", "wizard", "detective", "doctor", "firefighter", "dragon", "royal", "pajamas", "explorer"]);
+  Object.assign(WEAR_CN.outfit,{"astronaut": "月球漫步宇航服", "diving": "黄铜深潜服", "wizard": "紫晶魔法袍", "detective": "焦糖侦探风衣", "doctor": "治愈白大褂", "firefighter": "橙光消防服", "dragon": "小龙连体衣", "royal": "蔷薇王子礼服", "pajamas": "星云睡衣", "explorer": "森林探险马甲"});
+  Object.assign(OUTFIT_SVG,{"astronaut": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#e8f3fb\" stroke=\"#a9cbdc\" stroke-width=\"1.2\"/><rect x=\"13\" y=\"4\" width=\"14\" height=\"9\" rx=\"2\" fill=\"#486585\"/><circle cx=\"17\" cy=\"7\" r=\"1\" fill=\"#70e9c1\"/><path d=\"M21 7h3M16 10h8\" stroke=\"#e8f6ff\"/><path d=\"M6 5v7M34 5v7\" stroke=\"#80b2cd\" stroke-width=\"3\"/></svg>", "diving": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#d9ab6a\" stroke=\"#8c633e\" stroke-width=\"1.2\"/><path d=\"M12 2v12M28 2v12M11 8h18\" stroke=\"#77513b\" stroke-width=\"3\"/><circle cx=\"20\" cy=\"8\" r=\"4\" fill=\"#b9e7e3\" stroke=\"#fff1be\"/></svg>", "wizard": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#9376d3\" stroke=\"#493c86\" stroke-width=\"1.2\"/><path d=\"m10 1 10 10L30 1M20 10v8\" stroke=\"#f6d99c\" stroke-width=\"2\"/><path d=\"m8 10 1 2 2 1-2 1-1 2-1-2-2-1 2-1z\" fill=\"#ffe5a5\"/></svg>", "detective": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#c69b71\" stroke=\"#785f4b\" stroke-width=\"1.2\"/><path d=\"m11 0 9 10L29 0M20 10v8\" stroke=\"#f6dcaf\" stroke-width=\"3\"/><path d=\"M5 13h30\" stroke=\"#6e5746\" stroke-width=\"2\"/><rect x=\"18\" y=\"11\" width=\"5\" height=\"4\" stroke=\"#efc869\"/></svg>", "doctor": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#f1f5f9\" stroke=\"#aac4d0\" stroke-width=\"1.2\"/><path d=\"m12 1 8 7 8-7M20 8v10\" stroke=\"#8cb9cb\"/><path d=\"M29 6v6M26 9h6\" stroke=\"#f47888\" stroke-width=\"2\"/><path d=\"M10 3v7q3 4 6 0\" stroke=\"#546c83\" stroke-width=\"1.5\"/></svg>", "firefighter": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#df7847\" stroke=\"#a44e31\" stroke-width=\"1.2\"/><path d=\"M3 7h34M4 13h32\" stroke=\"#f5ec89\" stroke-width=\"3\"/><path d=\"M20 0v18\" stroke=\"#6d4b42\" stroke-width=\"2\"/></svg>", "dragon": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#71ba97\" stroke=\"#366b65\" stroke-width=\"1.2\"/><path d=\"M13 1h14v13q-7 6-14 0z\" fill=\"#e3e6b1\"/><path d=\"M16 6h8M16 10h8\" stroke=\"#a6b68a\"/><path d=\"m1 3-4-4v9M39 3l4-4v9\" fill=\"#83cba4\" stroke=\"#4e9d80\"/></svg>", "royal": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#cb7791\" stroke=\"#783e65\" stroke-width=\"1.2\"/><path d=\"M8 0q12 10 24 0\" stroke=\"#ffe1a0\" stroke-width=\"3\"/><path d=\"M20 7v10\" stroke=\"#f7d99a\"/><circle cx=\"20\" cy=\"10\" r=\"1.5\" fill=\"#fce7af\"/><path d=\"M5 7h6M29 7h6\" stroke=\"#ffe1a0\" stroke-width=\"2\"/></svg>", "pajamas": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#8d9bd0\" stroke=\"#555d97\" stroke-width=\"1.2\"/><path d=\"M20 0v17\" stroke=\"#d8e2fa\"/><path d=\"M7 5h5v5H7z\" fill=\"#d2d9ff\"/><path d=\"m29 4 1 2 3 1-3 1-1 2-1-2-2-1 2-1z\" fill=\"#ffe5ab\"/></svg>", "explorer": "<svg viewBox=\"-4 -1 48 20\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 1 12 0q8 5 16 0l7 1 5 6-4 4-2-3v9H6V8l-2 3-4-4z\" fill=\"#7fa997\" stroke=\"#456c63\" stroke-width=\"1.2\"/><path d=\"M15 0v17M25 0v17\" stroke=\"#e4cb96\" stroke-width=\"2\"/><rect x=\"5\" y=\"5\" width=\"7\" height=\"7\" rx=\"1\" fill=\"#c5ce9d\"/><rect x=\"28\" y=\"5\" width=\"7\" height=\"7\" rx=\"1\" fill=\"#c5ce9d\"/></svg>"});
+  WEAR_ITEMS.prop=['none']; WEAR_CN.prop={none:'不拿'}; const PROP_SVG={};
+  WEAR_ITEMS.prop.push(...["wand", "cane", "umbrella", "sword", "book", "balloon", "lantern", "brush", "mic", "telescope", "flower", "flag", "lollipop", "shield"]);
+  Object.assign(WEAR_CN.prop,{"wand": "星愿魔杖", "cane": "绅士拐杖", "umbrella": "晴雨小伞", "sword": "星银练习剑", "book": "漂浮魔法书", "balloon": "星星气球", "lantern": "月夜提灯", "brush": "彩虹画笔", "mic": "星光麦克风", "telescope": "迷你望远镜", "flower": "春日花束", "flag": "探索小旗", "lollipop": "旋纹棒棒糖", "shield": "守护星盾"});
+  Object.assign(PROP_SVG,{"wand": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M6 30 15 9\" stroke=\"#bba0e9\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"m16 1 2 4 4 1-3 3v5l-4-3-4 1 1-5-3-3 5-1z\" fill=\"#ffe58f\" stroke=\"#c9a4ed\"/></svg>", "cane": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M8 30V8q0-7 7-5q5 2 1 6\" stroke=\"#f4d38d\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M8 15v13\" stroke=\"#7e6393\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M6 31h4\" stroke=\"#e7c68c\" stroke-width=\"3\"/></svg>", "umbrella": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M1 13Q3-3 13 1q10 3 10 12l-5-2-6 2-5-2z\" fill=\"#b49be1\" stroke=\"#e9d6ff\"/><path d=\"M12 2v25q0 7-5 3\" stroke=\"#e8ce9f\" stroke-width=\"2\"/><path d=\"M12 2Q5 5 6 12M12 2q6 3 6 10\" stroke=\"#dac4f4\"/></svg>", "sword": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"m13 1 4 6-6 15-4-2 4-16z\" fill=\"#d6edff\" stroke=\"#829fba\"/><path d=\"m5 19 10 4M9 22l-3 8\" stroke=\"#edcd80\" stroke-width=\"3\" stroke-linecap=\"round\"/></svg>", "book": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M1 9q6-4 11 0q5-4 11 0v18q-6-4-11 0q-5-4-11 0z\" fill=\"#eadcf5\" stroke=\"#9f80c5\" stroke-width=\"2\"/><path d=\"M12 9v18M4 13l5 1M15 14l5-1M4 18l5 1M15 19l5-1\" stroke=\"#a590ba\"/></svg>", "balloon": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"m12 1 3 5 6 1-4 5 1 6-6-3-6 3 1-6-4-5 6-1z\" fill=\"#f2a9c4\" stroke=\"#ffe1ef\"/><path d=\"M12 16q-7 8 0 15\" stroke=\"#e2d2ee\"/></svg>", "lantern": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M7 9V6q5-7 10 0v3\" stroke=\"#edcf86\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><rect x=\"4\" y=\"10\" width=\"16\" height=\"19\" rx=\"4\" fill=\"#f4cd78\" stroke=\"#936a4b\" stroke-width=\"2\"/><path d=\"M8 11v17M16 11v17M4 14h16M4 25h16\" stroke=\"#b58b53\"/><ellipse cx=\"12\" cy=\"20\" rx=\"2\" ry=\"4\" fill=\"#fff7c3\"/></svg>", "brush": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 30 15 11\" stroke=\"#e5b684\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M12 13 19 15 22 3q-7-2-10 10\" fill=\"#b6a1e2\"/><path d=\"M17 5q3-5 5-3l-1 7z\" fill=\"#f5b2c7\"/></svg>", "mic": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M8 30 13 14\" stroke=\"#77869f\" stroke-width=\"5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><ellipse cx=\"15\" cy=\"9\" rx=\"6\" ry=\"8\" transform=\"rotate(20 15 9)\" fill=\"#c5dbe7\" stroke=\"#7e8fa4\"/><path d=\"m11 5 9 3M10 9l9 3\" stroke=\"#8b9fb7\"/></svg>", "telescope": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"m3 15 14-9 4 7-15 7z\" fill=\"#dcb771\" stroke=\"#8e7350\"/><path d=\"m16 5 6 10M3 14l4 8\" stroke=\"#f1d79b\" stroke-width=\"3\"/><path d=\"m12 19-6 12m6-12 6 12\" stroke=\"#aebed1\" stroke-width=\"2\"/></svg>", "flower": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 15 13 30 18 12\" stroke=\"#83bd9c\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"m5 19 8 11 7-11\" fill=\"#dfc8e8\" stroke=\"#f5e3ed\"/><g fill=\"#f2a0b4\" stroke=\"#ffdeba\"><circle cx=\"6\" cy=\"10\" r=\"5\"/><circle cx=\"16\" cy=\"7\" r=\"5\"/><circle cx=\"13\" cy=\"16\" r=\"5\"/></g><g fill=\"#ffe8a8\"><circle cx=\"6\" cy=\"10\" r=\"2\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"13\" cy=\"16\" r=\"2\"/></g></svg>", "flag": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M5 31V2\" stroke=\"#d8e5f0\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M6 3q7-4 16 0v12q-8-4-16 0z\" fill=\"#94b9e5\" stroke=\"#d2e6fd\"/><path d=\"m13 5 1 2 3 1-3 1-1 3-1-3-2-1 2-1z\" fill=\"#fff0b8\"/></svg>", "lollipop": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"M9 30 13 16\" stroke=\"#f4e5d1\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"14\" cy=\"10\" r=\"8\" fill=\"#f4c8dc\" stroke=\"#fff0e6\"/><path d=\"M13 3q-6 6 1 10q5 3 6-4M8 13q9 4 9-6\" stroke=\"#d784ac\" stroke-width=\"2\"/></svg>", "shield": "<svg viewBox=\"0 0 24 34\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\"><path d=\"m2 8 10-5 10 5v11q-3 9-10 12Q4 27 2 19z\" fill=\"#96bbdc\" stroke=\"#d9ecf4\" stroke-width=\"2\"/><path d=\"m12 10 2 4 4 1-3 3 1 4-4-2-4 2 1-4-3-3 4-1z\" fill=\"#f9dea0\"/></svg>"});
+
   const wearHtml = (kind, map) =>
     WEAR_ITEMS[kind]
       .filter((k) => k !== 'none')
@@ -1386,6 +1446,7 @@
   const EARS_HTML = wearHtml('ears', EARS_SVG);
   const NECK_HTML = wearHtml('neck', NECK_SVG);
   const OUTFIT_HTML = wearHtml('outfit', OUTFIT_SVG);
+  const PROP_HTML = wearHtml('prop', PROP_SVG);
 
   /* 机器人本体结构：衣橱的预览也复用它，省得两处各写一份 */
   /* 纸飞机：一张折过的纸，右下角带折痕 */
@@ -1412,6 +1473,7 @@
     '<span class="qc-bot-outfit">' + OUTFIT_HTML + '</span>' +
     '<span class="qc-bot-neck">' + NECK_HTML + '</span>' +
     '<span class="qc-bot-hat">' + HAT_HTML + '</span>' +
+    '<span class="qc-bot-prop">' + PROP_HTML + '</span>' +
     '<span class="qc-bot-web">' + WEB_SVG + '</span>' +
     '<span class="qc-bot-count"></span>' +
     '<span class="qc-bot-stamp"></span>' +
@@ -1453,8 +1515,8 @@
   const IDLE_MOODS = [
     { k: 'happy', ms: 1200, w: 0.22 },
     { k: 'wink', ms: 900, w: 0.12 },
-    { k: 'sad', ms: 1100, w: 0.1 },
-    { k: 'surprised', ms: 800, w: 0.08 }
+    { k: 'look', ms: 1400, w: 0.1 },
+    { k: 'stretch', ms: 1400, w: 0.08 }
   ];
 
   /* 表情退场的「尾巴」有多长：先把幅度收小、附属元素淡掉，再真正摘掉表情 */
@@ -1655,7 +1717,7 @@
     lastPtr = { x: e.clientX, y: e.clientY };
 
     // 在它面前快速左右扫鼠标 → 它会跟着扫到晕
-    if (el && !drag && !petting && el.dataset.state === 'idle' && !el.dataset.mood) {
+    if (el && !drag && !petting && el.dataset.state === 'idle' && !el.dataset.mood && !el.dataset.dragging && !el.dataset.performance && el.dataset.focus !== '1') {
       const b = el.getBoundingClientRect();
       const near = Math.hypot(e.clientX - (b.left + b.width / 2), e.clientY - (b.top + b.height / 2)) < FOLLOW_R * 1.4;
       if (near) feedSweep(e.clientX, Date.now());
@@ -1881,6 +1943,7 @@
   /* ---------- 蹦跶 ---------- */
   function hop() {
     if (!el || prefersReduced()) return;
+    if (el.dataset.hop) { delete el.dataset.hop; void el.offsetWidth; }
     el.dataset.hop = '1';
     if (hopTimer) clearTimeout(hopTimer);
     hopTimer = setTimeout(() => {
@@ -2136,7 +2199,7 @@
   function scheduleWander(delay) {
     if (wanderTimer) clearTimeout(wanderTimer);
     wanderTimer = null;
-    if (prefersReduced()) return;
+    if (prefersReduced() || Q.petDrag) return;
     wanderTimer = setTimeout(wander, delay != null ? delay : 12000 + Math.random() * 14000);
   }
 
@@ -2147,6 +2210,7 @@
 
   function wander() {
     wanderTimer = null;
+    if (Q.petDrag) return; // Desktop movement belongs to the native window host.
     if (!el || el.dataset.state !== 'idle' || drag || tracking) return wanderLater();
     if (el.dataset.mood === 'sleepy') return;   // 睡着了就老实待着
     if (el.dataset.mood) return wanderLater();  // 正在做表情，等它做完
@@ -2234,6 +2298,7 @@
 
   /* ---------- 悬停 ---------- */
   function onEnter() {
+    if (el && el.dataset.state === 'idle') startIdle();
     if (!el) return;
     cancelLook();
     if (el.dataset.state === 'idle' && !bubbleTimer) say(L('hover', '点我一键解题'), 0, false);
@@ -2262,12 +2327,13 @@
   }
 
   /* ---------- 待机小动作 ---------- */
+  let lastIdleMood = null;
   function pickMood() {
     const r = Math.random();
     let acc = 0;
     for (const m of IDLE_MOODS) {
       acc += m.w;
-      if (r < acc) return m;
+      if (r < acc) { if (m.k === lastIdleMood) return null; lastIdleMood = m.k; return m; }
     }
     return null;
   }
@@ -2276,24 +2342,24 @@
     stopIdle();
     if (prefersReduced()) return;
     idleTimer = setInterval(() => {
-      if (!el || el.dataset.state !== 'idle' || el.dataset.mood || drag || tracking) return;
+      if (!el || el.dataset.state !== 'idle' || el.dataset.mood || el.dataset.performance || el.dataset.dragging || el.dataset.focus === '1' || drag || tracking) return;
       const m = pickMood();
       if (m) setMood(m.k, m.ms);
     }, 5200);
     // 闲着没事，偷看一眼头顶的计时牌（像在等下班）
     peekTimer = setTimeout(() => {
       peekTimer = null;
-      if (!el || drag || el.dataset.state !== 'idle' || el.dataset.mood) return;
+      if (!el || drag || el.dataset.dragging || el.dataset.performance || el.dataset.focus === '1' || el.dataset.state !== 'idle' || el.dataset.mood) return;
       setMood('peek', 900);
     }, 30000);
     // 快睡着之前先打个哈欠，别「啪」一下就睡过去
     yawnTimer = setTimeout(() => {
       yawnTimer = null;
-      if (!el || drag || el.dataset.state !== 'idle' || el.dataset.mood) return;
+      if (!el || drag || el.dataset.dragging || el.dataset.performance || el.dataset.focus === '1' || el.dataset.state !== 'idle' || el.dataset.mood) return;
       setMood('yawn', 1500);
     }, 42000);
     sleepTimer = setTimeout(() => {
-      if (el && el.dataset.state === 'idle' && !el.dataset.mood) {
+      if (el && el.dataset.state === 'idle' && !el.dataset.mood && !el.dataset.dragging && !el.dataset.performance && el.dataset.focus !== '1') {
         setMood('sleepy', 0);
         // 睡了就别再惦记着到处蹦
         if (wanderTimer) { clearTimeout(wanderTimer); wanderTimer = null; }
@@ -2305,6 +2371,7 @@
   }
 
   function stopIdle() {
+    if (wanderTimer) { clearTimeout(wanderTimer); wanderTimer = null; }
     if (idleTimer) { clearInterval(idleTimer); idleTimer = null; }
     if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = null; }
     if (yawnTimer) { clearTimeout(yawnTimer); yawnTimer = null; }
@@ -2314,6 +2381,7 @@
   /* ---------- 表情 ---------- */
   /* 立刻摘掉（切到工作状态时用，别让旧表情的尾巴拖住动画） */
   function clearMoodNow() {
+    if (moodTimer) { clearTimeout(moodTimer); moodTimer = null; }
     if (tailTimer) { clearTimeout(tailTimer); tailTimer = null; }
     if (!el) return;
     delete el.dataset.mood;
@@ -2346,6 +2414,7 @@
     if (moodTimer) { clearTimeout(moodTimer); moodTimer = null; }
     if (tailTimer) { clearTimeout(tailTimer); tailTimer = null; }
     delete el.dataset.moodOut;
+    if (el.dataset.mood === name) { delete el.dataset.mood; void el.offsetWidth; }
     el.dataset.mood = name;
     if (ms) {
       moodTimer = setTimeout(() => {
@@ -2363,6 +2432,7 @@
   function playFx(name, ms) {
     if (!el || !name || prefersReduced()) return;
     if (fxTimer) clearTimeout(fxTimer);
+    if (el.dataset.fx === name) { delete el.dataset.fx; void el.offsetWidth; }
     el.dataset.fx = name;
     fxTimer = setTimeout(() => {
       fxTimer = null;
@@ -2382,6 +2452,7 @@
   let flyTimer = null;
   function flyOut() {
     if (!el || prefersReduced()) return;
+    if (el.dataset.fly) { delete el.dataset.fly; void el.offsetWidth; }
     el.dataset.fly = '1';
     if (flyTimer) clearTimeout(flyTimer);
     flyTimer = setTimeout(() => {
@@ -2740,6 +2811,7 @@
     t.dataset.ears = w.ears;
     t.dataset.neck = w.neck;
     t.dataset.outfit = w.outfit;
+    t.dataset.prop = w.prop;
   }
 
   function setWear(w, opts) {
@@ -2749,7 +2821,7 @@
     // 换帽子才播「扶帽」，只换耳朵就抖个耳朵
     if (before.hat !== Q.S.botWear.hat) playFx('wear', 760);
     else if (before.ears !== Q.S.botWear.ears) playFx('earflick', 520);
-    else if (before.neck !== Q.S.botWear.neck || before.outfit !== Q.S.botWear.outfit) playFx('wear', 760);
+    else if (before.neck !== Q.S.botWear.neck || before.outfit !== Q.S.botWear.outfit || before.prop !== Q.S.botWear.prop) playFx('wear', 760);
     if (!opts || opts.save !== false) {
       try { chrome.storage.sync.set({ botWear: Q.S.botWear }); } catch (e) {}
     }
@@ -2766,7 +2838,8 @@
       hat: pick(WEAR_ITEMS.hat.slice(1)),
       ears: pick(WEAR_ITEMS.ears),
       neck: pick(WEAR_ITEMS.neck),
-      outfit: pick(WEAR_ITEMS.outfit)
+      outfit: pick(WEAR_ITEMS.outfit),
+      prop: pick(WEAR_ITEMS.prop)
     };
   }
 

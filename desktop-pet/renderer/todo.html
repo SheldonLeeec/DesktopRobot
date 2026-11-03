@@ -138,6 +138,7 @@
   }
   .err.on { display: block; }
 </style>
+<link rel="stylesheet" href="./theme.css" />
 </head>
 <body>
   <div class="wrap">
@@ -152,9 +153,9 @@
         <form class="add" data-task-form>
           <input class="ipt" data-task-title maxlength="40" placeholder="今天要做点什么…" autocomplete="off" />
           <select class="sel" data-task-cat></select>
-          <button class="btn" type="submit" title="添加待办">＋</button>
+          <button class="btn" type="submit" title="添加待办">添加</button>
         </form>
-        <p class="hint">今天写的都算今天；没做完的会留到明天，标一句「昨天留下的」。</p>
+        <p class="hint">完成后勾选；未完成的任务会自动保留到明天。</p>
         <ul class="list" data-task-list></ul>
         <details class="done-box" data-done-box>
           <summary>已完成 <span data-done-count>0</span></summary>
@@ -163,10 +164,10 @@
       </section>
 
       <section class="sec">
-        <div class="sec-hd"><b>提醒</b><span class="cnt" data-remind-count></span></div>
+        <div class="sec-hd"><b>定时提醒</b><span class="cnt" data-remind-count></span></div>
         <form class="add" data-remind-form>
-          <input class="ipt" data-remind-title maxlength="40" placeholder="提醒我…（如 交报告）" autocomplete="off" />
-          <button class="btn" type="submit" title="添加提醒">＋</button>
+          <input class="ipt" data-remind-title maxlength="40" placeholder="要提醒什么？例如：交报告" autocomplete="off" />
+          <button class="btn" type="submit" title="添加提醒">添加</button>
         </form>
         <div class="row2">
           <span class="mini">时间</span>

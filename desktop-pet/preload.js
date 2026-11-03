@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   outfitBounds: (wear) => ipcRenderer.send('pet:outfitBounds', wear),
   openWardrobe: () => ipcRenderer.send('wardrobe:open'),
   closeWardrobe: () => ipcRenderer.send('wardrobe:close'),
+  perform: (id) => ipcRenderer.send('wardrobe:perform', id),
   wardrobeChanged: (data) => ipcRenderer.send('wardrobe:changed', data),
   onWardrobeChanged: (cb) => ipcRenderer.on('wardrobe:changed', (_e, data) => cb(data)),
   openPomo: () => ipcRenderer.send('pomo:open'),

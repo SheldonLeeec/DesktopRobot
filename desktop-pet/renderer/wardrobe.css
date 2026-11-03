@@ -4,7 +4,7 @@
 button,input {font:inherit;}
 button {cursor:pointer;color:inherit;border:1px solid #a5b5e12e;background:#ffffff08;border-radius:10px;transition:background .15s,border-color .15s;}
 button:hover {background:#9daffa22;border-color:#a9baff66;}
-button:focus-visible,input:focus-visible {outline:2px solid #b9c7ff;outline-offset:2px;}
+button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid #b9c7ff;outline-offset:2px;}
 button:disabled {opacity:.35;cursor:default;}
 header {display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid #a4b4e31a;-webkit-app-region:drag;flex-shrink:0;}
 header button {-webkit-app-region:no-drag;}
@@ -16,7 +16,7 @@ main {display:grid;grid-template-columns:245px 1fr;flex:1;min-height:0;}
 aside {border-right:1px solid #a4b4e31a;padding:18px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#65739455 transparent;}
 .stage {position:relative;height:220px;border:1px solid #a9bbf31e;border-radius:17px;background:radial-gradient(ellipse at 50% 60%,#7288cb26,transparent 65%),linear-gradient(155deg,#ffffff05,#ffffff00);overflow:hidden;display:flex;align-items:center;justify-content:center;}
 .stage-label {position:absolute;top:15px;left:15px;font-size:9px;letter-spacing:2px;color:#93a5cc;}
-.hero {position:relative;z-index:1;transform:translateY(-18px);}
+.hero {position:relative;z-index:1;transform:translateY(-28px);}
 .pedestal {position:absolute;bottom:48px;left:25%;width:50%;height:18px;border:1px solid #becdff21;border-radius:50%;background:#788fc914;box-shadow:0 6px 20px #11182d;}
 .stage-caption {position:absolute;bottom:14px;font-size:10px;color:#9cafd3;letter-spacing:2px;}
 .outfit-summary {min-height:36px;line-height:1.7;text-align:center;font-size:11px;color:#b5c3df;margin:12px 0 8px;}
@@ -49,14 +49,22 @@ footer {display:flex;align-items:center;justify-content:space-between;padding:12
 /* All previews use the same robot geometry and layering as the live pet. */
 .qc-bot.mannequin {position:relative;inset:auto;right:auto;bottom:auto;z-index:auto;flex-shrink:0;pointer-events:none;cursor:default;transform:scale(1.25);}
 .qc-bot.mannequin.hero-bot {transform:scale(2.8);}
-.mannequin * {animation:none !important;transition:none !important;}
+.mannequin:not(.hero-bot) * {animation:none !important;transition:none !important;}
+.hero-bot:not([data-performance]) * {animation:none !important;}
 .mannequin .qc-bot-head {box-sizing:content-box;}
 .mannequin .qc-bot-body {box-sizing:content-box;}
 .mannequin .qc-bot-bubble,.mannequin .qc-pomo,.mannequin .qc-bot-web,.mannequin .qc-bot-zzz {display:none !important;}
-.hero.changing {animation:dress-reveal .55s cubic-bezier(.22,.8,.3,1);}
-@keyframes dress-reveal {0%{transform:translateY(-18px) scale(.88) rotate(-5deg);opacity:.6}60%{transform:translateY(-24px) scale(1.05) rotate(3deg)}100%{transform:translateY(-18px)}}
+.hero.changing {animation:dress-reveal .24s ease-out;}
+@keyframes dress-reveal {from{opacity:.45}to{opacity:1}}
 @media(max-width:650px) {main{grid-template-columns:190px 1fr}aside,.collection{padding:12px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stage{height:190px}.qc-bot.mannequin.hero-bot{transform:scale(2.3)}header{padding:14px 16px}.tools button{padding:7px;font-size:9px}}
 @media(prefers-reduced-motion:reduce) {.hero.changing{animation:none}button{transition:none}}
 .search {flex-shrink:0;width:100%;min-width:0;padding:9px 11px;margin:0 0 12px;border-radius:10px;border:1px solid #a5b5e12e;background:#10182c66;color:#e3ecff;font-size:11px;outline:none;}
 .search::placeholder {color:#8194b7;}
 .search:focus {border-color:#a7b7ff;box-shadow:0 0 0 2px #a7b7ff12;}
+
+.performance-controls {display:flex;gap:6px;margin-top:12px;align-items:center;}
+.action-picker {min-width:0;flex:1;width:100%;color:#dce7ff;background:#202c43;border:1px solid #9baee33d;border-radius:9px;padding:8px 5px;font:inherit;font-size:11px;}
+.performance-controls button {flex-shrink:0;padding:9px 8px;background:#8a9fe826;color:#dce6ff;border-color:#9caff65e;font-size:11px;}
+.action-hint {font-size:10px;color:#a8b9dc;margin:7px 0 2px;}
+.collection nav {flex-wrap:wrap;gap:5px;}
+.hero-bot .qc-stage-particles {display:block;}

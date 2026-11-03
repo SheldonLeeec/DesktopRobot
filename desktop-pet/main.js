@@ -123,8 +123,9 @@ function clampToScreen(x, y) {
 // 配饰露在头顶/下巴外的部分也要留在屏幕内；未穿戴时不增加空白边界。
 ipcMain.on('pet:outfitBounds', (e, wear={}) => {
   if (!win || e.sender !== win.webContents) return;
-  const topExtra = wear.hat === 'party' ? 4 : (wear.hat === 'witch' || wear.ears === 'bunny') ? 2 : 0;
-  const bottomExtra = (wear.neck && wear.neck !== 'none') || (wear.outfit && wear.outfit !== 'none') ? 7 : 0;
+  const {top:topExtra,bottom:bottomExtra,right:rightExtra} = require('./wardrobe-bounds').wearInsets(wear);
+  PET_BOX.left = Math.round(CSS_BOT_X * ZOOM);
+  PET_BOX.right = Math.round((CSS_BOT_X + CSS_BOT_W + rightExtra) * ZOOM);
   PET_BOX.top = Math.round((CSS_BOT_Y - topExtra) * ZOOM);
   PET_BOX.bottom = Math.round((CSS_BOT_Y + CSS_BOT_H + bottomExtra) * ZOOM);
   const b = win.getBounds(), p = clampToScreen(b.x, b.y);
@@ -327,9 +328,7 @@ function menuTemplate(forTray) {
     { label: statusLine(), enabled: false },
     { label: bridge.connected ? '浏览器已连接' : '浏览器未连接 · 装好扩展会自动连上', enabled: false },
     { type: 'separator' },
-    { label: '⚡  让浏览器答题' + (hk ? '    ' + hk : ''), enabled: bridge.connected, click: () => send({ type: 'solve' }) },
-    { label: '📋  打开答题面板', enabled: bridge.connected, click: () => bridge.send('panel-open') },
-    { label: '⏱  番茄钟面板', accelerator: 'Ctrl+Alt+P', click: openPomo },
+    { label: '⏱  开始专注 / 番茄钟', accelerator: 'Ctrl+Alt+P', click: openPomo },
     { label: '☑  待办与提醒', accelerator: 'Ctrl+Alt+T', click: openTodo },
     ...(focusEngine?.data.current
       ? [{
@@ -342,8 +341,13 @@ function menuTemplate(forTray) {
         }]
       : []),
     { type: 'separator' },
-    { label: '🎨  装扮…', click: () => send({ type: 'wardrobe' }) },
-    { label: '⌖  回到右下角', click: recenter }
+    { label: '浏览器助手', submenu: [
+    { label: '⚡  让浏览器答题' + (hk ? '    ' + hk : ''), enabled: bridge.connected, click: () => send({ type: 'solve' }) },
+    { label: '📋  打开答题面板', enabled: bridge.connected, click: () => bridge.send('panel-open') },
+    ] },
+    { label: '✨  表演一下', click: () => send({ type: 'perform' }) },
+    { label: '🎨  衣橱与换装', click: () => send({ type: 'wardrobe' }) },
+    { label: '⌖  找回桌宠（移到右下角）', click: recenter }
   ];
 
   // 快速开始和显隐只放在托盘：菜单短一点，少点误触
@@ -749,6 +753,7 @@ function openWardrobe() {
 }
 ipcMain.on('wardrobe:open',openWardrobe);
 ipcMain.on('wardrobe:close',e=>{if(wardrobeWin && e.sender===wardrobeWin.webContents)wardrobeWin.close();});
+ipcMain.on('wardrobe:perform',(e,id)=>{if(wardrobeWin && e.sender===wardrobeWin.webContents && win && typeof id==='string' && id.length<30)win.webContents.send('pet:cmd',{type:'perform',id});});
 ipcMain.on('wardrobe:changed',(e,data)=>{if(wardrobeWin && e.sender===wardrobeWin.webContents && win)win.webContents.send('wardrobe:changed',data);});
 
 /* ---------------- 番茄钟窗口 ---------------- */

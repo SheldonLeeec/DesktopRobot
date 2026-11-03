@@ -119,6 +119,10 @@
     if (api && api.onCmd) {
       api.onCmd(function (cmd) {
         if (!cmd) return;
+        if (cmd.type === 'perform') {
+          if (!Q.motion.perform(cmd.id)) Q.mascot.say('等我忙完，再给你表演。',2400,false);
+          return;
+        }
         if (cmd.type === 'solve') {
           runBrowserSolve();
           return;
@@ -159,6 +163,7 @@
           return;
         }
         if (cmd.type === 'prepWalk') {
+          Q.motion?.cancel(Q.mascot.getEl());
           // 走过去之前把面板收起来，不然它会压着便签
           if (Q.chatPanel && Q.chatPanel.isOpen && Q.chatPanel.isOpen()) Q.chatPanel.close();
           if (Q.wardrobePanel && Q.wardrobePanel.isOpen && Q.wardrobePanel.isOpen()) Q.wardrobePanel.close();
@@ -662,6 +667,8 @@
   let lastDressLine = 0;
   function syncOutfit(data, feedback) {
     if (!data) return;
+    const changed = (data.wear && JSON.stringify(data.wear)!==JSON.stringify(Q.mascot.getWear())) || (data.skin && data.skin!==Q.mascot.getEl()?.dataset.skin);
+    if(changed) Q.motion?.cancel(Q.mascot.getEl());
     if (data.wear) Q.mascot.setWear(data.wear, {save:false});
     if (data.skin) Q.mascot.setSkin(data.skin);
     api?.outfitBounds?.(Q.mascot.getWear());
@@ -678,11 +685,13 @@
         leaf: ['今天也要长高一点点。','头上发芽，心情开花。'],
         captain: ['航向已定，陪你出发。','新的旅程，新的好心情。']
       }[data.wear?.hat] || lines;
-      Q.mascot.say(themed[Math.floor(Math.random()*themed.length)],3500,false);
-      Q.mascot.playFx('wear',760);
+      if (!Q.motion?.perform()) {
+        if(Q.mascot.getState()==='idle' && Q.mascot.getEl().dataset.focus!=='1')Q.mascot.say(themed[Math.floor(Math.random()*themed.length)],3500,false);
+      }
     }
   }
   api?.outfitBounds?.(Q.mascot.getWear());
+  Q.motion?.start();
   if (api?.onWardrobeChanged) api.onWardrobeChanged(data=>syncOutfit(data,true));
   window.addEventListener('storage', e=>{
     if(e.key!=='qc.pet.store')return;
