@@ -142,12 +142,10 @@ function send(cmd) {
   if (win && !win.isDestroyed()) win.webContents.send('pet:cmd', cmd);
 }
 
-function pomoSubmenu() {
+function quickPomoSubmenu() {
   return {
-    label: '番茄钟',
+    label: '快速开始',
     submenu: [
-      { label: '打开番茄钟面板…', click: openPomo },
-      { type: 'separator' },
       { label: '专注 25 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 25 }) },
       { label: '专注 45 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 45 }) },
       { label: '专注 60 分钟', click: () => send({ type: 'pomo', action: 'focus', min: 60 }) },
@@ -162,14 +160,14 @@ function pomoSubmenu() {
 
 function menuTemplate(forTray) {
   const items = [
-    pomoSubmenu(),
-    { type: 'separator' },
+    { label: '番茄钟面板', click: openPomo },
     { label: '回到右下角', click: recenter }
   ];
 
-  // 「显示 / 隐藏」只放在托盘：放在机器人自己的右键菜单里，
-  // 和「回到右下角」只差一格，点错就整只消失，而且 skipTaskbar 之后很难找回来
+  // 快速开始和显隐只放在托盘：菜单短一点，少点误触
   if (forTray) {
+    items.push({ type: 'separator' });
+    items.push(quickPomoSubmenu());
     items.push({ type: 'separator' });
     items.push({ label: '显示 / 隐藏', click: toggleWin });
   }
@@ -204,10 +202,23 @@ function toggleWin() {
 function recenter() {
   if (!win) return;
   const p = defaultPos();
-  win.setPosition(p.x, p.y);
+  win.setBounds({ x: p.x, y: p.y, width: WIN_W, height: WIN_H });
   state = p;
   writeState();
-  win.showInactive();
+
+  if (!win.isVisible()) win.show();
+
+  // 菜单关闭时系统会重排 z 序，alwaysOnTop 有时不生效，
+  // 表现就是「位置对了但看不见」——等菜单收完再提一次层级
+  win.setAlwaysOnTop(true);
+  win.moveTop();
+  if (win.webContents) win.webContents.invalidate();   // 透明窗口移动后偶尔不重绘
+  setTimeout(() => {
+    if (!win || win.isDestroyed()) return;
+    win.setAlwaysOnTop(true);
+    win.moveTop();
+    if (win.webContents) win.webContents.invalidate();
+  }, 80);
 }
 
 function createTray() {
@@ -398,21 +409,28 @@ if (!gotLock) {
       }, 500);
     }
 
-    // 调试用：PET_RECENTER=1 时先藏起来再回右下角，验证不会跑出屏幕
+    // 调试用：PET_RECENTER=1 时回右下角，并打印机器人真实的 DOM 坐标
     if (process.env.PET_RECENTER) {
-      setTimeout(() => {
-        win.hide();
+      setTimeout(async () => {
         recenter();
+        await new Promise((r) => setTimeout(r, 400));
         const b = win.getBounds();
-        const a = screen.getPrimaryDisplay().workArea;
+        let dom = '{}';
+        try {
+          dom = await win.webContents.executeJavaScript(
+            "(function(){var h=document.getElementById('qc-pet-host');" +
+            "if(!h||!h.shadowRoot)return '{}';" +
+            "var e=h.shadowRoot.querySelector('.qc-bot');if(!e)return '{}';" +
+            "var r=e.getBoundingClientRect();" +
+            "return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height,iw:innerWidth,ih:innerHeight,dpr:devicePixelRatio});})()"
+          );
+        } catch (e) {}
         console.log('RECENTER_TEST=' + JSON.stringify({
           bounds: b,
-          visible: win.isVisible(),
-          workArea: a,
-          petRight: b.x + PET_BOX.right,
-          petBottom: b.y + PET_BOX.bottom
+          dom: JSON.parse(dom),
+          workArea: screen.getPrimaryDisplay().workArea
         }));
-        setTimeout(() => app.quit(), 500);
+        setTimeout(() => app.quit(), 300);
       }, 900);
     }
 

@@ -37,7 +37,11 @@
 
   /* ---------------- 右键菜单交给主进程 ---------------- */
   Q.menu = {
-    open: function () { if (api) api.ctxmenu(); }
+    open: function () {
+      // 原生菜单不会触发页面里的「探头看菜单」，这里手动补一下
+      if (Q.mascot.peekMenu) Q.mascot.peekMenu(true);
+      if (api) api.ctxmenu();
+    }
   };
 
   /* 单击：让它说句话，别点了没反应 */
