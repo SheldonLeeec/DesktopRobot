@@ -42,13 +42,15 @@
   .hd .x:hover { color: #e8eaef; }
   .body { flex: 1 1 auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
   label { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: #9aa3b4; }
-  input {
+  input, select {
     background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
     border-radius: 8px; padding: 8px 10px; color: #e8eaef;
     font-family: inherit; font-size: 12.5px; outline: none;
     -webkit-user-select: text; user-select: text;
   }
-  input:focus { border-color: rgba(110,160,255,.55); }
+  select { padding: 7px 8px; cursor: pointer; }
+  select option { background: #1b2233; color: #e8eaef; }
+  input:focus, select:focus { border-color: rgba(110,160,255,.55); }
   .row { display: flex; gap: 10px; }
   .row label { flex: 1 1 0; }
   .tip { font-size: 11px; color: #6f7787; line-height: 1.6; }
@@ -99,8 +101,31 @@
         <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
       </label>
 
+      <div class="row">
+        <label>
+          闲聊频率
+          <select id="chatLevel">
+            <option value="0">安静，不主动说话</option>
+            <option value="1">少（2 分钟一句）</option>
+            <option value="2">正常（45 秒一句）</option>
+            <option value="3">多（18 秒一句）</option>
+          </select>
+        </label>
+        <label>
+          切换软件时
+          <select id="appLevel">
+            <option value="0">不说</option>
+            <option value="1">少（3 分钟一次）</option>
+            <option value="2">正常（1 分钟一次）</option>
+            <option value="3">多（12 秒一次）</option>
+          </select>
+        </label>
+      </div>
+
       <div class="tip">
-        密钥保存在本机，仅用于请求你填写的模型服务。聊天内容会发送给该服务。<br />温度越低，回答越稳定。按 Ctrl + Enter 保存，Esc 关闭。
+        密钥保存在本机，仅用于请求你填写的模型服务。聊天内容会发送给该服务。<br />
+        温度越低，回答越稳定。按 Ctrl + Enter 保存，Esc 关闭。<br />
+        专注计时期间它会临时安静（可在番茄钟的「节奏设置」里关掉），结束后自动恢复。
       </div>
     </div>
 

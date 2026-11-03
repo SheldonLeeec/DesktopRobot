@@ -10,7 +10,8 @@
   const S = Q.S;
 
   const LAST_KEY = 'qcChatCount';
-  const GAP = { 1: 120000, 2: 45000 };   // 少 / 正常 两档的基础间隔
+  /* 闲聊间隔：1 少 / 2 正常 / 3 多（0 是安静，不说话） */
+  const GAP = { 1: 120000, 2: 45000, 3: 18000 };
   const FIRST_AT = [12000, 26000];       // 刚打开页面先安静一会儿
 
   const BUCKET = {
@@ -26,17 +27,18 @@
   let count = 0;
   let timer = null;
 
-  /* 换软件时才说一句：全局 90 秒一次，同一个软件 12 分钟不重复。
-     Alt+Tab 来回切不会变成复读机。 */
-  const APP_GAP = 90000;
-  const APP_SAME_GAP = 12 * 60000;
+  /* 换软件时说一句：间隔按「切换软件」这一档走
+     0 不说 / 1 少 / 2 正常 / 3 多（默认） */
+  const APP_GAP_BY = { 0: Infinity, 1: 180000, 2: 60000, 3: 12000 };
+  const APP_SAME_BY = { 0: Infinity, 1: 30 * 60000, 2: 8 * 60000, 3: 90000 };
+  let appLevel = 3;
   let lastAppAt = 0;
   let lastAppKey = '';
   const appAt = {};
 
   function level() {
     const v = Number(S.chatLevel);
-    return v === 0 || v === 1 || v === 2 ? v : 2;
+    return v === 0 || v === 1 || v === 2 || v === 3 ? v : 2;
   }
 
   function pick(name, fb) {
@@ -60,7 +62,8 @@
     return b.dataset.show !== '1';
   }
 
-  function canSpeak() {
+  function canSpeak(opts) {
+    const ignoreMood = !!(opts && opts.ignoreMood);
     if (level() === 0) return false;
     if (document.visibilityState !== 'visible') return false;
     if (Q.isBusy && Q.isBusy()) return false;
@@ -68,10 +71,15 @@
     const bot = Q.mascot;
     if (!bot || bot.getState() !== 'idle') return false;
     const el = bot.getEl && bot.getEl();
-    if (!el || el.dataset.mood || el.dataset.busy === '1') return false;
+    if (!el || el.dataset.busy === '1') return false;
+    // 待机时会随机换表情（happy/wink…），那些不该挡住说话；
+    // 只有「正在被摸 / 较劲 / 晕」这类交互表情才让路
+    if (!ignoreMood && el.dataset.mood) return false;
     if (!bubbleFree()) return false;
     return true;
   }
+
+  const BUSY_MOODS = ['pet', 'strain', 'dizzy', 'daze'];
 
   function schedule() {
     const base = GAP[level()] || GAP[2];
@@ -126,12 +134,8 @@
      池名和 81-lines.js / app-watch.js 的 key 一一对应，加软件不用改这里。 */
   function appSay(key) {
     if (!key) return '';
-    if (level() === 0) return '';
-    if (!canSpeak()) return '';
-
-    const now = Date.now();
-    if (now - lastAppAt < APP_GAP) return '';
-    if (appAt[key] && now - appAt[key] < APP_SAME_GAP) return '';
+    const why = appWhy(key);
+    if (why !== 'ok') return '';
 
     const pool = 'app' + String(key).charAt(0).toUpperCase() + String(key).slice(1);
     // 每句话可以自带表情；没配就用池的默认表情
@@ -142,18 +146,48 @@
 
     if (got.mood && Q.mascot && Q.mascot.setMood) Q.mascot.setMood(got.mood, 2400);
 
-    lastAppAt = now;
+    lastAppAt = Date.now();
     lastAppKey = key;
-    appAt[key] = now;
+    appAt[key] = lastAppAt;
     speak(got.text, 5600);
     schedule();   // 刚说过，把下一句闲聊往后推
     return got.text;
+  }
+
+  /* 为什么没说：给设置页的「试试看」和排查用 */
+  function appWhy(key) {
+    if (level() === 0) return 'chat-off';
+    if (appLevel === 0) return 'app-off';
+
+    const el = Q.mascot && Q.mascot.getEl && Q.mascot.getEl();
+    const m = el && el.dataset.mood;
+    if (m && BUSY_MOODS.indexOf(m) >= 0) return 'busy-mood';
+
+    if (!canSpeak({ ignoreMood: true })) {
+      if (Q.isBusy && Q.isBusy()) return 'panel-open';
+      if (!bubbleFree()) return 'bubble-busy';
+      return 'not-idle';
+    }
+    const now = Date.now();
+    const gap = APP_GAP_BY[appLevel] || APP_GAP_BY[2];
+    if (now - lastAppAt < gap) return 'gap';
+    const same = APP_SAME_BY[appLevel] || APP_SAME_BY[2];
+    if (appAt[key] && now - appAt[key] < same) return 'same-app';
+    return 'ok';
+  }
+
+  function setAppLevel(n) {
+    const v = Number(n);
+    appLevel = v === 0 || v === 1 || v === 2 || v === 3 ? v : 3;
   }
 
   Q.chat = {
     init,
     tick,
     appSay,
+    appWhy,
+    setAppLevel,
+    appLevel: () => appLevel,
     level,
     gap: GAP,
     lastApp: () => lastAppKey

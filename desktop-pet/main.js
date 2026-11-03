@@ -406,7 +406,9 @@ const DEFAULT_CONFIG = {
   baseUrl: 'https://api.deepseek.com/v1',
   model: 'deepseek-chat',
   apiKey: '',
-  temperature: 0.7
+  temperature: 0.7,
+  chatLevel: 3,   // 闲聊：0 安静 / 1 少 / 2 正常 / 3 多
+  appLevel: 3     // 切换软件：0 不说 / 1 少 / 2 正常 / 3 多
 };
 
 const configFile = () => path.join(app.getPath('userData'), 'config.json');
@@ -509,7 +511,19 @@ ipcMain.handle('chat:send', async (e, messages) => {
 });
 
 ipcMain.handle('settings:get', () => loadConfig());
-ipcMain.handle('settings:save', (e, cfg) => ({ ok: saveConfig(Object.assign({}, DEFAULT_CONFIG, cfg || {})) }));
+ipcMain.handle('settings:save', (e, cfg) => {
+  const next = Object.assign({}, DEFAULT_CONFIG, cfg || {});
+  const ok = saveConfig(next);
+  // 说话频率改完立刻生效，不用重启桌宠
+  if (ok && win && !win.isDestroyed()) {
+    win.webContents.send('pet:cmd', {
+      type: 'chatCfg',
+      chatLevel: next.chatLevel,
+      appLevel: next.appLevel
+    });
+  }
+  return { ok };
+});
 
 /* ---------------- 设置窗口 ---------------- */
 
@@ -524,7 +538,7 @@ function openSettings() {
 
   settingsWin = new BrowserWindow({
     width: 480,
-    height: 470,
+    height: 560,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -1508,6 +1522,26 @@ if (!gotLock) {
           }, 1200);
         });
       }, 500);
+    }
+
+    // 调试用：APP_TEST=1 每 13 秒推一个「换了软件」，打印没说时的原因
+    if (process.env.APP_TEST) {
+      const keys = ['music', 'ai', 'game', 'note'];
+      let i = 0;
+      setTimeout(() => {
+        const t = setInterval(async () => {
+          const k = keys[i % keys.length];
+          i++;
+          try {
+            const why = await win.webContents.executeJavaScript(
+              "window.__QC.chat.appWhy('" + k + "')"
+            );
+            console.log('APP_WHY=' + k + ':' + why);
+            win.webContents.send('pet:app', { key: k, name: k });
+          } catch (e) {}
+          if (i >= keys.length) clearInterval(t);
+        }, 13000);
+      }, 6000);
     }
 
     // 调试用：BADGE_TEST=1 验证「点计时牌只开番茄钟，不会顺手弹出聊天面板」

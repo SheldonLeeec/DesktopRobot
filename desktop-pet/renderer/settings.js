@@ -10,6 +10,8 @@
     $('model').value = cfg.model || '';
     $('apiKey').value = cfg.apiKey || '';
     $('temperature').value = cfg.temperature == null ? '0.7' : String(cfg.temperature);
+    $('chatLevel').value = String(cfg.chatLevel == null ? 2 : cfg.chatLevel);
+    $('appLevel').value = String(cfg.appLevel == null ? 3 : cfg.appLevel);
   }
 
   async function save() {
@@ -17,7 +19,9 @@
       baseUrl: $('baseUrl').value.trim() || 'https://api.deepseek.com/v1',
       model: $('model').value.trim() || 'deepseek-chat',
       apiKey: $('apiKey').value.trim(),
-      temperature: $('temperature').value.trim() === '' ? 0.7 : Number($('temperature').value)
+      temperature: $('temperature').value.trim() === '' ? 0.7 : Number($('temperature').value),
+      chatLevel: Number($('chatLevel').value),
+      appLevel: Number($('appLevel').value)
     };
     try {
       const url = new URL(cfg.baseUrl);

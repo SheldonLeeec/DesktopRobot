@@ -113,6 +113,10 @@
     if (api && api.onCmd) {
       api.onCmd(function (cmd) {
         if (!cmd) return;
+        if (cmd.type === 'chatCfg') {
+          applyChatCfg(cmd);
+          return;
+        }
         if (cmd.type === 'mood') {
           if (!Q.mascot) return;
           if (cmd.name) Q.mascot.setMood(cmd.name, cmd.ms || 0);
@@ -164,6 +168,14 @@
 
   /* ---------------- 闲聊 ---------------- */
   if (Q.chat) Q.chat.init();
+
+  /* 说话频率由设置页决定：启动读一次，改完主进程会推过来 */
+  function applyChatCfg(cfg) {
+    if (!cfg) return;
+    if (cfg.chatLevel != null) Q.S.chatLevel = Number(cfg.chatLevel);
+    if (cfg.appLevel != null && Q.chat && Q.chat.setAppLevel) Q.chat.setAppLevel(Number(cfg.appLevel));
+  }
+  if (api && api.getConfig) api.getConfig().then(applyChatCfg).catch(function () {});
 
   /* 前台换了软件：主进程推过来，这里只负责转给话术调度 */
   if (api && api.onApp) {
