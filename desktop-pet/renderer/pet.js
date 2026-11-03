@@ -443,11 +443,17 @@
         const conflict = Number(r.conflict) || 0;
 
         if (r.code) {
-          setBot('done');
-          sayClick('代码写进去了，点这里核对', 0);
+          setBot(r.filled ? 'done' : 'warn');
+          sayClick(
+            r.filled ? '代码写进去了，点这里核对' : '代码算好了，但没写进编辑器，点这里看',
+            0
+          );
         } else if (r.fromChain) {
           setBot('done');
           say('这页 ' + n + ' 题好了，接着翻', 3800);
+        } else if (r.failed) {
+          setBot('warn');
+          sayClick('已填 ' + n + '/' + (r.total || n) + '，' + r.failed + ' 题需手动', 0);
         } else if (r.filled) {
           setBot(conflict ? 'warn' : 'done');
           if (conflict && Q.mascot.setMood) Q.mascot.setMood('confused', 1900);
