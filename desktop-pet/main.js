@@ -626,23 +626,55 @@ function clampBox(x, y, w, h) {
   };
 }
 
-/* 便签落点：屏幕中间偏上，机器人站在便签左边 */
+/* 便签最终停在屏幕正中；机器人站在便签「朝外」的那一侧。
+   朝哪边由机器人现在偏左还是偏右决定：偏右就站右边，便签从左边被推出来 */
 function landSpot(seq) {
   const p = petRect();
   const d = screen.getDisplayNearestPoint({ x: Math.round(p.x + p.w / 2), y: Math.round(p.y + p.h / 2) });
   const a = d.workArea;
   const off = (seq % 3) * 26;
   let nx = Math.round(a.x + a.width / 2 - NOTE_W / 2) + off;
-  let ny = Math.round(a.y + a.height * 0.42 - NOTE_H / 2) + off;
+  let ny = Math.round(a.y + a.height / 2 - NOTE_H / 2) + off;
   const c = clampBox(nx, ny, NOTE_W, NOTE_H);
   nx = c.x;
   ny = c.y;
 
-  // 机器人站便签左边；屏幕窄的时候别把它顶出画面
-  const petX = Math.min(Math.max(nx - NOTE_GAP - p.w, a.x + 6), a.x + a.width - p.w - 6);
-  const petY = Math.min(Math.max(ny + Math.round(NOTE_H / 2 - p.h / 2), a.y + 6), a.y + a.height - p.h - 6);
+  const side = p.x + p.w / 2 > a.x + a.width / 2 ? 'left' : 'right';
+  const petX = side === 'left'
+    ? nx + NOTE_W + NOTE_GAP
+    : nx - NOTE_GAP - p.w;
+  const petY = ny + Math.round((NOTE_H - p.h) / 2);
 
-  return { noteX: nx, noteY: ny, petX, petY };
+  return { noteX: nx, noteY: ny, petX, petY, side };
+}
+
+/* 便签从哪条边抽出来：机器人离哪条边最近就用哪条，整张纸先藏在屏幕外 */
+function edgeSpot(p) {
+  const d = screen.getDisplayNearestPoint({ x: Math.round(p.x + p.w / 2), y: Math.round(p.y + p.h / 2) });
+  const a = d.workArea;
+  const dist = {
+    left: p.x - a.x,
+    right: a.x + a.width - (p.x + p.w),
+    top: p.y - a.y,
+    bottom: a.y + a.height - (p.y + p.h)
+  };
+  const edge = Object.keys(dist).reduce((m, k) => (dist[k] < dist[m] ? k : m), 'left');
+  const M = 14;   // 整张纸完全在屏幕外，抽的时候才会「露出来」
+  const cx = p.x + Math.round(p.w / 2 - NOTE_W / 2);
+  const cy = p.y + Math.round(p.h / 2 - NOTE_H / 2);
+
+  if (edge === 'right') return { x: a.x + a.width + M, y: cy };
+  if (edge === 'left') return { x: a.x - NOTE_W - M, y: cy };
+  if (edge === 'bottom') return { x: cx, y: a.y + a.height + M };
+  return { x: cx, y: a.y - NOTE_H - M };
+}
+
+/* 被拎在手里时的位置：始终贴在机器人的同一侧，间距恒定 */
+function heldSpot(p, side) {
+  return {
+    x: side === 'left' ? p.x - NOTE_W - NOTE_GAP : p.x + p.w + NOTE_GAP,
+    y: p.y + Math.round((p.h - NOTE_H) / 2)
+  };
 }
 
 function fmtClock(ts) {
@@ -761,14 +793,46 @@ function placeNoteNow(r) {
   });
 }
 
+/* 拖便签的整个过程可以被用户打断：拖便签 / 拖机器人都会置这个标记 */
+let ceremonyAbort = '';
+
+async function walkHome(from) {
+  if (!win || win.isDestroyed()) return;
+  const cur = petRect();
+  const dist = Math.hypot(cur.x - from.x, cur.y - from.y);
+  if (dist < 16) return;
+  const ms = Math.min(1200, Math.max(400, dist * 0.9));
+  await tween(ms, (q) => {
+    if (!win || win.isDestroyed() || followTimer) return;   // 用户抓住了它，让位
+    const e = easeInOut(q);
+    const lift = Math.abs(Math.sin(q * Math.PI * 2)) * 10;
+    win.setPosition(
+      Math.round(cur.x + (from.x - cur.x) * e - PET_BOX.left),
+      Math.round(cur.y + (from.y - cur.y) * e - lift - PET_BOX.top)
+    );
+  });
+  if (!followTimer) win.setPosition(from.x - PET_BOX.left, from.y - PET_BOX.top);
+}
+
+async function abortCeremony(note, to, home, why) {
+  // 用户抓着便签：别把纸抢回去；否则把它放到该在的位置
+  if (why !== 'note' && note && !note.isDestroyed()) {
+    note.setPosition(to.noteX, to.noteY);
+    note.setOpacity(1);
+  }
+  await walkHome(home);
+}
+
 async function runCeremony(r) {
   const p = petRect();
   const to = landSpot(noteSeq++);
   const note = await createNoteWin(r);
   if (!note || note.isDestroyed()) return;
 
-  note.setPosition(Math.round(p.x + NOTE_GAP), Math.round(p.y));
-  note.setOpacity(0);
+  // 便签先藏在屏幕外，第一拍才被抽进来
+  const start = edgeSpot(p);
+  note.setPosition(start.x, start.y);
+  note.setOpacity(1);
   note.showInactive();
 
   const hidden = !win || win.isDestroyed() || !win.isVisible();
@@ -782,50 +846,78 @@ async function runCeremony(r) {
     return;
   }
 
+  ceremonyAbort = '';
   send({ type: 'prepWalk' });
-  await waitMs(160);
+  await waitMs(120);
   send({ type: 'hop' });
 
-  const ms = Math.min(1500, Math.max(700, dist * 1.1));
+  /* ① 抽：从屏幕外滑到手里，顺便从头顶绕过去 */
+  const held = heldSpot(p, to.side);
+  await tween(280, (q) => {
+    if (ceremonyAbort) return;
+    const e = 1 - Math.pow(1 - q, 3);
+    if (note && !note.isDestroyed()) {
+      note.setPosition(
+        Math.round(start.x + (held.x - start.x) * e),
+        Math.round(start.y + (held.y - start.y) * e - Math.sin(q * Math.PI) * 26)
+      );
+    }
+  });
+  if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
+
+  /* ② 拖：一跳一跳去屏幕中心，便签钉在同一侧，间距不变 */
+  const hops = Math.max(2, Math.min(4, Math.round(dist / 220)));
+  const ms = Math.min(1600, Math.max(650, hops * 240));
+  let midLogged = false;
   await tween(ms, (q) => {
+    if (ceremonyAbort) return;
     const e = easeInOut(q);
-    const lift = Math.abs(Math.sin(q * Math.PI * 3)) * 15;
+    const lift = Math.abs(Math.sin(q * Math.PI * hops)) * 18;
     const px = p.x + (to.petX - p.x) * e;
     const py = p.y + (to.petY - p.y) * e - lift;
+
     if (win && !win.isDestroyed()) {
       win.setPosition(Math.round(px - PET_BOX.left), Math.round(py - PET_BOX.top));
     }
     if (note && !note.isDestroyed()) {
       note.setPosition(
-        Math.round(p.x + NOTE_GAP + (to.noteX - p.x - NOTE_GAP) * e),
-        Math.round(p.y + (to.noteY - p.y) * e - lift * 0.8)
+        Math.round(to.side === 'left' ? px - NOTE_W - NOTE_GAP : px + p.w + NOTE_GAP),
+        Math.round(py + (p.h - NOTE_H) / 2)
       );
     }
-  });
 
+    if (process.env.WALK_SHOT && !midLogged && q > 0.45) {
+      midLogged = true;
+      try {
+        console.log('WALK_MID=' + JSON.stringify({
+          win: win.getBounds(),
+          note: note.getBounds(),
+          side: to.side
+        }));
+        if (process.env.WALK_NOTE_SHOT) {
+          note.capturePage().then((img) => fs.writeFileSync(process.env.WALK_NOTE_SHOT, img.toPNG())).catch(() => {});
+        }
+      } catch (e) {}
+    }
+  });
+  if (ceremonyAbort) return abortCeremony(note, to, p, ceremonyAbort);
+
+  /* ③ 放：轻轻沉一下再摆正 */
   if (note && !note.isDestroyed()) {
-    note.setPosition(to.noteX, to.noteY);
-    note.setOpacity(1);
+    await tween(160, (q) => {
+      if (ceremonyAbort) return;
+      note.setPosition(to.noteX, Math.round(to.noteY + Math.sin(q * Math.PI) * 5));
+    });
+    if (!ceremonyAbort) note.setPosition(to.noteX, to.noteY);
   }
+
   send({ type: 'say', text: lineOf(r), ms: 7000 });
   send({ type: 'hop' });
 
-  await waitMs(1800);
+  await waitMs(1600);
 
-  // 自己走回去，便签留在原地；全程不写 pet-window.json
-  await tween(Math.round(ms * 0.85), (q) => {
-    const e = easeInOut(q);
-    const lift = Math.abs(Math.sin(q * Math.PI * 2)) * 10;
-    if (!win || win.isDestroyed()) return;
-    win.setPosition(
-      Math.round(to.petX + (p.x - to.petX) * e - 0 - PET_BOX.left),
-      Math.round(to.petY + (p.y - to.petY) * e - lift - PET_BOX.top)
-    );
-  });
-
-  if (win && !win.isDestroyed()) {
-    win.setPosition(p.x - PET_BOX.left, p.y - PET_BOX.top);
-  }
+  /* ④ 自己走回去，便签留在中心；全程不写 pet-window.json */
+  await walkHome(p);
 }
 
 const walkQueue = [];
@@ -934,8 +1026,11 @@ ipcMain.on('note:snooze', (e, _id, min) => {
 });
 
 ipcMain.on('note:dragStart', (e) => {
-  const w = BrowserWindow.fromWebContents(e.sender);
-  if (w && notes.get(noteIdOf(e.sender)) === w) startFollow(w);
+  const id = noteIdOf(e.sender);
+  const w = id ? notes.get(id) : null;
+  if (!w || w.isDestroyed()) return;
+  ceremonyAbort = 'note';               // 用户要自己挪这张纸，动画让位
+  startFollow(w);
 });
 
 ipcMain.on('note:dragEnd', () => stopFollow());
@@ -997,6 +1092,7 @@ function stopFollow() {
 
 ipcMain.on('pet:dragStart', (e) => {
   if (!win || e.sender !== win.webContents) return;
+  ceremonyAbort = 'pet';                 // 用户抢过机器人，别再自己跑
   if (cancelTimer) { clearTimeout(cancelTimer); cancelTimer = null; }
   startFollow(win);
 });
