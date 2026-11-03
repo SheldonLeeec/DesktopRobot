@@ -29,7 +29,10 @@
 
   // 扩展样式里是 right/bottom 定位，这里改成坐标定位
   const override = document.createElement('style');
-  override.textContent = '.qc-bot { right: auto !important; bottom: auto !important; }';
+  override.textContent =
+    '.qc-bot { right: auto !important; bottom: auto !important; }' +
+    // 窗口里机器人右边没有空间，气泡永远朝左，不跟着 placeBubble 翻边
+    '.qc-bot[data-bubble="right"] .qc-bot-bubble { left: auto !important; right: 54px !important; }';
   Q.S.shadow.appendChild(override);
 
   el.style.left = BOT_X + 'px';

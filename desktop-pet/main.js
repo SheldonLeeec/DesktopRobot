@@ -421,7 +421,17 @@ function startFollow(target) {
   followTimer = setInterval(() => {
     if (!followTarget || followOffset == null || followTarget.isDestroyed()) return;
     const q = screen.getCursorScreenPoint();
-    followTarget.setPosition(Math.round(q.x - followOffset.x), Math.round(q.y - followOffset.y));
+    const nx = Math.round(q.x - followOffset.x);
+    const ny = Math.round(q.y - followOffset.y);
+
+    // 桌宠：拖动过程中就夹住边界。
+    // 否则窗口会带着机器人一起跑到屏幕外，松手再被夹回来——看起来就是「弹」一下
+    if (followTarget === win) {
+      const p = clampToScreen(nx, ny);
+      followTarget.setPosition(p.x, p.y);
+    } else {
+      followTarget.setPosition(nx, ny);
+    }
   }, 8);
 }
 
@@ -560,6 +570,20 @@ if (!gotLock) {
           dom: JSON.parse(dom),
           workArea: screen.getPrimaryDisplay().workArea
         }));
+
+        // 顺带验一下右边到底会不会把气泡砍掉
+        try {
+          const info = await win.webContents.executeJavaScript(
+            "(function(){var s=document.getElementById('qc-pet-host').shadowRoot;" +
+            "var bot=s.querySelector('.qc-bot');" +
+            "window.__QC.mascot.say('这是一句比较长的测试台词，看看气泡会不会跑到右边被砍掉',0,false);" +
+            "var bb=s.querySelector('.qc-bot-bubble').getBoundingClientRect();" +
+            "return JSON.stringify({left:bot.style.left,attr:bot.dataset.bubble||'(none)'," +
+            "bub:{x:Math.round(bb.x),w:Math.round(bb.width),right:Math.round(bb.right)},iw:innerWidth});})()"
+          );
+          console.log('BUBBLE_TEST=' + info);
+        } catch (e) {}
+
         setTimeout(() => app.quit(), 300);
       }, 900);
     }
