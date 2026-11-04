@@ -513,8 +513,9 @@
 
       setBot('error');
       if (r.reason === 'no-question') {
-        say('这页没认出题目，切到题目页再试', 6000);
-        settle(8000);
+        // 具体原因由页面给出（跨域框 / 没有答题框 / 只读…），点气泡看完整诊断
+        sayClick((r.note || '这页没认出题目') + '，点这里看诊断', 0);
+        settle(12000);
       } else if (r.reason === 'no-answer') {
         say('这次没拿到答案，再试一下', 6000);
         settle(7000);

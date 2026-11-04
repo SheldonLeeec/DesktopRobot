@@ -125,13 +125,10 @@
         bot.setState('error');
         // 气泡只说结论，具体原因放在面板里，别把一整段诊断塞进气泡
         const kind = Q.pageKind ? Q.pageKind() : 'generic';
-        bot.say(
-          kind === 'code-judge' ? '这页是编程题，但题面没读到' : '这页没认出题目，点这里看原因',
-          9000,
-          true
-        );
+        const brief = Q.noQuestionBrief ? Q.noQuestionBrief() : '这页没认出题目';
+        bot.say(brief + '，点这里看原因', 9000, true);
         bot.settleAfter(10000);
-        reportResult({ ok: false, reason: 'no-question', kind: kind, fromChain: fromChain });
+        reportResult({ ok: false, reason: 'no-question', note: brief, kind: kind, fromChain: fromChain });
         return;
       }
 
@@ -143,6 +140,8 @@
         S.autoPage && Q.pageKind && Q.pageKind() === 'code-judge'
           ? '编程题没有下一页，只做当前题'
           : '';
+      /* 不在读题成功后提示「有内嵌页读不到」：广告、嵌入视频都是跨域 iframe，
+         这几乎等于每页都报警。真的读不到题时，noQuestionBrief 会说明。 */
       reportResult({ stage: 'read', count: qs.length, fromChain: fromChain, note: note });
 
       // 作答阶段先别自动填，把「填」留成独立一步，节奏才看得见

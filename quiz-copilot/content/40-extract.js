@@ -63,13 +63,53 @@
       ro = c.rejected.filter((r) => r.why === 'readOnly' || r.why === 'disabled').length;
     } catch (e) {}
 
-    if (ro > 0 && ok === 0) {
-      return `找到 ${ro} 个答题框，但全部是只读状态——这份卷子应该已经交过了。点「诊断」看细节。`;
-    }
+    const frames = countFrames();
+
+    /* 只有「一个输入框都没有」的时候才谈内嵌页；
+       页面本身有输入框却拼不成题，扯 iframe 只会误导。 */
     if (raw === 0) {
-      return '页面上没有任何输入类元素。题目可能嵌在跨域 iframe 或 Shadow DOM 里，用「读取选中文字」框选试试。';
+      if (frames.total > frames.readable) {
+        return '页面上没有任何答题框，且有内嵌页读不到（跨域 iframe）——题目可能就在里面。用「读取选中文字」框选题干也能作答。';
+      }
+      if (frames.total) {
+        return '页面和内嵌页里都没有答题框，可能题目还没渲染完，或者这页不是答题页。';
+      }
+      return '页面上没有任何输入类元素。题目可能嵌在 Shadow DOM 里，用「读取选中文字」框选试试。';
+    }
+    if (ro > 0 && ro === raw) {
+      return `找到 ${ro} 个答题框，但全部是只读状态——这份卷子可能已经交过，或者你现在在回顾页。`;
+    }
+    if (ok === 0) {
+      return `页面上有 ${raw} 个输入类元素，但全被初筛排除了（多半是搜索框、勾选框之类）。点「诊断」看细节。`;
     }
     return `页面上有 ${raw} 个输入类元素、${ok} 个通过初筛，但没拼成完整题目。点「诊断」看细节。`;
+  }
+
+  /* 气泡和桌宠只有一行位置，用短句；详细原因放面板的「诊断」里 */
+  function noQuestionBrief() {
+    const kind = pageKind();
+    if (kind === 'moodle-review') return '这是回顾页，不能作答';
+    if (kind === 'moodle-course') return '这是课程页，不是测验';
+    if (kind === 'code-judge') return '编程题题面没读到';
+
+    let raw = 0;
+    let ok = 0;
+    let ro = 0;
+    try {
+      const c = collectCandidates();
+      raw = c.raw.length;
+      ok = c.ok.length;
+      ro = c.rejected.filter((r) => r.why === 'readOnly' || r.why === 'disabled').length;
+    } catch (e) {}
+    const frames = countFrames();
+
+    if (raw === 0) {
+      if (frames.total > frames.readable) return '题目在跨域框里，读不到';
+      return '这页没有答题框';
+    }
+    if (ro > 0 && ro === raw) return '答题框是只读的';
+    if (ok === 0) return '输入框都被排除了';
+    return '没拼成完整题目';
   }
 
   function diagnose() {
@@ -271,5 +311,5 @@
   }
 
 
-  Object.assign(Q, { pageKind, hasCodeEditor, KIND_TEXT, noQuestionHint, diagnose, describeEl, finalize, extractAll, extractFromSelection });
+  Object.assign(Q, { pageKind, hasCodeEditor, KIND_TEXT, noQuestionHint, noQuestionBrief, diagnose, describeEl, finalize, extractAll, extractFromSelection });
 })();

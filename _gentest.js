@@ -829,6 +829,68 @@ ${scripts}
     d2l.parentNode.removeChild(d2l);
     await sleep(20);
 
+    /* 19. <fieldset><legend>：模板文字不能当题干，真题干要认出来 */
+    var fsM = document.createElement('div');
+    fsM.innerHTML = '<div class="que"><div class="qtext">Which planet is known as the Red Planet?</div>' +
+      '<fieldset><legend>Select one:</legend>' +
+      '<label><input type="radio" name="mq1">Mars</label>' +
+      '<label><input type="radio" name="mq1">Venus</label></fieldset></div>';
+    document.body.appendChild(fsM);
+    await sleep(20);
+    var mq = Q.extractAll().filter(function (q) { return q.root && fsM.contains(q.root); });
+    rec('legend template is not used as stem',
+      mq.length === 1 && !/select one/i.test(mq[0].stem) && /Red Planet/.test(mq[0].stem),
+      mq.length ? mq[0].stem.slice(0, 40) : 'count=' + mq.length);
+    fsM.parentNode.removeChild(fsM);
+    await sleep(20);
+
+    var fsL = document.createElement('div');
+    fsL.innerHTML = '<fieldset><legend>Which season follows winter?</legend>' +
+      '<label><input type="radio" name="lq1">Spring</label>' +
+      '<label><input type="radio" name="lq1">Autumn</label></fieldset>';
+    document.body.appendChild(fsL);
+    await sleep(20);
+    var lq = Q.extractAll().filter(function (q) { return q.root && fsL.contains(q.root); });
+    rec('legend stem used when it is the question',
+      lq.length === 1 && /follows winter/i.test(lq[0].stem),
+      lq.length ? lq[0].stem.slice(0, 40) : 'count=' + lq.length);
+    fsL.parentNode.removeChild(fsL);
+    await sleep(20);
+
+    var brief = Q.noQuestionBrief ? Q.noQuestionBrief() : 'missing';
+    rec('no-question brief fits a bubble', brief !== 'missing' && brief.length <= 20, brief);
+
+    /* 20. 表格布局：控件和文字分在两个单元格里（LMS 常见） */
+    var tb = document.createElement('div');
+    tb.innerHTML = '<div class="dcs">' +
+      '<d2l-html-block html="&lt;p&gt;Which option belongs to the table layout question?&lt;/p&gt;"></d2l-html-block>' +
+      '<fieldset><table><tbody>' +
+      '<tr><td><input type="radio" name="tq1" id="tq1a"></td><td>Alpha option text</td></tr>' +
+      '<tr><td><input type="radio" name="tq1" id="tq1b"></td><td>Beta option text</td></tr>' +
+      '</tbody></table></fieldset></div>';
+    document.body.appendChild(tb);
+    await sleep(20);
+    var tq = Q.extractAll().filter(function (q) { return q.root && tb.contains(q.root); });
+    rec('table cell option text is read',
+      tq.length === 1 && tq[0].options.filter(function (o) { return /Alpha|Beta/.test(o.text || ''); }).length === 2,
+      tq.length ? JSON.stringify(tq[0].options.map(function (o) { return o.text.slice(0, 16); })) : 'count=' + tq.length);
+    tb.parentNode.removeChild(tb);
+    await sleep(20);
+
+    /* 21. 两个表单里有同名 radio：不能被并成一道题 */
+    var two = document.createElement('div');
+    two.innerHTML = '<form><div class="que"><div class="qtext">First question about apples?</div>' +
+      '<label><input type="radio" name="same">Yes</label><label><input type="radio" name="same">No</label></div></form>' +
+      '<form><div class="que"><div class="qtext">Second question about oranges?</div>' +
+      '<label><input type="radio" name="same">Yes</label><label><input type="radio" name="same">No</label></div></form>';
+    document.body.appendChild(two);
+    await sleep(20);
+    var twoQs = Q.extractAll().filter(function (q) { return q.root && two.contains(q.root); });
+    rec('same radio name in two forms stays two questions', twoQs.length === 2,
+      twoQs.map(function (q) { return q.stem.slice(0, 18); }).join(' / ') || 'count=' + twoQs.length);
+    two.parentNode.removeChild(two);
+    await sleep(20);
+
     out.textContent = 'RESULT\\n' + R.join('\\n') + '\\nDONE';
   }
 

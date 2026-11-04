@@ -11,6 +11,18 @@
     let t = '';
     if (label) t = textOf(label);
     if (!oneLine(t)) {
+      const scope = inp.getRootNode();
+      t = (inp.getAttribute('aria-labelledby') || '').split(/\s+/)
+        .map(id => id && scope.getElementById?.(id)).filter(Boolean).map(el => textOf(el)).join(' ')
+        || inp.getAttribute('aria-label') || '';
+    }
+    // LMS table layouts can place the control and its caption in separate cells.
+    if (!oneLine(t)) {
+      const cell = inp.closest('td,th');
+      const next = cell?.nextElementSibling;
+      if (next?.matches('td,th') && !next.querySelector('input,button,select')) t = textOf(next);
+    }
+    if (!oneLine(t)) {
       const p = inp.parentElement;
       const pt = p ? textOf(p) : '';
       if (oneLine(pt) && oneLine(pt).length < 200) t = pt;
@@ -87,6 +99,16 @@
   /* 题干提取：从选项容器逐层往上，每层都"扣掉选项区域"再清理，
      取第一个像题干的；都不像就取最长的 */
   function extractStem(root, opts, groupSize) {
+    /* <fieldset><legend>题干</legend>…</fieldset> 这种结构直接把 legend 当题干。
+       但 Moodle 的 legend 常常是「Select one:」「Answer saved」，D2L 是「Question 1」，
+       这些是模板文字，不能当题干——先按 cleanStemText 的规则过滤掉。 */
+    const fieldset = root.closest('fieldset');
+    const legend = fieldset ? fieldset.querySelector(':scope > legend') : null;
+    if (legend && fieldset.querySelectorAll(OPT_CTRL_SEL).length === groupSize) {
+      const caption = cleanStemText(oneLine(textOf(legend)));
+      const header = /^(question|第)\s*\d+\b/i.test(caption);
+      if (caption && caption.length >= 12 && !header) return clampStem(caption);
+    }
     const doc = root.ownerDocument || document;
     const optBlob = squash(textOf(root));
     const optSet = new Set(
@@ -217,14 +239,18 @@
     // 第一轮：按 name 分组（标准表单，同名即同题）
     const byName = new Map();
     const weak = []; // 名字唯一或没有名字的控件，稍后按就近容器合并
+    const scopes = new Map();
     for (const inp of inputs) {
       const nm = (inp.getAttribute('name') || '').trim();
       if (!nm) {
         weak.push(inp);
         continue;
       }
-      if (!byName.has(nm)) byName.set(nm, []);
-      byName.get(nm).push(inp);
+      const scope = inp.form || inp.ownerDocument;
+      if (!scopes.has(scope)) scopes.set(scope, scopes.size);
+      const key = scopes.get(scope) + ':' + nm;
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(inp);
     }
 
     const groupList = [];

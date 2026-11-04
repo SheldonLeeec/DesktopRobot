@@ -141,8 +141,11 @@
   function allDocs() {
     const docs = [];
     const seen = new Set();
+    /* 嵌套深度放到 8 是为了兼容 LMS 的「课程页 → 工具页 → 题目页」多层框，
+       但要设个总数上限：广告位那种几十个框的页面不能每次都遍历一遍。 */
+    const MAX_DOCS = 24;
     const walk = (doc, depth) => {
-      if (!doc || seen.has(doc) || depth > 2) return;
+      if (!doc || seen.has(doc) || depth > 8 || docs.length >= MAX_DOCS) return;
       seen.add(doc);
       docs.push(doc);
       let frames = [];
