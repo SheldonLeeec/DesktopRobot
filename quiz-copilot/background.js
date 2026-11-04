@@ -222,12 +222,17 @@ const VISION_PROMPT = [
 
 async function callVision(images, prompt) {
   const cfg = await getConfig();
-  const model = String(cfg.visionModel || '').trim();
-  if (!model) {
-    throw new Error('还没填「视觉模型」。到桌宠设置 → 截图答题，填一个支持图片的模型名（如 gpt-4o-mini、qwen-vl-max）。');
-  }
   const baseUrl = String(cfg.visionBaseUrl || cfg.baseUrl || '').trim();
   const apiKey = String(cfg.visionApiKey || cfg.apiKey || '').trim();
+  let model = String(cfg.visionModel || '').trim();
+
+  /* DeepSeek 现在自带看图模型（V4.1 Flash），名字是 deepseek-flash；
+     用 DeepSeek 的地址又没填模型时，直接用它，省得用户还要去查。 */
+  if (!model && /deepseek\.com/i.test(baseUrl)) model = 'deepseek-flash';
+
+  if (!model) {
+    throw new Error('还没填「视觉模型」。到桌宠设置 → 截图答题，填一个支持图片的模型名（DeepSeek 填 deepseek-flash；其它家填 gpt-4o-mini、qwen-vl-max 等）。');
+  }
   if (!apiKey) throw new Error('视觉模型的 API Key 是空的：要么填一个，要么沿用上面那个。');
 
   const parts = [{ type: 'text', text: prompt || '请按顺序回答截图里的题目。' }];

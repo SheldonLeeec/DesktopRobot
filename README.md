@@ -88,7 +88,7 @@ Key 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请�
 2. 把这几张图发给**视觉模型**，让它按顺序逐题作答
 3. 答案用气泡告诉你「截图答案好了，点这里看」，全文在面板里，可以复制
 
-这一组要单独填 **视觉模型 / 接口地址 / API Key**：DeepSeek 的 `deepseek-chat` 不能看图，通常要换一家（`gpt-4o-mini`、`qwen-vl-max`、`glm-4v` 之类）。接口地址和 Key 留空就沿用上面的文本模型配置。
+这一组要单独填 **视觉模型 / 接口地址 / API Key**：DeepSeek 的看图模型叫 `deepseek-flash`（V4.1 Flash 起原生支持图片），地址和 Key 留空就直接用上面那套；换别家就填 `gpt-4o-mini`、`qwen-vl-max`、`glm-4v` 之类。
 
 注意：截图模式**不会自动填**（没有元素可点），只给答案；截之前会把自己的 UI 藏起来，截完恢复原来的滚动位置。
 
