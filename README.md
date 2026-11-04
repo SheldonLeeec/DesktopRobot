@@ -80,6 +80,18 @@ Key 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请�
 
 读不到题时，先在面板里点 **诊断**，它会说清楚页面类型、有几个输入框、每个为什么被排除。
 
+### 截图答题（网页读不到时）
+
+有些考试页会把题目放在跨域框、画布或自定义组件里，读不到文字。桌宠设置里打开 **截图答题** 后，按快捷键不再读网页，而是：
+
+1. 自动把页面从上往下滚，一屏截一张（最多 5 张，相邻有重叠）
+2. 把这几张图发给**视觉模型**，让它按顺序逐题作答
+3. 答案用气泡告诉你「截图答案好了，点这里看」，全文在面板里，可以复制
+
+这一组要单独填 **视觉模型 / 接口地址 / API Key**：DeepSeek 的 `deepseek-chat` 不能看图，通常要换一家（`gpt-4o-mini`、`qwen-vl-max`、`glm-4v` 之类）。接口地址和 Key 留空就沿用上面的文本模型配置。
+
+注意：截图模式**不会自动填**（没有元素可点），只给答案；截之前会把自己的 UI 藏起来，截完恢复原来的滚动位置。
+
 ## 支持的题型
 
 | 题型 | 识别依据 | 能否填入 |
@@ -158,8 +170,9 @@ quiz-copilot/
 
 ```bash
 node _gencodecheck.js   # 逻辑断言：读题、提示词、回复解析、通道分流（33 条）
-node _runharness.js     # UI 回归：无头 Chrome 打开 _test-harness.html（171 条）
+node _runharness.js     # UI 回归：无头 Chrome 打开 _test-harness.html（172 条）
 node _genbridge.js      # 桥：补注入、frame 路由（4 条）
+node _genvision.js      # 截图答题：视觉请求体与返回解析（4 条）
 ```
 
 `_runharness.js` 会先用 `_gentest.js` 重新生成测试页，再驱动 Chrome 跑一遍，只打印 PASS / FAIL，退出码 0 表示全过。改 JS/CSS 之前跑一次，能省掉「reload 扩展、刷新页面、手点一遍」的来回。

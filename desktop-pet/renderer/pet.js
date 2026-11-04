@@ -371,7 +371,12 @@
 
     if (r && r.ok) {
       setBot('thinking');
-      say('正在读题…', 0);
+      // 截图模式：桥先回 ok，真正结果要等截完 + 视觉模型
+      if (r.data && r.data.shot) {
+        say('正在截图，等我看看这页', 0);
+      } else {
+        say('正在读题…', 0);
+      }
       touchSolveWatch();
       return true;
     }
@@ -446,6 +451,21 @@
       // 有最终结果了，拆掉超时保险和页面兜底
       endSolveWatch();
       clearSolveMark();
+
+      /* 截图答题：答案是一段文字，没法自动填，全文在浏览器面板里 */
+      if (r.shot) {
+        if (r.ok) {
+          setBot('done');
+          sayClick('截图答案好了，点这里看', 0);
+          if (Q.mascot && Q.mascot.hop) Q.mascot.hop();
+          settle(12000);
+        } else {
+          setBot('error');
+          say('截图没成功：' + String(r.error || '').slice(0, 18), 8000);
+          settle(9000);
+        }
+        return;
+      }
 
       // 整卷的收尾（连续做题自己的结算）
       if (r.chain === 'done') {

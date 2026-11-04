@@ -38,6 +38,7 @@
     botWear: { hat: 'none', ears: 'none', neck: 'none' },
     showFab: true,
     diag: '',
+    shotAnswer: '',   // 截图答题的答案全文（面板里显示）
     lastUsage: null,
     skin: 'blue',
     selExplain: true,

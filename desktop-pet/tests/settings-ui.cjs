@@ -44,6 +44,8 @@ app.whenReady().then(async () => {
       limit: document.getElementById('pageLimit').value,
       key: document.getElementById('hotkey').value,
       scale: document.getElementById('petScale').value,
+      shot: document.getElementById('swShot').classList.contains('on'),
+      vm: document.getElementById('visionModel').value,
       h: document.getElementById('swAuto').getAttribute('aria-checked')
     })`);
     assert.equal(st.auto, true, '默认自动填入应开着');
@@ -52,6 +54,8 @@ app.whenReady().then(async () => {
     assert.equal(st.limit, '30');
     assert.equal(st.key, 'CommandOrControl+Alt+A');
     assert.equal(st.scale, '1', '默认桌宠大小是标准');
+    assert.equal(st.shot, false, '截图答题默认关着');
+    assert.equal(st.vm, '', '视觉模型默认为空');
     assert.equal(st.h, 'true');
     results.push('initial switches');
 
@@ -78,6 +82,10 @@ app.whenReady().then(async () => {
       document.getElementById('pageLimit').value = '50';
       document.getElementById('hotkey').value = 'CommandOrControl+Alt+S';
       document.getElementById('petScale').value = '0.7';
+      document.getElementById('swShot').click();
+      document.getElementById('visionModel').value = 'gpt-4o-mini';
+      document.getElementById('visionBaseUrl').value = 'https://api.openai.com/v1';
+      document.getElementById('visionApiKey').value = 'sk-vis';
       document.getElementById('swAutoPage').click();
       document.getElementById('save').click();
     `);
@@ -92,6 +100,10 @@ app.whenReady().then(async () => {
     assert.equal(saved.answerHotkey, 'CommandOrControl+Alt+S');
     assert.equal(saved.apiKey, 'sk-test');
     assert.equal(saved.petScale, 0.7, '桌宠大小要一起保存');
+    assert.equal(saved.shotMode, true, '截图开关要一起保存');
+    assert.equal(saved.visionModel, 'gpt-4o-mini');
+    assert.equal(saved.visionBaseUrl, 'https://api.openai.com/v1');
+    assert.equal(saved.visionApiKey, 'sk-vis');
     results.push('save payload');
 
     await pause(500);

@@ -315,6 +315,23 @@
     white-space: pre-wrap; word-break: break-all;
   }
 
+  .qc-shot { padding: 2px 0; }
+  .qc-shot-hd {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 12px; color: #8fe0b0; font-weight: 600;
+    padding: 4px 2px 7px;
+  }
+  .qc-shot-hd span { flex: 1 1 auto; }
+  .qc-shot-body {
+    font-size: 13px; line-height: 1.75; color: #dbe3ef;
+    background: rgba(143,224,176,.07);
+    border: 1px solid rgba(143,224,176,.22);
+    border-radius: 8px; padding: 11px 12px; margin: 0;
+    max-height: 360px; overflow: auto;
+    white-space: pre-wrap; word-break: break-word;
+    user-select: text;
+  }
+
   .qc-foot {
     padding: 8px 13px; font-size: 11.5px;
     border-top: 1px solid rgba(255,255,255,.07);

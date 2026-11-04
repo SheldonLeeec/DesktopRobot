@@ -16,6 +16,7 @@ _gen*.js
 !_gentest.js
 !_gencodecheck.js
 !_genbridge.js
+!_genvision.js
 
 # 打包产物（dist/*.zip）
 dist/

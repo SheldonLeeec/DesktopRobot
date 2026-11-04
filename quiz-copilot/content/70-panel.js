@@ -151,7 +151,16 @@
     const oldScroll = oldList ? oldList.scrollTop : 0;
 
     let cards = '';
-    if (S.diag) {
+    if (S.shotAnswer) {
+      cards = `<div class="qc-shot">
+        <div class="qc-shot-hd">
+          <span>截图答案</span>
+          <button class="qc-mini" data-act="copy-shot">复制</button>
+          <button class="qc-mini" data-act="close-shot">收起</button>
+        </div>
+        <pre class="qc-shot-body">${esc(S.shotAnswer)}</pre>
+      </div>`;
+    } else if (S.diag) {
       cards = `<div class="qc-diag">
         <div class="qc-diag-hd">
           <span>诊断结果</span>
@@ -338,6 +347,15 @@
     }
     if (act === 'copy-diag') {
       copyText(S.diag || '');
+      return;
+    }
+    if (act === 'copy-shot') {
+      copyText(S.shotAnswer || '');
+      return;
+    }
+    if (act === 'close-shot') {
+      S.shotAnswer = '';
+      render();
       return;
     }
     if (act === 'close-diag') {

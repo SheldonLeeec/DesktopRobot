@@ -114,6 +114,7 @@
     flowBusy = true;
     armFlowWatch();
     S.diag = '';
+    S.shotAnswer = '';
     S.error = '';
     try {
       bot.setState('thinking');

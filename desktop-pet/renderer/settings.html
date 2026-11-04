@@ -212,6 +212,41 @@
         </div>
       </div>
 
+      <div class="grp sec">
+        <div class="grp-t">截图答题（网页读不到时用）</div>
+
+        <div class="swrow">
+          <div class="swtxt">
+            <b>改成截图让 AI 看</b>
+            <span>不读网页文字：把整页从上到下截成几张图发给视觉模型；答案用气泡告诉你，并写进面板，不会自动填</span>
+          </div>
+          <button class="sw" id="swShot" role="switch" aria-checked="false" aria-label="截图答题"></button>
+        </div>
+
+        <div class="row">
+          <label style="flex:1.2">
+            视觉模型
+            <input id="visionModel" type="text" placeholder="gpt-4o-mini / qwen-vl-max" />
+          </label>
+          <label style="flex:1">
+            接口地址（留空沿用上面）
+            <input id="visionBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
+          </label>
+        </div>
+
+        <div class="row">
+          <label style="flex:1">
+            API Key（留空沿用上面）
+            <input id="visionApiKey" type="password" placeholder="sk-..." />
+          </label>
+        </div>
+
+        <div class="tip">
+          DeepSeek 的 deepseek-chat 不能看图，这一组通常要换一家服务商。<br />
+          开截图模式后，按快捷键不再读网页，而是滚一屏截一张（最多 5 张）。
+        </div>
+      </div>
+
       <div class="tip">
         密钥保存在本机，仅用于请求你填写的模型服务。聊天内容会发送给该服务。<br />
         温度越低，回答越稳定。按 Ctrl + Enter 保存，Esc 关闭。<br />

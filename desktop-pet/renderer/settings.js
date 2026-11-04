@@ -59,6 +59,10 @@
     setSw($('swHide'), cfg.hideWithBridge !== false);
     $('pageLimit').value = String(Number(cfg.pageLimit) || 30);
     fillHotkey(cfg.answerHotkey);
+    setSw($('swShot'), !!cfg.shotMode);
+    $('visionModel').value = cfg.visionModel || '';
+    $('visionBaseUrl').value = cfg.visionBaseUrl || '';
+    $('visionApiKey').value = cfg.visionApiKey || '';
 
     // 启动时如果这个键被别的软件占了，主进程会留空；别显示成「已生效」
     if ('hotkeyActive' in cfg && cfg.answerHotkey && !cfg.hotkeyActive) {
@@ -92,7 +96,11 @@
       autoPage: swOn($('swAutoPage')),
       pageLimit: Number($('pageLimit').value) || 30,
       hideWithBridge: swOn($('swHide')),
-      answerHotkey: $('hotkey').value
+      answerHotkey: $('hotkey').value,
+      shotMode: swOn($('swShot')),
+      visionModel: $('visionModel').value.trim(),
+      visionBaseUrl: $('visionBaseUrl').value.trim(),
+      visionApiKey: $('visionApiKey').value.trim()
     };
 
     // 和扩展一样的联动：翻页必须填；不填就不翻页
@@ -152,6 +160,7 @@
   });
 
   $('swHide').addEventListener('click', () => setSw($('swHide'), !swOn($('swHide'))));
+  $('swShot').addEventListener('click', () => setSw($('swShot'), !swOn($('swShot'))));
 
   $('save').addEventListener('click', save);
 

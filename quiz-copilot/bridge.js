@@ -133,12 +133,13 @@
   const badInject = new Map();
   const BAD_TTL = 30000;
 
-  async function sendToTab(tab, type, frameId) {
+  async function sendToTab(tab, type, frameId, arg) {
     let injected = false;
     const opts = frameId == null ? {} : { frameId: frameId };
+    const msg = arg && typeof arg === 'object' ? Object.assign({ type: type }, arg) : { type: type };
     for (let i = 0; i < 4; i++) {
       try {
-        const resp = await chrome.tabs.sendMessage(tab.id, { type }, opts);
+        const resp = await chrome.tabs.sendMessage(tab.id, msg, opts);
         return { ok: true, data: resp || null };
       } catch (e) {
         const why = String((e && e.message) || e);
@@ -167,6 +168,75 @@
       }
     }
     return { ok: false, error: 'no-content-script' };
+  }
+
+  /* 截图答题：视觉模型由 background 注入，桥只负责「滚 → 截 → 发」 */
+  let visionHook = null;
+  function setVision(fn) {
+    visionHook = typeof fn === 'function' ? fn : null;
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function shotModeOn() {
+    try {
+      const v = await chrome.storage.sync.get({ shotMode: false });
+      return !!v.shotMode;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* 一页一页往下滚着截，最多 5 张；相邻两张留 14% 重叠，别把题切两半 */
+  async function captureShots(tab, frameId) {
+    const shots = [];
+    let prep = null;
+    try {
+      const r = await sendToTab(tab, 'QC_SHOT_PREP', frameId);
+      prep = (r.ok && r.data) || null;
+      const vh = Math.max(240, Number(prep && prep.vh) || 0);
+      const maxY = Math.max(0, Number(prep && prep.max) || 0);
+      const step = Math.max(160, Math.round(vh * 0.86));
+      const count = Math.min(5, Math.max(1, Math.ceil((maxY + vh) / step)));
+
+      for (let i = 0; i < count; i++) {
+        const y = Math.min(maxY, i * step);
+        await sendToTab(tab, 'QC_SHOT_SCROLL', frameId, { y: y });
+        await sleep(280);
+        let url = '';
+        try {
+          url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 72 });
+        } catch (e) {
+          url = '';
+        }
+        if (url) shots.push(url);
+      }
+    } finally {
+      await sendToTab(tab, 'QC_SHOT_DONE', frameId);
+    }
+    return shots;
+  }
+
+  async function runShot(tab) {
+    const frameId = frameOfTab.get(tab.id);
+    const shots = await captureShots(tab, frameId);
+    if (!shots.length) throw new Error('截不到画面：窗口可能被最小化，或浏览器不允许截图');
+    if (!visionHook) throw new Error('截图通道没接好，去扩展页点一下 ↻ 重载扩展');
+    const r = await visionHook(shots, '');
+    const text = String((r && r.text) || '').trim();
+    if (!text) throw new Error('视觉模型返回了空内容');
+    return text;
+  }
+
+  async function runShotFlow(tab) {
+    try {
+      const text = await runShot(tab);
+      // 面板里也留一份，点「详情」能看全文
+      try { await sendToTab(tab, 'QC_SHOT_ANSWER', frameOfTab.get(tab.id), { text: text }); } catch (e) {}
+      report({ ok: true, shot: true, text: text });
+    } catch (e) {
+      report({ ok: false, shot: true, reason: 'shot', error: String((e && e.message) || e) });
+    }
   }
 
   /* 把一条消息发给当前标签页里的 content script */
@@ -231,6 +301,11 @@
     if ('pageLimit' in a) patch.pageLimit = Math.max(1, Math.min(200, Math.round(Number(a.pageLimit) || 30)));
     if ('hideWithBridge' in a) patch.hideWithBridge = a.hideWithBridge !== false;
     if ('showFab' in a) patch.showFab = a.showFab !== false;
+    // 截图答题：视觉模型可以跟上面的文本模型完全不是一家
+    if ('shotMode' in a) patch.shotMode = !!a.shotMode;
+    if ('visionModel' in a) patch.visionModel = String(a.visionModel || '').slice(0, 80);
+    if ('visionBaseUrl' in a) patch.visionBaseUrl = String(a.visionBaseUrl || '').slice(0, 200);
+    if ('visionApiKey' in a) patch.visionApiKey = String(a.visionApiKey || '').slice(0, 200);
 
     // 和设置页同样的联动：翻页必须填；不填就不翻页
     if (patch.autoPage) patch.autoFill = true;
@@ -259,9 +334,15 @@
     let r;
     if (action === 'solve' || action === 'start') {
       const tab = await activeTab();
-      r = tab
-        ? await solveInTab(tab, action === 'solve' ? 'QC_ONEKEY' : 'QC_START')
-        : { ok: false, error: 'no-tab' };
+      if (!tab) {
+        r = { ok: false, error: 'no-tab' };
+      } else if (await shotModeOn()) {
+        /* 截图要滚页面、调视觉模型，十几秒起步：先回话，结果走 QC_RESULT */
+        r = { ok: true, data: { shot: true } };
+        runShotFlow(tab);
+      } else {
+        r = await solveInTab(tab, action === 'solve' ? 'QC_ONEKEY' : 'QC_START');
+      }
     }
     else if (action === 'panel') {
       const tab = await activeTab();
@@ -354,7 +435,7 @@
   }
 
   try {
-    self.QCBridge = { connected: () => connected, report: report };
+    self.QCBridge = { connected: () => connected, report: report, setVision: setVision };
   } catch (e) {}
 
   // service worker 每次被唤醒都跑一遍；已经连着就直接返回

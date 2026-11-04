@@ -15,7 +15,12 @@ const DEFAULTS = {
   pageLimit: 30,
   hideWithBridge: true,   // 桌宠连着时，网页里不再挂第二个机器人
   showFab: true,
-  temperature: 0.2
+  temperature: 0.2,
+  // 截图答题：网页读不到时改走视觉模型（可以是完全不同的服务商）
+  shotMode: false,
+  visionBaseUrl: '',
+  visionApiKey: '',
+  visionModel: ''
 };
 
 const SYSTEM_PROMPT = [
@@ -201,6 +206,59 @@ async function callChatPlain(userText, system, timeout) {
   }
   return { content: String(content).trim(), usage: json.usage || null };
 }
+
+/* ---------------- 截图答题（视觉模型） ---------------- */
+
+const VISION_PROMPT = [
+  '你在帮用户看一份考试页面的截图。',
+  '图片是同一个页面按顺序向下滚动截的，相邻两张会有重叠，按顺序看即可。',
+  '请逐题给出答案，一行一题，格式：',
+  '第1题：B',
+  '第2题：AC',
+  '第3题：北京 ||| 上海（多空按顺序用 ||| 分隔）',
+  '每题后面可以跟一句理由，用「——」隔开。',
+  '看不清、缺选项或信息不足时写「看不清」，不要猜。'
+].join('\n');
+
+async function callVision(images, prompt) {
+  const cfg = await getConfig();
+  const model = String(cfg.visionModel || '').trim();
+  if (!model) {
+    throw new Error('还没填「视觉模型」。到桌宠设置 → 截图答题，填一个支持图片的模型名（如 gpt-4o-mini、qwen-vl-max）。');
+  }
+  const baseUrl = String(cfg.visionBaseUrl || cfg.baseUrl || '').trim();
+  const apiKey = String(cfg.visionApiKey || cfg.apiKey || '').trim();
+  if (!apiKey) throw new Error('视觉模型的 API Key 是空的：要么填一个，要么沿用上面那个。');
+
+  const parts = [{ type: 'text', text: prompt || '请按顺序回答截图里的题目。' }];
+  for (const url of images || []) {
+    parts.push({ type: 'image_url', image_url: { url: url, detail: 'high' } });
+  }
+
+  const json = await postChat(
+    { baseUrl: baseUrl, apiKey: apiKey },
+    {
+      model: model,
+      temperature: 0.2,
+      max_tokens: 3000,
+      messages: [
+        { role: 'system', content: VISION_PROMPT },
+        { role: 'user', content: parts }
+      ]
+    },
+    120000
+  );
+  const content = json?.choices?.[0]?.message?.content;
+  if (!content) throw new Error('视觉模型没有返回内容。原始响应：' + JSON.stringify(json).slice(0, 200));
+  return { text: String(content).trim(), usage: json.usage || null };
+}
+
+/* 把视觉通道和桥接起来：桥负责截图和滚动，这里只负责「图 → 答案」 */
+try {
+  if (self.QCBridge && self.QCBridge.setVision) {
+    self.QCBridge.setVision((images, prompt) => callVision(images, prompt));
+  }
+} catch (e) {}
 
 /* ---------------- 答案解析 ---------------- */
 

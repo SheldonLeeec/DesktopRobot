@@ -470,6 +470,11 @@ const DEFAULT_CONFIG = {
   pageLimit: 30,             // 最多连做几页
   hideWithBridge: true,      // 桌宠在时隐藏网页里的小机器人
   answerHotkey: 'CommandOrControl+Alt+A',  // 全局答题快捷键
+  // 截图答题：网页读不到字时改让视觉模型看图
+  shotMode: false,
+  visionModel: '',
+  visionBaseUrl: '',
+  visionApiKey: '',
   bridgePort: BRIDGE_PORT,  // 浏览器桥端口
   bridgeToken: ''           // 留空表示不校验（只监听本机回环）
 };
@@ -643,7 +648,11 @@ function answerCfg(cfg) {
     autoFill: cfg.autoFill !== false,
     autoPage: !!cfg.autoPage,
     pageLimit: Number(cfg.pageLimit) || 30,
-    hideWithBridge: cfg.hideWithBridge !== false
+    hideWithBridge: cfg.hideWithBridge !== false,
+    shotMode: !!cfg.shotMode,
+    visionModel: String(cfg.visionModel || ''),
+    visionBaseUrl: String(cfg.visionBaseUrl || ''),
+    visionApiKey: String(cfg.visionApiKey || '')
   };
 }
 
@@ -744,7 +753,7 @@ function openSettings() {
 
   // 设置项变多了：默认高一点，小屏幕就贴着工作区留边，内容自己滚
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const H = Math.min(890, Math.max(560, area.height - 40));
+  const H = Math.min(990, Math.max(560, area.height - 40));
 
   settingsWin = new BrowserWindow({
     width: 480,

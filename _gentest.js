@@ -7,7 +7,7 @@ const C = (f) => fs.readFileSync(path.join(DIR, 'quiz-copilot/content', f), 'utf
 const FILES = [
   '00-core.js', '10-icon.js', '10-choice.js', '15-text.js', '20-blank.js', '30-match.js',
   '40-extract.js', '42-code.js', '45-solve.js', '50-answer.js', '60-css.js', '70-panel.js',
-  '80-mascot.js', '81-lines.js', '82-chat.js', '84-wardrobe.js', '85-menu.js', '86-pomo.js', '87-selection.js', '88-chain.js', '89-pomowin.js', '90-main.js'
+  '80-mascot.js', '81-lines.js', '82-chat.js', '84-wardrobe.js', '85-menu.js', '86-pomo.js', '87-selection.js', '88-chain.js', '89-pomowin.js', '90-main.js', '91-shot.js'
 ];
 
 const scripts = FILES.map((f) => `<script>\n${C(f)}\n</script>`).join('\n');
@@ -859,6 +859,19 @@ ${scripts}
 
     var brief = Q.noQuestionBrief ? Q.noQuestionBrief() : 'missing';
     rec('no-question brief fits a bubble', brief !== 'missing' && brief.length <= 20, brief);
+
+    /* 22. 截图答题：答案要在面板里显示出来，并能复制 */
+    Q.S.shotAnswer = '第1题：B —— 因为……';
+    Q.S.questions = [];
+    Q.openPanel();
+    Q.render();
+    await sleep(60);
+    var shotBody = byId('quiz-copilot-host').shadowRoot.querySelector('.qc-shot-body');
+    rec('shot answer renders in panel', !!shotBody && /第1题/.test(shotBody.textContent),
+      shotBody ? shotBody.textContent.slice(0, 20) : 'none');
+    Q.S.shotAnswer = '';
+    Q.render();
+    await sleep(20);
 
     /* 20. 表格布局：控件和文字分在两个单元格里（LMS 常见） */
     var tb = document.createElement('div');
