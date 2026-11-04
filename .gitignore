@@ -12,9 +12,10 @@ _pet*.png
 _faces*.png
 _shot*.png
 _gen*.js
-# 这两个是真在用的测试工具（README 里有说明），别跟着 _gen* 一起忽略
+# 这三个是真在用的测试工具（README 里有说明），别跟着 _gen* 一起忽略
 !_gentest.js
 !_gencodecheck.js
+!_genbridge.js
 
 # 打包产物（dist/*.zip）
 dist/

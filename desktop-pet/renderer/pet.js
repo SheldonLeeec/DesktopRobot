@@ -380,7 +380,7 @@
     clearSolveMark();
     const why = String((r && r.error) || '');
     if (why === 'offline') say('浏览器那边断了，等一下再按', 4000);
-    else if (why === 'no-content-script') say('这页我进不去，切到题目页再叫我', 4600);
+    else if (why === 'no-content-script') say('这页装不上脚本，刷新一下页面再叫我', 5200);
     else if (why === 'timeout') say('题目有点多，我还在想', 4200);
     else say('没办成，扩展可能没加载好', 4200);
     settle(7000);

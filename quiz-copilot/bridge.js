@@ -52,25 +52,101 @@
     }
   }
 
+  /* 页面正在跳转时 content script 会短暂消失（D2L 每翻一页整页重载）。
+     这种「接不上」不该当成真的没有脚本：等它加载完再试两次。 */
+  function waitTabReady(tabId, ms) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        try { chrome.tabs.onUpdated.removeListener(onUpd); } catch (e) {}
+        resolve();
+      };
+      const onUpd = (id, info) => {
+        if (id === tabId && info && info.status === 'complete') finish();
+      };
+      try { chrome.tabs.onUpdated.addListener(onUpd); } catch (e) {}
+      setTimeout(finish, ms || 1500);
+    });
+  }
+
+  /* 标签页在扩展装好/重载之前就打不开了，或者脚本启动时崩了，
+     里面就不会有 content script。这时按需把脚本注进去，别直接报「进不去」。 */
+  function contentFiles() {
+    try {
+      const m = chrome.runtime.getManifest();
+      const cs = (m.content_scripts || [])[0];
+      return (cs && cs.js) || [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  async function injectInto(tabId) {
+    const files = contentFiles();
+    if (!files.length) return false;
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tabId }, files: files });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  const NO_RECEIVER = /Receiving end does not exist|Could not establish connection/i;
+
+  /* 注入失败过的标签页，半分钟内别再试（chrome:// 这种永远注入不进去） */
+  const badInject = new Map();
+  const BAD_TTL = 30000;
+
+  async function sendToTab(tab, type) {
+    let injected = false;
+    for (let i = 0; i < 4; i++) {
+      try {
+        const resp = await chrome.tabs.sendMessage(tab.id, { type });
+        return { ok: true, data: resp || null };
+      } catch (e) {
+        const why = String((e && e.message) || e);
+        const noReceiver = NO_RECEIVER.test(why);
+
+        // 真的没有接收方：先补注入一次（页面可能是扩展之前打开的）
+        if (noReceiver && !injected) {
+          injected = true;
+          const recent = badInject.get(tab.id);
+          if (!(recent && Date.now() - recent < BAD_TTL)) {
+            const ok = await injectInto(tab.id);
+            if (ok) {
+              badInject.delete(tab.id);
+              await new Promise((r) => setTimeout(r, 450));
+              continue;
+            }
+            badInject.set(tab.id, Date.now());
+          }
+        }
+        // 注入过了还是接不上：说明这页跑不了脚本，同样先记下，别每 6 秒试一次
+        if (noReceiver && injected) badInject.set(tab.id, Date.now());
+        if (i >= 3) break;
+        // 页面正在跳转就等它加载完，否则小睡一下再试
+        if (i === 0 && tab.status === 'loading') await waitTabReady(tab.id, 1500);
+        else await new Promise((r) => setTimeout(r, 350 + i * 350));
+      }
+    }
+    return { ok: false, error: 'no-content-script' };
+  }
+
   /* 把一条消息发给当前标签页里的 content script */
   async function toActiveTab(type) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id) return { ok: false, error: 'no-tab' };
-    try {
-      const resp = await chrome.tabs.sendMessage(tab.id, { type });
-      return { ok: true, data: resp || null };
-    } catch (e) {
-      // 这个页面没有 content script（chrome:// 之类），不是错误
-      return { ok: false, error: 'no-content-script' };
-    }
+    return sendToTab(tab, type);
   }
 
   async function snapshot() {
     if (!ws || ws.readyState !== 1) return;
     const r = await toActiveTab('QC_PAGE_INFO');
     if (!r.ok) {
-      send({ t: 'page', page: { url: '', title: '', quiz: null } });
-      lastPage = '';
+      // 页面正在跳转时接不上很正常，别把上一次的题目信息清空
       return;
     }
     const page = r.data || {};
@@ -113,12 +189,7 @@
     if (!tab || !tab.id) return { ok: false, error: 'no-tab' };
     try { await chrome.tabs.update(tab.id, { active: true }); } catch (e) {}
     try { if (tab.windowId) await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {}
-    try {
-      const resp = await chrome.tabs.sendMessage(tab.id, { type: 'QC_OPEN_PANEL' });
-      return { ok: true, data: resp || null };
-    } catch (e) {
-      return { ok: false, error: 'no-content-script' };
-    }
+    return sendToTab(tab, 'QC_OPEN_PANEL');
   }
 
   async function onCmd(msg) {
