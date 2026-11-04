@@ -338,6 +338,15 @@
       return true;
     }
 
+    /* 桥用来判断这一帧有没有题：题目可能整个在跨域 iframe 里，
+       顶层永远是 0，得靠各 frame 自己报数。 */
+    if (msg.type === 'QC_COUNT') {
+      let n = 0;
+      try { n = extractAll().length; } catch (e) {}
+      sendResponse({ n: n, top: window.top === window });
+      return true;
+    }
+
     /* 桌宠连上 / 断开：网页里的小机器人跟着让位或回来 */
     if (msg.type === 'QC_BRIDGE') {
       S.bridgeOn = !!msg.on;
@@ -408,6 +417,16 @@
         S.skin = cfg.botSkin || 'blue';
         // 换装要在 mount 之前塞进 S，mount 时会照着它把 data-* 写上去
         if (cfg.botWear && typeof cfg.botWear === 'object') S.botWear = cfg.botWear;
+
+        /* 子框架里只干活、不摆 UI。
+           题目在跨域 iframe 里时，桥会往所有 frame 注入脚本，靠这一行
+           避免广告框里也长出一个机器人。真有题目的框照常挂。 */
+        if (window.top !== window) {
+          let n = 0;
+          try { n = extractAll().length; } catch (e) {}
+          if (!n) return;
+        }
+
         if (Q.mascot && Q.mascot.setSkin) Q.mascot.setSkin(S.skin);
         if (Q.menu && Q.menu.mount) Q.menu.mount();
         if (Q.pomo && Q.pomo.init) Q.pomo.init();

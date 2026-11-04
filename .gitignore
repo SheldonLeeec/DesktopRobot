@@ -20,6 +20,12 @@ _gen*.js
 # 打包产物（dist/*.zip）
 dist/
 
+# 模拟考场：生成物和临时浏览器配置不提交，只留 build.js / run.js
+lab/.chrome-profile/
+lab/.p*/
+lab/hostile.html
+lab/quiz-frame.html
+
 # 依赖
 node_modules/
 

@@ -83,14 +83,47 @@
     }
   }
 
-  async function injectInto(tabId) {
+  async function injectInto(tabId, allFrames, frameId) {
     const files = contentFiles();
     if (!files.length) return false;
+    const target = allFrames
+      ? { tabId: tabId, allFrames: true }
+      : (frameId != null ? { tabId: tabId, frameIds: [frameId] } : { tabId: tabId });
     try {
-      await chrome.scripting.executeScript({ target: { tabId: tabId }, files: files });
+      await chrome.scripting.executeScript({ target: target, files: files });
       return true;
     } catch (e) {
       return false;
+    }
+  }
+
+  /* 题目可能在跨域 iframe 里：顶层永远是 0 题，得问每个 frame 自己要。
+     返回题目最多的那个 frameId（0 是顶层）。 */
+  const frameOfTab = new Map();
+  async function pickFrame(tab) {
+    try {
+      const rs = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        world: 'ISOLATED',
+        func: () => {
+          try {
+            if (!window.__QC || !window.__QC.extractAll) return -1;
+            return window.__QC.extractAll().length;
+          } catch (e) {
+            return -2;
+          }
+        }
+      });
+      let best = null;
+      for (const r of rs || []) {
+        const n = Number(r.result);
+        if (n > 0 && (!best || n > best.n)) {
+          best = { frameId: r.frameId == null ? 0 : r.frameId, n: n };
+        }
+      }
+      return best;
+    } catch (e) {
+      return null;
     }
   }
 
@@ -100,11 +133,12 @@
   const badInject = new Map();
   const BAD_TTL = 30000;
 
-  async function sendToTab(tab, type) {
+  async function sendToTab(tab, type, frameId) {
     let injected = false;
+    const opts = frameId == null ? {} : { frameId: frameId };
     for (let i = 0; i < 4; i++) {
       try {
-        const resp = await chrome.tabs.sendMessage(tab.id, { type });
+        const resp = await chrome.tabs.sendMessage(tab.id, { type }, opts);
         return { ok: true, data: resp || null };
       } catch (e) {
         const why = String((e && e.message) || e);
@@ -115,7 +149,7 @@
           injected = true;
           const recent = badInject.get(tab.id);
           if (!(recent && Date.now() - recent < BAD_TTL)) {
-            const ok = await injectInto(tab.id);
+            const ok = await injectInto(tab.id, false, frameId);
             if (ok) {
               badInject.delete(tab.id);
               await new Promise((r) => setTimeout(r, 450));
@@ -139,6 +173,33 @@
   async function toActiveTab(type) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id) return { ok: false, error: 'no-tab' };
+    return sendToTab(tab, type);
+  }
+
+  async function activeTab() {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return tab && tab.id ? tab : null;
+  }
+
+  /* 答题前先分工：顶层有题就发顶层；顶层 0 题但某个 iframe 里有题，
+     就把脚本注进去、指令直接发给那个 frame（跨域框只能这样碰到）。 */
+  async function solveInTab(tab, type) {
+    const c = await sendToTab(tab, 'QC_COUNT');
+    if (c.ok && c.data && Number(c.data.n) > 0) {
+      frameOfTab.delete(tab.id);
+      return sendToTab(tab, type);
+    }
+
+    const injected = await injectInto(tab.id, true);
+    if (injected) {
+      // 子框架要读完 storage 才知道 autoFill 开没开，等一小会儿再发指令
+      await new Promise((r) => setTimeout(r, 260));
+      const best = await pickFrame(tab);
+      if (best) {
+        frameOfTab.set(tab.id, best.frameId);
+        return sendToTab(tab, type, best.frameId);
+      }
+    }
     return sendToTab(tab, type);
   }
 
@@ -185,19 +246,29 @@
 
   /* 桌宠点「详情」：把浏览器叫到前台，再只开不合地打开面板 */
   async function openPanelAndFocus() {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || !tab.id) return { ok: false, error: 'no-tab' };
+    const tab = await activeTab();
+    if (!tab) return { ok: false, error: 'no-tab' };
     try { await chrome.tabs.update(tab.id, { active: true }); } catch (e) {}
     try { if (tab.windowId) await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) {}
-    return sendToTab(tab, 'QC_OPEN_PANEL');
+    // 题目在 iframe 里的话，面板也在那个框里
+    return sendToTab(tab, 'QC_OPEN_PANEL', frameOfTab.get(tab.id));
   }
 
   async function onCmd(msg) {
     const action = String(msg.action || '');
     let r;
-    if (action === 'solve') r = await toActiveTab('QC_ONEKEY');
-    else if (action === 'start') r = await toActiveTab('QC_START');
-    else if (action === 'panel') r = await toActiveTab('QC_TOGGLE_PANEL');
+    if (action === 'solve' || action === 'start') {
+      const tab = await activeTab();
+      r = tab
+        ? await solveInTab(tab, action === 'solve' ? 'QC_ONEKEY' : 'QC_START')
+        : { ok: false, error: 'no-tab' };
+    }
+    else if (action === 'panel') {
+      const tab = await activeTab();
+      r = tab
+        ? await sendToTab(tab, 'QC_TOGGLE_PANEL', frameOfTab.get(tab.id))
+        : { ok: false, error: 'no-tab' };
+    }
     else if (action === 'panel-open') r = await openPanelAndFocus();
     else if (action === 'config') r = await applyConfig(msg.arg);
     else if (action === 'ping') r = { ok: true, data: { pong: Date.now() } };

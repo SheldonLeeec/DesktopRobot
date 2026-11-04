@@ -125,6 +125,18 @@
 
   function textOf(el) {
     if (!el) return '';
+    /* ShadowRoot 没有 innerText：用子节点的可见文字拼一份，
+       这样「题干 + 选项」还是按行分开的，扣选项时才不会粘成一坨。 */
+    if (el.nodeType === 11) {
+      let out = '';
+      try {
+        for (const c of el.childNodes) {
+          if (c.nodeType !== 1) continue;
+          out += (c.innerText || c.textContent || '') + '\n';
+        }
+      } catch (e) {}
+      return out;
+    }
     let base = '';
     try {
       base = el.innerText || '';
@@ -137,23 +149,34 @@
     return base ? base + '\n' + extra : extra;
   }
 
-  /* 主文档 + 同源 iframe 文档（跨域的拿不到，返回 null 就跳过） */
+  /* 往上一层：普通元素走 parentElement；ShadowRoot 直接子节点回到 shadow root；
+     shadow root 再往上回到它的宿主元素（这样还能继续读到宿主外面的题干） */
+  function upNode(node) {
+    if (!node) return null;
+    if (node.nodeType === 11) return node.host || null;
+    if (node.parentElement) return node.parentElement;
+    const p = node.parentNode;
+    if (p && p.nodeType === 11) return p;
+    return null;
+  }
+
+  /* 主文档 + 同源 iframe 文档 + 开放的 shadow root（Web Component 里的题目） */
   function allDocs() {
     const docs = [];
     const seen = new Set();
     /* 嵌套深度放到 8 是为了兼容 LMS 的「课程页 → 工具页 → 题目页」多层框，
        但要设个总数上限：广告位那种几十个框的页面不能每次都遍历一遍。 */
     const MAX_DOCS = 24;
-    const walk = (doc, depth) => {
-      if (!doc || seen.has(doc) || depth > 8 || docs.length >= MAX_DOCS) return;
-      seen.add(doc);
-      docs.push(doc);
+
+    const walk = (node, depth) => {
+      if (!node || seen.has(node) || depth > 8 || docs.length >= MAX_DOCS) return;
+      seen.add(node);
+      docs.push(node);
+
       let frames = [];
       try {
-        frames = doc.querySelectorAll('iframe, frame');
-      } catch (e) {
-        return;
-      }
+        frames = node.querySelectorAll('iframe, frame');
+      } catch (e) {}
       for (const f of frames) {
         let d = null;
         try {
@@ -162,6 +185,23 @@
           d = null;
         }
         if (d) walk(d, depth + 1);
+      }
+
+      /* shadow root 里的内容 querySelectorAll 穿不过去，得自己走一遍。
+         自己面板/机器人的 shadow 要跳过，否则会把 UI 当成题目。 */
+      let all = [];
+      try {
+        all = node.querySelectorAll('*');
+      } catch (e) {}
+      for (const el of all) {
+        if (docs.length >= MAX_DOCS) break;
+        let sr = null;
+        try { sr = el.shadowRoot; } catch (e) { sr = null; }
+        if (!sr || seen.has(sr)) continue;
+        try {
+          if (el.id === HOST_ID || el.closest('#' + HOST_ID)) continue;
+        } catch (e) {}
+        walk(sr, depth + 1);
       }
     };
     walk(document, 0);
@@ -237,5 +277,5 @@
   const BLANK_MARK = /(_{2,}|＿{2,}|（\s{0,4}）|\(\s{0,4}\))/;
   const TYPE_CN = { single: '单选', multi: '多选', judge: '判断', blank: '填空', match: '匹配', matrix: '表格', essay: '论述', code: '编程' };
 
-  Object.assign(Q, { HOST_ID, LETTERS, VER, S, norm, squash, oneLine, isVisible, esc, allDocs, countFrames, commonAncestor, OPT_CTRL_SEL, nearestOptionBox, BLANK_MARK, TYPE_CN, textOf, htmlToText });
+  Object.assign(Q, { HOST_ID, LETTERS, VER, S, norm, squash, oneLine, isVisible, esc, allDocs, countFrames, commonAncestor, OPT_CTRL_SEL, nearestOptionBox, BLANK_MARK, TYPE_CN, textOf, htmlToText, upNode });
 })();

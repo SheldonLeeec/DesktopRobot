@@ -82,7 +82,24 @@
     if (ok === 0) {
       return `页面上有 ${raw} 个输入类元素，但全被初筛排除了（多半是搜索框、勾选框之类）。点「诊断」看细节。`;
     }
+    if (hasBigCanvas()) {
+      return '页面上有答题框，但题干和选项是画在 canvas 上的——DOM 里没有这些文字，读不到。只能自己看着答。';
+    }
     return `页面上有 ${raw} 个输入类元素、${ok} 个通过初筛，但没拼成完整题目。点「诊断」看细节。`;
+  }
+
+  /* 题干画在 canvas 上：DOM 里只有空 radio，文字根本不存在，任何选择器都读不到 */
+  function hasBigCanvas() {
+    try {
+      for (const doc of allDocs()) {
+        const cs = doc.querySelectorAll('canvas');
+        for (const c of cs) {
+          const r = c.getBoundingClientRect();
+          if (r.width >= 240 && r.height >= 60) return true;
+        }
+      }
+    } catch (e) {}
+    return false;
   }
 
   /* 气泡和桌宠只有一行位置，用短句；详细原因放面板的「诊断」里 */
@@ -109,6 +126,7 @@
     }
     if (ro > 0 && ro === raw) return '答题框是只读的';
     if (ok === 0) return '输入框都被排除了';
+    if (hasBigCanvas()) return '题干画在画布上，读不到';
     return '没拼成完整题目';
   }
 

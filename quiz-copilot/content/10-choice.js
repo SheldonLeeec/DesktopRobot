@@ -5,7 +5,7 @@
  * ============================================================ */
 (() => {
   const Q = (window.__QC = window.__QC || {});
-  const { HOST_ID, LETTERS, VER, S, norm, squash, oneLine, isVisible, esc, allDocs, countFrames, commonAncestor, OPT_CTRL_SEL, nearestOptionBox, BLANK_MARK, TYPE_CN, textOf } = Q;
+  const { HOST_ID, LETTERS, VER, S, norm, squash, oneLine, isVisible, esc, allDocs, countFrames, commonAncestor, OPT_CTRL_SEL, nearestOptionBox, BLANK_MARK, TYPE_CN, textOf, upNode } = Q;
   function optionText(inp) {
     const label = (inp.labels && inp.labels[0]) || inp.closest('label');
     let t = '';
@@ -114,12 +114,17 @@
     const optSet = new Set(
       (opts || []).map((o) => oneLine(o.text)).filter((x) => x && x.length >= 2)
     );
+    /* 行内样式的选项会被 innerText 粘成一串（Shadow DOM 里页面 CSS 进不去，
+       label 不会换行）。这一串和「所有选项拼起来」一样时，不能当题干。 */
+    const gluedOpts = Array.from(optSet).join('').replace(/\s+/g, '');
     const cands = [];
     let el = root;
 
-    for (let depth = 0; depth < 6 && el; depth++) {
-      if (el === doc.body || el === doc.documentElement) break;
-      const cnt = el.querySelectorAll('input[type="radio"],input[type="checkbox"]').length;
+    /* 往上走 9 层：Shadow DOM 里「选项 → shadow root → 宿主」会多占两级 */
+    for (let depth = 0; depth < 9 && el; depth++) {
+      if (el.nodeType === 1 && el === doc.documentElement) break;
+      const isDocRoot = el.nodeType === 1 && el === doc.body;
+      const cnt = el.querySelectorAll ? el.querySelectorAll(OPT_CTRL_SEL).length : 0;
       if (cnt > groupSize) break; // 再往上就跨到别的题了
 
       let t = squash(textOf(el));
@@ -127,9 +132,13 @@
       if (el !== root && optBlob) t = t.split(optBlob).join('\n');
 
       const joined = cleanStemText(t, optSet);
-      if (joined.length >= 4) cands.push(joined);
+      const flat = joined.replace(/\s+/g, '');
+      if (joined.length >= 4 && !(gluedOpts && flat === gluedOpts)) cands.push(joined);
 
-      el = el.parentElement;
+      /* body 只试一层：题目直接挂在 body 下（没有 .que 这类包裹）时，
+         题干只能从整页文字里扣；再往上就没东西了。 */
+      if (isDocRoot) break;
+      el = upNode ? upNode(el) : el.parentElement;
     }
 
     if (cands.length) {

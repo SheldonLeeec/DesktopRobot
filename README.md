@@ -94,7 +94,8 @@ Key 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请�
 
 ## 已知限制
 
-- **跨域 iframe 读不到**，这是浏览器安全策略，任何扩展都一样；把题目页单独开一个标签
+- **跨域 iframe**：会往里补注入脚本再读，能应付大多数「题目在框里」的考试页；但如果框里又套了一层跨域框、或者页面根本不允许注入脚本，仍然读不到（这是浏览器安全策略，任何扩展都一样）
+- **Canvas / 图片画的题目**：题干和选项是画上去的，DOM 里没有文字节点，选不中也读不到；插件会明确告诉你是这个原因，而不是笼统说「没认出题目」
 - **纯图文的空位**（画了横线但没有真输入框）能识别、能给答案，但填不进去
 - **图片匹配题**只能靠 `alt`、`title` 或文件名推断，图名是 `image1.png` 这种就没辙
 - **编程题只写不跑**：代码写进编辑器就停手，不点「运行」也不点「提交」——判题结果它拿不到，也不该替你做决定。代码对不对请自己跑一遍示例再交
@@ -153,14 +154,26 @@ quiz-copilot/
 
 ### 改完先自查
 
-两个脚本，都不需要装依赖：
+三个脚本，都不需要装依赖：
 
 ```bash
 node _gencodecheck.js   # 逻辑断言：读题、提示词、回复解析、通道分流（33 条）
-node _runharness.js     # UI 回归：无头 Chrome 打开 _test-harness.html（153 条）
+node _runharness.js     # UI 回归：无头 Chrome 打开 _test-harness.html（171 条）
+node _genbridge.js      # 桥：补注入、frame 路由（4 条）
 ```
 
 `_runharness.js` 会先用 `_gentest.js` 重新生成测试页，再驱动 Chrome 跑一遍，只打印 PASS / FAIL，退出码 0 表示全过。改 JS/CSS 之前跑一次，能省掉「reload 扩展、刷新页面、手点一遍」的来回。
+
+### 模拟考场（对抗测试）
+
+`lab/` 里放了一组「故意让人读不到」的页面，用来验证读题能力到底能过哪几关：
+
+```bash
+node lab/build.js   # 把 content 脚本内联进 lab/hostile.html
+node lab/run.js     # 起两个本地服务（127.0.0.1:8801 / 127.0.0.2:8802）跑一遍
+```
+
+覆盖五种写法：普通题、`user-select:none` + 拦 copy、Shadow DOM、Canvas 渲染、跨域 iframe。也可以直接开着扩展打开 `lab/hostile.html` 手点一遍（需要先起静态服务，因为跨域那条要两个源）。
 
 ### 改版本号时必须补日志
 
