@@ -5,14 +5,14 @@
  * ============================================================ */
 (() => {
   const Q = (window.__QC = window.__QC || {});
-  const { HOST_ID, LETTERS, VER, S, norm, squash, oneLine, isVisible, esc, allDocs, countFrames, commonAncestor, OPT_CTRL_SEL, nearestOptionBox, BLANK_MARK, TYPE_CN } = Q;
+  const { HOST_ID, LETTERS, VER, S, norm, squash, oneLine, isVisible, esc, allDocs, countFrames, commonAncestor, OPT_CTRL_SEL, nearestOptionBox, BLANK_MARK, TYPE_CN, textOf } = Q;
   function optionText(inp) {
     const label = (inp.labels && inp.labels[0]) || inp.closest('label');
     let t = '';
-    if (label) t = label.innerText || label.textContent || '';
+    if (label) t = textOf(label);
     if (!oneLine(t)) {
       const p = inp.parentElement;
-      const pt = p ? p.innerText || '' : '';
+      const pt = p ? textOf(p) : '';
       if (oneLine(pt) && oneLine(pt).length < 200) t = pt;
     }
     if (!oneLine(t)) {
@@ -88,7 +88,7 @@
      取第一个像题干的；都不像就取最长的 */
   function extractStem(root, opts, groupSize) {
     const doc = root.ownerDocument || document;
-    const optBlob = squash(root.innerText || '');
+    const optBlob = squash(textOf(root));
     const optSet = new Set(
       (opts || []).map((o) => oneLine(o.text)).filter((x) => x && x.length >= 2)
     );
@@ -100,7 +100,7 @@
       const cnt = el.querySelectorAll('input[type="radio"],input[type="checkbox"]').length;
       if (cnt > groupSize) break; // 再往上就跨到别的题了
 
-      let t = squash(el.innerText || '');
+      let t = squash(textOf(el));
       // el === root 时整块就是选项，不能扣（否则会把自己扣空）
       if (el !== root && optBlob) t = t.split(optBlob).join('\n');
 
@@ -119,7 +119,7 @@
     let sib = root.previousElementSibling;
     let guard = 0;
     while (sib && guard++ < 4) {
-      const t = squash(sib.innerText || '');
+      const t = squash(textOf(sib));
       if (t.length >= 4) return clampStem(t);
       sib = sib.previousElementSibling;
     }
@@ -136,7 +136,7 @@
         p = p.previousElementSibling;
         continue;
       }
-      const t = squash(p.innerText || '');
+      const t = squash(textOf(p));
       const head = t.split('\n')[0].trim();
       if (t.length >= 4 && !RE_OPT_LINE.test(head)) return clampStem(t);
       p = p.previousElementSibling;

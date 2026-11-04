@@ -97,6 +97,16 @@
     return null;
   }
 
+  /* 当前这页的题干指纹：用来分辨「同一页重新加载」和「翻到下一页但 URL 没变」 */
+  function pageSig() {
+    try {
+      const qs = Q.extractAll();
+      return qs[0] ? Q.oneLine(qs[0].stem).slice(0, 40) : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
   /* ---------- 进度存盘：整页跳转后靠它续上 ---------- */
   function saveState() {
     try {
@@ -107,6 +117,7 @@
           total: total,
           href: location.href,
           base: baseOf(location.href),
+          sig: pageSig(),
           updatedAt: Date.now()
         }
       });
@@ -122,6 +133,10 @@
   /* ---------- 点完下一页，等页面真的换掉 ---------- */
   async function waitForNewPage(prev) {
     const t0 = Date.now();
+    const old = S.questions || [];
+    const oldFirst = old[0] ? Q.oneLine(old[0].stem).slice(0, 40) : '';
+    let lastProbe = 0;
+
     while (Date.now() - t0 < PAGE_TIMEOUT) {
       await sleep(280);
       if (stopFlag) return false;
@@ -129,12 +144,27 @@
       if (now.href !== prev.href) return true;
       if (now.ctrl !== prev.ctrl) return true;
       if (now.title !== prev.title) return true;
+
+      /* URL / 控件数都不变的站内翻页（D2L、Moodle 的页内跳页）：
+         每秒比一次题干，别傻等满 15 秒——17 页就是四分钟。 */
+      if (Date.now() - lastProbe >= 1000) {
+        lastProbe = Date.now();
+        try {
+          const hasCtrl = document.querySelectorAll(
+            'input[type="radio"],input[type="checkbox"],input[type="text"],textarea,select'
+          ).length > 0;
+          if (!hasCtrl) continue;            // 正在重绘，再等一会儿
+          const qs = Q.extractAll();
+          if (!qs.length) continue;
+          const newFirst = Q.oneLine(qs[0].stem).slice(0, 40);
+          if (qs.length !== old.length || newFirst !== oldFirst) return true;
+        } catch (e) {}
+      }
     }
+
     // 兜底：上面都没变化，但题目变了也算翻页（URL 不变的局部刷新站点）
     try {
       const qs = Q.extractAll();
-      const old = S.questions || [];
-      const oldFirst = old[0] ? Q.oneLine(old[0].stem).slice(0, 40) : '';
       const newFirst = qs[0] ? Q.oneLine(qs[0].stem).slice(0, 40) : '';
       if (qs.length && (qs.length !== old.length || newFirst !== oldFirst)) return true;
     } catch (e) {}
@@ -262,9 +292,14 @@
   }
 
   async function start(keepPages) {
-    if (running) return;
+    if (running) {
+      // 桌宠在等回话，别用静默 return 让它以为还在做
+      report({ ok: false, reason: 'busy', chain: 'warn', message: '已经在连续做题了' });
+      return;
+    }
     if (Q.isBusy && Q.isBusy()) {
       if (Q.mascot) Q.mascot.say('正在处理，稍等一下', 2200, false);
+      report({ ok: false, reason: 'busy', chain: 'warn', message: '上一轮还没结束，稍等一下' });
       return;
     }
 
@@ -335,7 +370,12 @@
         if (!c || !c.on) return;
         if (Date.now() - (c.updatedAt || 0) > RESUME_TTL) return clearState();
         if (baseOf(location.href) !== c.base) return clearState();  // 不是同一份卷子
-        if (location.href === c.href) return clearState();           // 这一页已经处理过了
+        /* 地址一样还要看题干：D2L 这类站内翻页 URL 根本不变，
+           只按「地址相同」判断会把整卷当成已处理过，连续做题直接停掉。 */
+        if (location.href === c.href) {
+          const sig = pageSig();
+          if (!c.sig || !sig || sig === c.sig) return clearState();
+        }
         resumePages = Number(c.pages) || 0;
         resumeTotal = Number(c.total) || 0;
         setTimeout(() => {

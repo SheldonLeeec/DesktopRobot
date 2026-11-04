@@ -233,7 +233,8 @@
     }
 
     if (!list.length && kind !== 'code-judge') {
-      list = parseTextToQuestions(document.body.innerText || '');
+      // 有些站点（D2L Brightspace）正文在 shadow DOM / html 属性里，innerText 是空的
+      list = parseTextToQuestions(Q.textOf ? Q.textOf(document.body) : document.body.innerText || '');
     }
 
     // 按页面顺序排好，选择题和填空题可能交错

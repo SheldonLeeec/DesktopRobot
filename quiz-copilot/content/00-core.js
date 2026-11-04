@@ -76,6 +76,67 @@
       .replace(/"/g, '&quot;');
   }
 
+  /* ============================================================
+   * 文本读取：兼容「正文不在 DOM 里」的页面
+   * D2L Brightspace 把题干和选项放在 <d2l-html-block html="..."> 的属性里，
+   * 内容渲染在 shadow DOM 中，innerText / textContent 读出来是空的。
+   * 这类页面上直接取文本会得到 0 道题，所以统一走 textOf()。
+   * ============================================================ */
+  function htmlToText(raw) {
+    const s = String(raw == null ? '' : raw);
+    if (!s) return '';
+    try {
+      const doc = new DOMParser().parseFromString(s, 'text/html');
+      return (doc.body && doc.body.textContent) || '';
+    } catch (e) {
+      return s.replace(/<[^>]*>/g, ' ');
+    }
+  }
+
+  /* 把子树里所有 d2l-html-block 的属性正文取出来（按 DOM 顺序） */
+  function attrTextOf(el) {
+    if (!el || !el.querySelectorAll) return '';
+    const parts = [];
+    let self = '';
+    try {
+      if (el.tagName === 'D2L-HTML-BLOCK' && el.hasAttribute('html')) {
+        self = htmlToText(el.getAttribute('html'));
+      }
+    } catch (e) {}
+    if (self) parts.push(self);
+
+    const base = squash((() => {
+      try { return el.innerText || el.textContent || ''; } catch (e) { return ''; }
+    })());
+
+    let blocks = [];
+    try {
+      blocks = el.querySelectorAll('d2l-html-block[html]');
+    } catch (e) {}
+    for (const b of blocks) {
+      let t = '';
+      try { t = htmlToText(b.getAttribute('html')); } catch (e) {}
+      const tn = squash(t);
+      // 已经出现在 innerText 里的就别重复拼一遍
+      if (tn && base.indexOf(tn) === -1) parts.push(t);
+    }
+    return parts.join('\n');
+  }
+
+  function textOf(el) {
+    if (!el) return '';
+    let base = '';
+    try {
+      base = el.innerText || '';
+    } catch (e) {}
+    if (!base) {
+      try { base = el.textContent || ''; } catch (e) {}
+    }
+    const extra = attrTextOf(el);
+    if (!extra) return base;
+    return base ? base + '\n' + extra : extra;
+  }
+
   /* 主文档 + 同源 iframe 文档（跨域的拿不到，返回 null 就跳过） */
   function allDocs() {
     const docs = [];
@@ -173,5 +234,5 @@
   const BLANK_MARK = /(_{2,}|＿{2,}|（\s{0,4}）|\(\s{0,4}\))/;
   const TYPE_CN = { single: '单选', multi: '多选', judge: '判断', blank: '填空', match: '匹配', matrix: '表格', essay: '论述', code: '编程' };
 
-  Object.assign(Q, { HOST_ID, LETTERS, VER, S, norm, squash, oneLine, isVisible, esc, allDocs, countFrames, commonAncestor, OPT_CTRL_SEL, nearestOptionBox, BLANK_MARK, TYPE_CN });
+  Object.assign(Q, { HOST_ID, LETTERS, VER, S, norm, squash, oneLine, isVisible, esc, allDocs, countFrames, commonAncestor, OPT_CTRL_SEL, nearestOptionBox, BLANK_MARK, TYPE_CN, textOf, htmlToText });
 })();

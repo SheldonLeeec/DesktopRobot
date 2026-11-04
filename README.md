@@ -84,7 +84,7 @@ Key 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请�
 
 | 题型 | 识别依据 | 能否填入 |
 |---|---|---|
-| 单选 / 多选 | radio / checkbox 分组（兼容 Moodle 每个选项独立 name） | 能 |
+| 单选 / 多选 | radio / checkbox 分组（兼容 Moodle 每个选项独立 name、D2L Brightspace 的 `<d2l-html-block>` 正文） | 能 |
 | 判断 | 两个选项且是「正确 / 错误」这类 | 能 |
 | 填空 | 文本框、数字框、contenteditable | 能，一题多空按顺序填 |
 | 表格 / 矩阵 | 一张表里多行多列都是输入框 | 能，按行从左到右 |

@@ -10,6 +10,27 @@
   const { S, extractAll, openPanel, togglePanel, render, solve, fillAll, noQuestionHint, diagnose } = Q;
 
   let flowBusy = false;
+  let flowTimer = null;
+
+  /* 卡死保险：页面可能被别的脚本抢走事件、模型也可能一直不回。
+     超过 2 分钟没有任何进展，就明确告诉桌宠「这轮没走完」，
+     而不是让它一直转圈。 */
+  function armFlowWatch() {
+    if (flowTimer) clearTimeout(flowTimer);
+    flowTimer = setTimeout(() => {
+      flowTimer = null;
+      if (!flowBusy) return;
+      flowBusy = false;
+      reportResult({ ok: false, reason: 'timeout' });
+    }, 120000);
+  }
+
+  function clearFlowWatch() {
+    if (flowTimer) {
+      clearTimeout(flowTimer);
+      flowTimer = null;
+    }
+  }
 
   /* 结果回传：网页里的小机器人被桌宠接管后会藏起来，
      完成情况只能靠这条消息告诉桌宠，别让用户干等 */
@@ -29,6 +50,8 @@
         }
       );
     } catch (e) {}
+    // 有进展就把卡死保险往后推
+    if (flowBusy) armFlowWatch();
   }
   Q.reportResult = reportResult;
 
@@ -72,11 +95,24 @@
     if ((st === 'done' || st === 'warn') && S.questions.length && !(opts && opts.redo)) {
       openPanel();
       render();
+      // 桌宠那边还在等消息，别让它空等
+      reportResult({
+        ok: true,
+        answered: S.questions.filter((q) => q.answer).length,
+        filled: 0,
+        total: S.questions.length,
+        already: true,
+        fromChain: fromChain
+      });
       return;
     }
-    if (flowBusy || S.busy) return;
+    if (flowBusy || S.busy) {
+      reportResult({ ok: false, reason: 'busy', fromChain: fromChain });
+      return;
+    }
 
     flowBusy = true;
+    armFlowWatch();
     S.diag = '';
     S.error = '';
     try {
@@ -182,6 +218,7 @@
       reportResult({ ok: false, reason: 'exception', error: String((e && e.message) || e).slice(0, 80), fromChain: fromChain });
     } finally {
       flowBusy = false;
+      clearFlowWatch();
     }
   }
 
@@ -288,8 +325,12 @@
     }
 
     if (msg.type === 'QC_ONEKEY') {
-      oneKeyFlow();
+      /* 先把应答发出去，再开始干活。
+         顺序反过来会出竞态：抽不到题时 oneKeyFlow 是同步跑完的，
+         结果消息会比应答更早到桌宠，随后被桌宠的「正在读题…」覆盖，
+         界面就永远停在读题状态。 */
       sendResponse({ ok: true });
+      setTimeout(() => { oneKeyFlow(); }, 0);
       return true;
     }
 
@@ -335,11 +376,15 @@
     }
 
     if (msg.type === 'QC_START') {
-      openPanel();
       S.questions = extractAll();
-      render();
-      if (S.questions.length) solve();
-      sendResponse({ ok: true, count: S.questions.length });
+      const n = S.questions.length;
+      // 同样先应答再干活动，避免结果比应答先到
+      sendResponse({ ok: true, count: n });
+      setTimeout(() => {
+        openPanel();
+        render();
+        if (S.questions.length) solve();
+      }, 0);
       return true;
     }
   });

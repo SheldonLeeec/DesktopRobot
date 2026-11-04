@@ -805,6 +805,30 @@ ${scripts}
     rec('result channel sends QC_RESULT', !!resMsg && resMsg.result && resMsg.result.filled === 5,
       resMsg ? JSON.stringify(resMsg.result) : 'none');
 
+    /* 18. D2L Brightspace：题干和选项只在 <d2l-html-block html="..."> 的属性里，
+       innerText 读不到。加 textOf 之前这里会读成 0 道题。 */
+    var d2l = document.createElement('div');
+    d2l.id = 'd2l-fixture';
+    d2l.innerHTML =
+      '<div class="dco">Question 1 (1 point)</div>' +
+      '<div class="dcs">' +
+      '<d2l-html-block html="&lt;p&gt;During a sprint the team is blocked by a missing test server. What should the Scrum Master do?&lt;/p&gt;"></d2l-html-block>' +
+      '<fieldset><table><tbody>' +
+      '<tr><td><input type="radio" name="d2lq1" id="d2la"><label for="d2la"><d2l-html-block html="Assign more features to the team."></d2l-html-block></label></td></tr>' +
+      '<tr><td><input type="radio" name="d2lq1" id="d2lb"><label for="d2lb"><d2l-html-block html="Change the product requirements."></d2l-html-block></label></td></tr>' +
+      '<tr><td><input type="radio" name="d2lq1" id="d2lc"><label for="d2lc"><d2l-html-block html="Remove the impediment with the technical team."></d2l-html-block></label></td></tr>' +
+      '</tbody></table></fieldset></div>';
+    document.body.appendChild(d2l);
+    await sleep(30);
+    var d2lQs = Q.extractAll().filter(function (q) { return q.root && d2l.contains(q.root); });
+    rec('d2l html-block stem readable', d2lQs.length === 1 && /Scrum Master/.test(d2lQs[0].stem),
+      d2lQs.length ? d2lQs[0].stem.slice(0, 50) : 'count=' + d2lQs.length);
+    rec('d2l html-block options readable', !!d2lQs[0] &&
+      d2lQs[0].options.filter(function (o) { return o.text && o.text.length > 10; }).length === 3,
+      d2lQs[0] ? JSON.stringify(d2lQs[0].options.map(function (o) { return o.text.slice(0, 14); })) : 'none');
+    d2l.parentNode.removeChild(d2l);
+    await sleep(20);
+
     out.textContent = 'RESULT\\n' + R.join('\\n') + '\\nDONE';
   }
 

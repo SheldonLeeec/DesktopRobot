@@ -232,6 +232,10 @@
   let bridgeOn = false;
   let page = null;
   let lastQuizAsk = 0;
+  /* 每收到一条结果就 +1。用来判断「等应答的这段时间里有没有结果先到」：
+     失败时页面脚本是同步跑完的，结果可能比应答还早，不能被后面的
+     「正在读题…」覆盖掉，否则界面就永远停在读题状态。 */
+  let resultSeq = 0;
 
   function say(text, ms) {
     if (Q.mascot && Q.mascot.say) Q.mascot.say(text, ms || 5000, false);
@@ -354,12 +358,16 @@
     say('这就去看看这页', 1800);
     markSolveStart();
 
+    const seqBefore = resultSeq;
     let r;
     try {
       r = await api.bridgeSolve();
     } catch (e) {
       r = { ok: false, error: String((e && e.message) || e) };
     }
+
+    // 等待期间已经有结果了（可能早就答完/报错了），别用「正在读题」把它盖掉
+    if (resultSeq !== seqBefore) return true;
 
     if (r && r.ok) {
       setBot('thinking');
@@ -419,6 +427,7 @@
   if (api && api.onResult) {
     api.onResult(function (r) {
       if (!r) return;
+      resultSeq++;
 
       // 过程播报：读到几题 / 正在填
       if (r.stage === 'read') {
@@ -462,7 +471,10 @@
         const n = Number(r.filled != null ? r.filled : r.answered) || 0;
         const conflict = Number(r.conflict) || 0;
 
-        if (r.code) {
+        if (r.already) {
+          setBot('done');
+          sayClick('这页已经答过了，点这里看答案', 0);
+        } else if (r.code) {
           setBot(r.filled ? 'done' : 'warn');
           sayClick(
             r.filled ? '代码写进去了，点这里核对' : '代码算好了，但没写进编辑器，点这里看',
@@ -506,6 +518,14 @@
       } else if (r.reason === 'no-answer') {
         say('这次没拿到答案，再试一下', 6000);
         settle(7000);
+      } else if (r.reason === 'busy') {
+        setBot('thinking');
+        say('上一轮还在忙，等它做完再按', 5000);
+        touchSolveWatch();
+      } else if (r.reason === 'timeout') {
+        setBot('warn');
+        say('这轮太久没走完，可能被页面拦住了，再按一次试试', 7000);
+        settle(8000);
       } else {
         say('答题出错了：' + String(r.error || '').slice(0, 16), 6000);
         settle(8000);
