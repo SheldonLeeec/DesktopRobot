@@ -182,11 +182,15 @@ node _genvision.js      # 截图答题：视觉请求体与返回解析（4 条�
 `lab/` 里放了一组「故意让人读不到」的页面，用来验证读题能力到底能过哪几关：
 
 ```bash
-node lab/build.js   # 把 content 脚本内联进 lab/hostile.html
-node lab/run.js     # 起两个本地服务（127.0.0.1:8801 / 127.0.0.2:8802）跑一遍
+node lab/build.js   # 生成 hostile.html（改过 content 脚本后要重跑）
+node lab/serve.js   # 起静态服务，按提示的地址打开
+node lab/run.js     # 一键跑 hostile.html 的六种写法（需要两个本地源）
 ```
 
-覆盖五种写法：普通题、`user-select:none` + 拦 copy、Shadow DOM、Canvas 渲染、跨域 iframe。也可以直接开着扩展打开 `lab/hostile.html` 手点一遍（需要先起静态服务，因为跨域那条要两个源）。
+- `shot-test.html`：**截图答题专用**。三道题的题干和选项全部画在 canvas 上，DOM 读不到，只能靠截图；页面故意做长（有一道题要滚一屏才看到），用来验滚动截图会不会漏题。点「显示参考答案」可以自己对答案。
+- `hostile.html`：普通 / 防复制 / Shadow DOM / Canvas / 跨域 iframe / 同源 iframe 六种写法。
+
+用 `node lab/serve.js` 起服务、用 `http://127.0.0.1:8080/...` 打开——**别用 file://**，扩展默认没有「访问文件网址」权限，脚本注入不进去。
 
 ### 改版本号时必须补日志
 

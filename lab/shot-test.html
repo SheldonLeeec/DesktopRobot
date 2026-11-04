@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>截图答题测试卷</title>
+<style>
+  :root { color-scheme: light; }
+  body { max-width: 900px; margin: 28px auto 80px; padding: 0 20px;
+         font: 15px/1.7 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: #1b1f27; background: #fbfcfe; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .hint { font-size: 13px; color: #5b667a; background: #eef3fb; border: 1px solid #d7e2f2;
+          border-radius: 10px; padding: 10px 13px; margin: 12px 0 22px; }
+  .hint b { color: #1b3d73; }
+  .paper { background: #fff; border: 1px solid #dde3ee; border-radius: 12px; padding: 22px 24px; }
+  .q { margin: 0 0 26px; }
+  .q + .q { border-top: 1px dashed #e3e8f1; padding-top: 22px; }
+  canvas { display: block; width: 100%; max-width: 840px; height: auto; }
+  .bar { display: flex; align-items: center; gap: 12px; margin-top: 22px; font-size: 13px; color: #5b667a; }
+  button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid #c8d3e4;
+           background: #fff; color: #1b3d73; cursor: pointer; }
+  button:hover { background: #f2f6fd; }
+  #answers { margin-top: 14px; font-size: 14px; color: #1f6b3a; display: none; }
+  #answers.on { display: block; }
+  .spacer { height: 240px; }
+  .foot { font-size: 12px; color: #7b8698; margin-top: 18px; }
+</style></head>
+<body>
+<h1>截图答题测试卷</h1>
+<div class="hint">
+  这三道题的题干和选项都<b>画在 canvas 上</b>，DOM 里没有文字——普通模式只会提示「题干画在画布上，读不到」。<br>
+  打开桌宠设置 → <b>截图答题</b> → 按 <b>Ctrl + Alt + A</b>，它会滚动截图再让模型看图作答。<br>
+  答案会出现在浏览器面板里；点「显示参考答案」可以自己对一下。
+</div>
+
+<div class="paper">
+  <div class="q"><canvas id="q1" width="1260" height="360"></canvas></div>
+  <div class="q"><canvas id="q2" width="1260" height="360"></canvas></div>
+  <div class="spacer"></div>
+  <div class="q"><canvas id="q3" width="1260" height="360"></canvas></div>
+
+  <div class="bar">
+    <button id="show">显示参考答案</button>
+    <span>页面故意做得很长，用来验证「滚动截图」会不会漏题。</span>
+  </div>
+  <div id="answers"></div>
+</div>
+
+<div class="foot">题目文字由 canvas 绘制，不可选中、不可复制——和那类「能选中但插件读不到」的页面不同，这一页连选都选不中。</div>
+
+<script>
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+
+const QUESTIONS = [
+  {
+    stem: 'Which planet is the largest in the Solar System?',
+    options: ['Earth', 'Jupiter', 'Saturn', 'Mars'],
+    answer: 'B'
+  },
+  {
+    stem: 'What is 17 × 24?',
+    options: ['388', '408', '418', '428'],
+    answer: 'B'
+  },
+  {
+    stem: 'Which language runs natively inside a web browser?',
+    options: ['Python', 'Java', 'JavaScript', 'C#'],
+    answer: 'C'
+  }
+];
+
+function draw(id, q, index) {
+  const cv = document.getElementById(id);
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  // 白底（截图里看起来像正常试卷）
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textBaseline = 'alphabetic';
+
+  // 题号
+  ctx.fillStyle = '#6b7688';
+  ctx.font = '500 26px system-ui, "Microsoft YaHei", sans-serif';
+  ctx.fillText('Question ' + (index + 1) + ' (1 point)', 40, 54);
+
+  // 题干（自动换行）
+  ctx.fillStyle = '#141922';
+  ctx.font = '600 34px system-ui, "Microsoft YaHei", sans-serif';
+  const maxW = W - 80;
+  let line = '';
+  let y = 112;
+  for (const ch of q.stem) {
+    const t = line + ch;
+    if (ctx.measureText(t).width > maxW && line) {
+      ctx.fillText(line, 40, y);
+      y += 46;
+      line = ch;
+    } else {
+      line = t;
+    }
+  }
+  if (line) { ctx.fillText(line, 40, y); y += 46; }
+
+  // 选项
+  ctx.font = '30px system-ui, "Microsoft YaHei", sans-serif';
+  const letters = ['A', 'B', 'C', 'D'];
+  q.options.forEach((opt, i) => {
+    const oy = y + 18 + i * 48;
+    // 圆圈
+    ctx.beginPath();
+    ctx.arc(54, oy - 10, 11, 0, Math.PI * 2);
+    ctx.strokeStyle = '#9aa6ba';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    // 字母 + 文本
+    ctx.fillStyle = '#1b1f27';
+    ctx.fillText(letters[i] + '.  ' + opt, 84, oy);
+  });
+}
+
+QUESTIONS.forEach((q, i) => draw('q' + (i + 1), q, i));
+
+document.getElementById('show').addEventListener('click', () => {
+  const box = document.getElementById('answers');
+  box.innerHTML = QUESTIONS.map((q, i) =>
+    '第 ' + (i + 1) + ' 题：' + q.answer + ' —— ' + q.options['ABCD'.indexOf(q.answer)]
+  ).join('<br>');
+  box.classList.add('on');
+});
+</script>
+</body></html>

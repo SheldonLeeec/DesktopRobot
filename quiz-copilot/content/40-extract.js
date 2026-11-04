@@ -71,6 +71,9 @@
       if (frames.total > frames.readable) {
         return '页面上没有任何答题框，且有内嵌页读不到（跨域 iframe）——题目可能就在里面。用「读取选中文字」框选题干也能作答。';
       }
+      if (hasBigCanvas()) {
+        return '页面上没有答题框，但有一块大画布——题目多半是画在 canvas 上的，DOM 里没有文字。打开桌宠设置的「截图答题」，或自己看图作答。';
+      }
       if (frames.total) {
         return '页面和内嵌页里都没有答题框，可能题目还没渲染完，或者这页不是答题页。';
       }
@@ -122,6 +125,7 @@
 
     if (raw === 0) {
       if (frames.total > frames.readable) return '题目在跨域框里，读不到';
+      if (hasBigCanvas()) return '题干画在画布上，读不到';
       return '这页没有答题框';
     }
     if (ro > 0 && ro === raw) return '答题框是只读的';
