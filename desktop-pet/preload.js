@@ -24,6 +24,11 @@ contextBridge.exposeInMainWorld('petAPI', {
   onFocusState: (cb) => ipcRenderer.on('focus:state', (_e, data) => cb(data)),
   outfitBounds: (wear) => ipcRenderer.send('pet:outfitBounds', wear),
   setPetScale: (scale) => ipcRenderer.send('pet:scale', scale),
+
+  // 表演舞台：史诗动画要飞出屏幕时，请主进程把窗口临时向上加高
+  stageRequest: (req) => ipcRenderer.invoke('pet:stage', req),
+  stageEnd: () => ipcRenderer.send('pet:stage-end'),
+  onStageReset: (cb) => ipcRenderer.on('pet:stage-reset', (_e, r) => cb(r)),
   openWardrobe: () => ipcRenderer.send('wardrobe:open'),
   closeWardrobe: () => ipcRenderer.send('wardrobe:close'),
   perform: (id) => ipcRenderer.send('wardrobe:perform', id),

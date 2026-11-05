@@ -68,3 +68,18 @@ footer {display:flex;align-items:center;justify-content:space-between;padding:12
 .action-hint {font-size:10px;color:#a8b9dc;margin:7px 0 2px;}
 .collection nav {flex-wrap:wrap;gap:5px;}
 .hero-bot .qc-stage-particles {display:block;}
+
+/* 表演舞台：桌宠里由 pet.js 注入，这里给预览一套自己的预算。
+   史诗动作的舞台要更高、机器人要小一点，否则场景一定被 overflow 裁掉。 */
+.qc-bot.mannequin {--stage-h:8px;--stage-l:16px;--stage-r:16px;}
+.qc-bot.mannequin.hero-bot {--stage-h:15px;--stage-l:18px;--stage-r:18px;}
+.stage {transition:height .22s ease;}
+.stage[data-epic] {height:300px;}
+.stage[data-epic] .hero {transform:none;}
+.stage[data-epic] .hero-bot {transform:scale(1.8);--stage-h:56px;--stage-l:32px;--stage-r:32px;}
+.stage[data-epic] .stage-caption {display:none;}
+.stage[data-epic] .pedestal {bottom:26px;opacity:.45;}
+@media(max-width:650px) {
+  .stage[data-epic] {height:260px;}
+  .stage[data-epic] .hero-bot {transform:scale(1.5);--stage-h:52px;--stage-l:26px;--stage-r:26px;}
+}

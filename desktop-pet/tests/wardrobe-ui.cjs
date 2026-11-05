@@ -25,8 +25,8 @@ await run(studio,"window.__QC.S.shadow.querySelector('[data-tab=hat]').click()")
 await run(studio,"const search=window.__QC.S.shadow.querySelector('.search');search.value='厨师';search.dispatchEvent(new Event('input'));");
 assert.equal(await run(studio,"window.__QC.S.shadow.querySelectorAll('[data-item]').length"),1);checks.push('search finds chef hat');
 await run(studio,"window.__QC.S.shadow.querySelector('.search').value='';window.__QC.S.shadow.querySelector('.search').dispatchEvent(new Event('input'));");
-assert.equal(await run(studio,"Object.values(window.__QC.mascot.WEAR_ITEMS).reduce((n,a)=>n+a.length-1,0)"),89);checks.push('89 wearable pieces registered');
-assert.equal(await run(studio,'window.__wardrobe.presets.length'),39);checks.push('39 curated outfits');
+assert.equal(await run(studio,"Object.values(window.__QC.mascot.WEAR_ITEMS).reduce((n,a)=>n+a.length-1,0)"),99);checks.push('99 wearable pieces registered');
+assert.equal(await run(studio,'window.__wardrobe.presets.length'),46);checks.push('46 curated outfits');
 
 studio.setSize(520,500);await shot('wardrobe-small');studio.setSize(760,620);
 

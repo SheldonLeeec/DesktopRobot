@@ -164,7 +164,11 @@
     const st = document.createElement('style');
     st.textContent = `
       .qc-chat {
-        position: absolute; left: 10px; top: 10px;
+        position: absolute; left: 10px;
+        /* bottom 定位：表演扩窗时窗口向上长高，底边不动，
+           面板才不会跟着窗口顶一起被顶出屏幕。
+           90.67 = 346.67(视口) - 10(上边距) - 246(面板高) */
+        top: auto; bottom: 90.67px;
         width: 288px; height: 300px;
         display: none; flex-direction: column;
         background: #15171e; color: #e8eaef;

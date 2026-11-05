@@ -53,7 +53,14 @@
     {"name": "小小消防员", "skin": "peach", "wear": {"hat": "firehat", "outfit": "firefighter", "prop": "flag"}},
     {"name": "温柔治愈师", "skin": "mint", "wear": {"outfit": "doctor", "prop": "flower"}},
     {"name": "晚安星云", "skin": "blue", "wear": {"hat": "sleepcap", "outfit": "pajamas", "prop": "book"}},
-    {"name": "剑与星光", "skin": "ink", "wear": {"hat": "crown", "outfit": "armor", "prop": "sword"}}
+    {"name": "剑与星光", "skin": "ink", "wear": {"hat": "crown", "outfit": "armor", "prop": "sword"}},
+{"name": "火箭驾驶服", "skin": "blue", "wear": {"outfit": "pilot2", "prop": "none"}},
+{"name": "地底矿工服", "skin": "blue", "wear": {"outfit": "miner2", "prop": "shovel2"}},
+{"name": "月光观星袍", "skin": "blue", "wear": {"outfit": "moon2", "prop": "net2"}},
+{"name": "风暴探险服", "skin": "blue", "wear": {"outfit": "storm2", "prop": "umbrella"}},
+{"name": "花园工作服", "skin": "blue", "wear": {"outfit": "garden2", "prop": "flower"}},
+{"name": "极地防寒服", "skin": "blue", "wear": {"outfit": "ice2", "prop": "lantern"}},
+{"name": "马戏礼服", "skin": "blue", "wear": {"outfit": "circus2", "prop": "wind2"}}
   ].map(p=>({...p,wear:{...blank,...p.wear}}));
   let raw={};try{raw=JSON.parse(localStorage.getItem('qc.pet.store')||'{}');}catch(_){}
   Q.S.botWear=raw.botWear||blank;
@@ -70,7 +77,13 @@
     <footer><span class="status" role="status" aria-live="polite">选中即穿戴 · 自动保存</span><button class="done">穿好了</button></footer>`;
   root.append(card);
   const picker=card.querySelector('.action-picker');
-  Object.entries(Q.motion.actions).forEach(([id,a])=>{const option=document.createElement('option');option.value=id;option.textContent=a.name;picker.append(option);});
+  const epicGroup=document.createElement('optgroup');
+  epicGroup.label='史诗表演 · 6~9 秒';
+  Object.entries(Q.motion.actions).forEach(([id,a])=>{
+    const option=document.createElement('option');option.value=id;option.textContent=a.name;
+    (a.tier==='epic'?epicGroup:picker).append(option);
+  });
+  if(epicGroup.children.length)picker.append(epicGroup);
   const $=s=>card.querySelector(s);
   function status(text){$('.status').textContent=text;}
   function render(){

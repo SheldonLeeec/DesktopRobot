@@ -13,24 +13,34 @@ async function shot(w,name){w.webContents.invalidate();await wait(500);fs.writeF
 console.log('Motion artifacts:',output);
 app.whenReady().then(async()=>{try{
   pet=win(990,520);await pet.loadFile(path.join(root,'renderer/index.html'));
+  await pet.webContents.setZoomFactor(1.5);   // 和 main.js 一致，否则测不到视口裁切
   studio=win(900,800);await studio.loadFile(path.join(root,'renderer/wardrobe.html'));await wait(200);
-  const ids=await run(pet,'Object.keys(__QC.motion.actions)');assert.equal(ids.length,18);
+  const ids=await run(pet,'Object.keys(__QC.motion.actions)');assert.equal(ids.length,29);
+  let quick=0,epic=0;
   for(const id of ids){
+    const tier=await run(pet,`__QC.motion.actions[${JSON.stringify(id)}].tier||'quick'`);
     assert.equal(await run(pet,`__QC.motion.perform(${JSON.stringify(id)},{quiet:true})`),true);
     await wait(60);
-    const a=await run(pet,`(()=>{const n=__QC.mascot.getEl();return {id:n.dataset.performance,particles:n.querySelectorAll('.qc-stage-particles i').length,animation:getComputedStyle(n.querySelector('.qc-bot-body')).animationName};})()`);
-    assert.equal(a.id,id);assert.equal(a.particles,6);assert.match(a.animation,/qc-stage/);
+    const a=await run(pet,`(()=>{const n=__QC.mascot.getEl();return {id:n.dataset.performance,tier:n.dataset.tier,particles:n.querySelectorAll('.qc-stage-particles i').length,epic:n.querySelectorAll('.qc-epic').length,nodes:n.querySelectorAll('.qc-epic *').length,animation:getComputedStyle(n.querySelector('.qc-bot-body')).animationName};})()`);
+    assert.equal(a.id,id);assert.equal(a.tier,tier);
+    if(tier==='epic'){
+      epic++;assert.ok(a.epic>0,'no epic layers for '+id);assert.match(a.animation,/^ep-/);
+      assert.ok(a.nodes<=80,'node budget '+a.nodes+' for '+id);
+    }else{
+      quick++;assert.equal(a.particles,6);assert.match(a.animation,/qc-(stage|rocket|digger)/);
+    }
+    await run(pet,`__QC.motion.cancel(__QC.mascot.getEl())`);await wait(30);
   }
-  checks.push('all 18 actions animate with one bounded particle layer');
+  assert.equal(quick+epic,29);assert.equal(quick,22);assert.equal(epic,7);
+  checks.push('29 actions: 22 quick with one particle layer, 7 epic with layered scenes under budget');
   await run(pet,`__QC.motion.perform('magic',{quiet:true})`);await wait(100);
   await run(pet,`__QC.motion.perform('magic',{quiet:true})`);
   assert.equal(await run(pet,`__QC.mascot.getEl().querySelectorAll('.qc-stage-particles').length`),1);
   await wait(2800);assert.equal(await run(pet,`!!__QC.mascot.getEl().dataset.performance`),false);
   checks.push('repeated actions restart and clean up on completion');
   for(const [key,value] of [['dragging','1'],['focus','1'],['travel','plane'],['pull','left'],['state','thinking']]){
-    await run(pet,`__QC.motion.perform('magic',{quiet:true});__QC.mascot.getEl().dataset[${JSON.stringify(key)}]=${JSON.stringify(value)}`);await wait(50);
-    assert.equal(await run(pet,`!!__QC.mascot.getEl().dataset.performance`),false);
-    assert.equal(await run(pet,`__QC.motion.perform('magic',{quiet:true})`),false);
+    const result=await run(pet,`(async()=>{const n=__QC.mascot.getEl();__QC.motion.perform('magic',{quiet:true});n.dataset[${JSON.stringify(key)}]=${JSON.stringify(value)};await Promise.resolve();return [!!n.dataset.performance,__QC.motion.perform('magic',{quiet:true})];})()`);
+    assert.deepEqual(result,[false,false],key);
     await run(pet,`delete __QC.mascot.getEl().dataset[${JSON.stringify(key)}];__QC.mascot.getEl().dataset.state='idle'`);
   }
   checks.push('dragging, focus, travel, pulling and work interrupt and block performances');
@@ -61,7 +71,7 @@ app.whenReady().then(async()=>{try{
   // Every existing expression, then every new action at its middle pose.
   const moods=await run(studio,`[...new Set([...__QC.mascot.CSS.matchAll(/data-mood="([a-z]+)"/g)].map(m=>m[1]))]`);
   await run(studio,`(()=>{const Q=__QC,s=Q.S.shadow;s.querySelector('h2').textContent='现有表情 · 共 ${moods.length} 种';s.querySelector('.grid').innerHTML=${JSON.stringify(moods)}.map(m=>'<div class="item"><span class="mini-stage"><span class="qc-bot mannequin hero-bot" style="transform:scale(1.25)" data-performance="audit" data-state="idle" data-mood="'+m+'">'+Q.mascot.BOT_INNER+'</span></span><span class="item-name">'+m+'</span></div>').join('');})()`);await wait(500);await shot(studio,'expressions');
-  await run(studio,`(()=>{const Q=__QC,s=Q.S.shadow;s.querySelector('h2').textContent='18 种主题表演';s.querySelector('.grid').innerHTML=Object.entries(Q.motion.actions).map(([id,a])=>'<div class="item"><span class="mini-stage"><span class="qc-bot mannequin hero-bot" style="transform:scale(1.25)" data-state="idle" data-action-id="'+id+'" data-prop="'+({magic:'wand',bow:'cane',rain:'umbrella',guard:'shield',read:'book',float:'balloon',light:'lantern',paint:'brush',sing:'mic',scout:'telescope',bloom:'flower',flag:'flag',sweet:'lollipop'}[id]||'none')+'" data-outfit="'+(id==='space'?'astronaut':id==='dive'?'diving':'none')+'" data-hat="'+(id==='space'?'astronaut':id==='dive'?'diver':'none')+'">'+Q.mascot.BOT_INNER+'</span></span><span class="item-name">'+a.name+'</span></div>').join('');s.querySelectorAll('[data-action-id]').forEach(n=>Q.motion.preview(n,n.dataset.actionId));})()`);
+  await run(studio,`(()=>{const Q=__QC,s=Q.S.shadow;s.querySelector('h2').textContent='29 种主题表演';s.querySelector('.grid').innerHTML=Object.entries(Q.motion.actions).map(([id,a])=>'<div class="item"><span class="mini-stage"><span class="qc-bot mannequin hero-bot" style="transform:scale(1.25)" data-state="idle" data-action-id="'+id+'" data-prop="'+({magic:'wand',bow:'cane',rain:'umbrella',guard:'shield',read:'book',float:'balloon',light:'lantern',paint:'brush',sing:'mic',scout:'telescope',bloom:'flower',flag:'flag',sweet:'lollipop'}[id]||'none')+'" data-outfit="'+(id==='space'?'astronaut':id==='dive'?'diving':'none')+'" data-hat="'+(id==='space'?'astronaut':id==='dive'?'diver':'none')+'">'+Q.mascot.BOT_INNER+'</span></span><span class="item-name">'+a.name+'</span></div>').join('');s.querySelectorAll('[data-action-id]').forEach(n=>Q.motion.preview(n,n.dataset.actionId));})()`);
   await wait(700);await shot(studio,'performances');
   assert.deepEqual(errors,[]);checks.push('no renderer errors');
   fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({ok:true,checks,moods},null,2));

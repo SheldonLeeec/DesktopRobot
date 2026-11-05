@@ -17,6 +17,7 @@ const { petBox } = require('./wardrobe-bounds');
 const { DietEngine } = require('./diet-engine');
 const { parseMeal } = require('./diet-parse');
 const { analyzePhoto } = require('./diet-vision');
+const { createStage } = require('./stage');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -42,6 +43,7 @@ const CSS_BOT_H = 52;
 
 let win = null;
 let tray = null;let wardrobeWin = null;
+let stage = null;        // 表演舞台：史诗动画时临时向上长高
 let pomoWin = null;      // 番茄钟窗口
 let todoWin = null;      // 待办与提醒窗口
 let dietWin = null;      // 今天吃了什么
@@ -137,6 +139,7 @@ function updatePetBox(scale, wear) {
 /* 换桌宠大小：主进程只负责边界和贴边，视觉缩放由渲染层做。
    底边保持不动，所以窗口位置不主动挪，只在贴边时夹一下。 */
 function applyPetScale(scale, wear) {
+  stage?.restore('pet-scale');      // 扩高状态下的 bounds 不能拿来算贴边
   petScale = Math.max(0.7, Math.min(1, Number(scale) || 1));
   updatePetBox(petScale, wear == null ? currentWear : wear);
   if (!win || win.isDestroyed()) return petScale;
@@ -153,6 +156,7 @@ function applyPetScale(scale, wear) {
 
 ipcMain.on('pet:outfitBounds', (e, wear={}) => {
   if (!win || e.sender !== win.webContents) return;
+  stage?.restore('outfit-bounds');
   currentWear = wear;
   updatePetBox(petScale, currentWear);
   const b = win.getBounds(), p = clampToScreen(b.x, b.y);
@@ -166,6 +170,23 @@ ipcMain.on('pet:outfitBounds', (e, wear={}) => {
 ipcMain.on('pet:scale', (e, scale) => {
   if (!win || e.sender !== win.webContents) return;
   applyPetScale(scale, currentWear);
+});
+
+/* ---------------- 表演舞台 ---------------- */
+/* 渲染层要「飞出屏幕」时申请把窗口向上加高；单位一律是 CSS px。 */
+ipcMain.handle('pet:stage', (e, req = {}) => {
+  if (!win || e.sender !== win.webContents || !stage) return { ok: false, reason: 'denied' };
+  return stage.acquire({
+    id: req.id,
+    want: req.want,
+    mode: req.mode,
+    ttl: Math.min(20000, Number(req.ttl) || 12000)
+  });
+});
+
+ipcMain.on('pet:stage-end', (e) => {
+  if (!win || e.sender !== win.webContents || !stage) return;
+  stage.restore('renderer');
 });
 
 /* 气泡朝哪边：靠屏幕左缘时右边才放得下，其余情况都在左边 */
@@ -218,6 +239,16 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   // 默认整窗穿透；渲染层鼠标移到机器人身上再打开
   win.setIgnoreMouseEvents(true, { forward: true });
+
+  // 表演舞台：史诗动画要飞出屏幕时，把窗口临时向上长高。
+  // 只改 y/height，底边不动 —— 渲染层的机器人是 bottom 定位，屏幕位置不变。
+  stage = createStage({
+    getWin: () => win,
+    screen,
+    petBox: PET_BOX,
+    zoom: ZOOM,
+    onReset: (r) => { try { if (win && !win.isDestroyed()) win.webContents.send('pet:stage-reset', r); } catch (e) {} }
+  });
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -382,7 +413,17 @@ function menuTemplate(forTray) {
     { label: '⚡  让浏览器答题' + (hk ? '    ' + hk : ''), enabled: bridge.connected, click: () => send({ type: 'solve' }) },
     { label: '📋  打开答题面板', enabled: bridge.connected, click: () => bridge.send('panel-open') },
     ] },
-    { label: '✨  表演一下', click: () => send({ type: 'perform' }) },
+    { label: '✨  表演一下', submenu: [
+      { label: '随便来一个', click: () => send({ type: 'perform' }) },
+      { type: 'separator' },
+      { label: '🚀  火箭升空（飞出屏幕）', click: () => send({ type: 'perform', id: 'rocket' }) },
+      { label: '🌧  暴雨', click: () => send({ type: 'perform', id: 'rain' }) },
+      { label: '⛏  地底探险', click: () => send({ type: 'perform', id: 'dig' }) },
+      { label: '🌠  流星许愿', click: () => send({ type: 'perform', id: 'meteor' }) },
+      { label: '🌊  深海下潜', click: () => send({ type: 'perform', id: 'deepsea' }) },
+      { label: '🌌  极光雪原', click: () => send({ type: 'perform', id: 'aurora' }) },
+      { label: '🎆  烟花庆典', click: () => send({ type: 'perform', id: 'fireworks' }) }
+    ] },
     { label: '🎨  衣橱与换装', click: () => send({ type: 'wardrobe' }) },
     { label: '⌖  找回桌宠（移到右下角）', click: recenter }
   ];
@@ -407,6 +448,7 @@ let hintedHide = false;
 
 function toggleWin() {
   if (!win) return;
+  stage?.restore('toggle');
   if (win.isVisible()) {
     win.hide();
     // 藏起来就找不回来了（skipTaskbar + 托盘图标可能缩在 ^ 里），所以留一句话
@@ -427,6 +469,7 @@ function toggleWin() {
 
 function recenter() {
   if (!win) return;
+  stage?.restore('recenter');
   const initial = defaultPos();
   const p = clampToScreen(initial.x, initial.y);
   win.setBounds({ x: p.x, y: p.y, width: WIN_W, height: WIN_H });
@@ -1398,6 +1441,7 @@ async function abortCeremony(note, to, home, why) {
 }
 
 async function runCeremony(r) {
+  stage?.restore('ceremony');            // 颁奖要整窗移动，先把舞台收回去
   const p = petRect();
   const d0 = screen.getDisplayNearestPoint({ x: Math.round(p.x + p.w / 2), y: Math.round(p.y + p.h / 2) });
   const a = d0.workArea;
@@ -1791,6 +1835,7 @@ function stopFollow() {
 
 ipcMain.on('pet:dragStart', (e) => {
   if (!win || e.sender !== win.webContents) return;
+  stage?.restore('drag');                // 先收回舞台，拖拽按标准窗口尺寸算
   ceremonyAbort = 'pet';                 // 用户抢过机器人，别再自己跑
   if (cancelTimer) { clearTimeout(cancelTimer); cancelTimer = null; }
   startFollow(win);
@@ -2546,9 +2591,10 @@ if (!gotLock) {
     // 分辨率/显示器变化后重新收进屏幕内
     const restoreOnDisplayChange = () => {
       if (!win) return;
+      stage?.restore('display');
       const b = win.getBounds();
       const p = clampToScreen(b.x, b.y);
-      win.setPosition(p.x, p.y);
+      moveWindow(win, p.x, p.y, WIN_W, WIN_H);
       state = p;
       writeState();
       tellSide(true);
@@ -2563,6 +2609,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    try { stage?.restore('quit'); } catch (e) {}
     try { globalShortcut.unregisterAll(); } catch (e) {}
     try { appWatch.stop(); } catch (e) {}
     try { bridge.stop(); } catch (e) {}

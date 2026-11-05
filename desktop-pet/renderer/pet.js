@@ -15,11 +15,15 @@
   }
 
   /* 页面被整页放大 1.5 倍，所以这里的坐标是「放大后的 CSS 像素」。
-     990×420 的窗口 ÷ 1.5 = 660×280 的视口；
+     990×520 的窗口 ÷ 1.5 = 660×346.67 的视口；
      机器人放在偏右的 300 处，左右两侧都留得下气泡。
-     BOT_X 必须 > 260，否则机器人会自己把气泡翻到右边去。 */
+     BOT_X 必须 > 260，否则机器人会自己把气泡翻到右边去。
+
+     纵向用 bottom 定位：表演要飞出屏幕时，主进程会把窗口向上长高，
+     底边不动 ⇒ 机器人屏幕位置不动，不需要任何 JS 补偿。 */
   const BOT_X = 300;
-  const BOT_Y = 210;
+  const BOT_BOTTOM = 127 / 1.5;   // 127 DIP（520 - 393），÷1.5 得 CSS px
+  const BOT_H = 52;
 
   // Restore all clothing slots before mounting (including newly added outfits).
   chrome.storage.sync.get({botWear:null}, cfg => { if(cfg.botWear) Q.S.botWear=cfg.botWear; });
@@ -33,7 +37,18 @@
   // 气泡左右两侧现在都放得下，翻边交给扩展原本的 [data-bubble] 规则
   const override = document.createElement('style');
   override.textContent =
-    '.qc-bot:not(.qc-wd2-prev) { right: auto !important; bottom: auto !important; left: 300px !important; top: 210px !important; }' +
+    '.qc-bot:not(.qc-wd2-prev) {' +
+    '  right: auto !important; top: auto !important;' +
+    '  left: ' + BOT_X + 'px !important;' +
+    '  bottom: ' + BOT_BOTTOM.toFixed(4) + 'px !important;' +
+    // 表演舞台的可用高度：视口高度 - 底边留白 - 机器人高度。
+    // 窗口向上长高时 100vh 自动变大，CSS 不需要读 JS。
+    '  --bot-h: ' + BOT_H + 'px;' +
+    '  --bot-bottom: ' + BOT_BOTTOM.toFixed(4) + 'px;' +
+    '  --stage-h: calc(100vh - var(--bot-bottom) - var(--bot-h));' +
+    '  --stage-l: ' + BOT_X + 'px;' +
+    '  --stage-r: 310px;' +
+    '}' +
     // 便签停在左边时，把气泡翻到右边，别让纸压住话
     '.qc-bot[data-note-side="right"] .qc-bot-bubble {' +
     '  left: 54px !important; right: auto !important; transform-origin: 0 100% !important; }' +
@@ -67,7 +82,7 @@
   }
 
   el.style.left = BOT_X + 'px';
-  el.style.top = BOT_Y + 'px';
+  // 纵向交给 CSS 的 bottom（见上面的 override），这里不再写 top
 
   // 清掉可能残留的歪头状态（旧版本会挂上 lookmenu 且没人摘）
   delete el.dataset.lookmenu;
