@@ -2085,6 +2085,9 @@ if (!gotLock) {
           dietEngine.addMeal({ slot: 'breakfast', items: [{ name: '燕麦片', grams: 40 }, { name: '牛奶', grams: 250 }] });
           dietEngine.addMeal({ slot: 'lunch', items: [{ name: '米饭', grams: 200 }, { name: '番茄炒蛋', grams: 250 }, { name: '鸡腿', grams: 100 }] });
           dietEngine.addWater({ ml: 600 });
+          const kd = (n) => { const x = new Date(); x.setDate(x.getDate() - n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+          dietEngine.addWeight({ kg: 70.4, date: kd(3) });
+          dietEngine.addWeight({ kg: 69.7, date: kd(0) });
         } catch (e) {}
         openDiet();
         const w = dietWin;

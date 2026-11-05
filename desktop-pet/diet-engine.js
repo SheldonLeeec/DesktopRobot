@@ -499,9 +499,59 @@ class DietEngine {
       d.setDate(d.getDate() - i);
       const key = dayKey(d.getTime());
       const s = this.summary(key);
-      out.push({ date: key, intake: s.energy.intake, target: s.energy.target, score: s.nutrition.score, water: s.nutrition.water });
+      out.push({
+        date: key,
+        intake: s.energy.intake,
+        target: s.energy.target,
+        score: s.nutrition.score,
+        water: s.nutrition.water,
+        proteinPct: s.nutrition.rows.protein.pct,
+        veg: s.nutrition.veg,
+        empty: s.nutrition.emptyCalorie
+      });
     }
     return out;
+  }
+
+  /* 周报：7 天平均、达标天数、体重趋势、一句话建议 */
+  weekly(days = 7) {
+    const rows = this.range(days);
+    const t = this.targets();
+    const logged = rows.filter((r) => r.intake > 0);
+    const avg = logged.length ? Math.round(logged.reduce((n, r) => n + r.intake, 0) / logged.length) : 0;
+    const avgTarget = logged.length ? Math.round(logged.reduce((n, r) => n + r.target, 0) / logged.length) : t.kcal;
+
+    const onTarget = logged.filter((r) => r.intake >= r.target * 0.85 && r.intake <= r.target * 1.05).length;
+    const proteinDays = logged.filter((r) => r.proteinPct >= 0.9).length;
+    const vegDays = logged.filter((r) => r.veg >= 300).length;
+    const waterDays = logged.filter((r) => r.water >= t.water).length;
+    const emptyDays = logged.filter((r) => r.empty).length;
+    const tr = this.trend();
+
+    let advice = '';
+    if (logged.length >= 3) {
+      if (avg && avg < t.kcal * 0.8) advice = '这周平均吃得太少，掉的会是肌肉。把缺口收窄一点，多出来的给蛋白质';
+      else if (proteinDays <= logged.length / 2) advice = '蛋白达标天数太少。早餐加个鸡蛋或一杯牛奶最省事';
+      else if (vegDays <= logged.length / 2) advice = '蔬菜达标太少，晚饭固定加一份绿叶菜';
+      else if (tr.days >= 7 && tr.deltaKg <= -0.8) advice = '体重掉得有点快，每天可以多吃 100~150 kcal';
+      else if (logged.length >= 5 && Math.abs(tr.deltaKg) < 0.2) advice = '体重没怎么动，先看看油、酱料和零食是不是漏记了';
+      else advice = '这周挺稳，照这样继续';
+    }
+
+    return {
+      days: rows,
+      logged: logged.length,
+      avgIntake: avg,
+      avgTarget,
+      avgDeficit: Math.max(0, avgTarget - avg),
+      onTarget,
+      proteinDays,
+      vegDays,
+      waterDays,
+      emptyDays,
+      weight: tr,
+      advice
+    };
   }
 
   /* 体重趋势 + 反推 TDEE（数据够 10 天且体重有变化才给） */
@@ -637,7 +687,8 @@ class DietEngine {
       targets: this.targets(),
       summary: this.summary(),
       weights: this.data.weights.slice(-30),
-      trend: this.trend()
+      trend: this.trend(),
+      weekly: this.weekly(7)
     };
   }
 

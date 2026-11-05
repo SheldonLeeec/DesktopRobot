@@ -151,6 +151,38 @@
     el.wGoal.textContent = t.water;
   }
 
+  function renderWeekly() {
+    if (!data || !data.weekly) return;
+    const w = data.weekly;
+    const first = w.days[0] && w.days[0].date.slice(5);
+    const last = w.days[w.days.length - 1] && w.days[w.days.length - 1].date.slice(5);
+    const range = $('[data-week-range]');
+    if (range) range.textContent = `${first} – ${last}`;
+
+    const bars = $('[data-week-bars]');
+    if (bars) {
+      const max = Math.max(1, ...w.days.map((d) => Math.max(d.intake, d.target)));
+      bars.innerHTML = w.days
+        .map((d) => {
+          const px = d.intake ? Math.max(4, Math.round(Math.min(1, d.intake / max) * 54)) : 3;
+          const cls = !d.intake ? 's-none' : d.intake > d.target * 1.05 ? 's-over' : d.intake >= d.target * 0.85 ? 's-ok' : 's-low';
+          const wd = '日一二三四五六'[new Date(d.date + 'T00:00:00').getDay()];
+          return `<div class="wk-b"><i class="${cls}" style="height:${px}px"></i><span>${wd}</span></div>`;
+        })
+        .join('');
+    }
+
+    const nums = $('[data-week-nums]');
+    if (nums) {
+      nums.innerHTML = w.logged
+        ? `平均 <b>${w.avgIntake}</b> / 目标 ${w.avgTarget} · 缺口 <b>${w.avgDeficit}</b><br>热量达标 ${w.onTarget}/${w.logged} 天 · 蛋白 ${w.proteinDays} 天 · 蔬菜 ${w.vegDays} 天${w.emptyDays ? ` · 空热量 ${w.emptyDays} 天` : ''}`
+        : '这周还没记录，先记两天就能看出趋势。';
+    }
+
+    const adv = $('[data-week-advice]');
+    if (adv) adv.textContent = w.advice || (w.weight && w.weight.advice) || '';
+  }
+
   function renderDetail() {
     if (!data) return;
     const s = data.summary;
@@ -168,6 +200,7 @@
 
     const w = data.profile.weightKg;
     if (!el.weight.value) el.weight.value = String(w || '');
+    renderWeekly();
     const tr = data.trend || {};
     const bits = [];
     if (tr.days >= 2) bits.push(`体重 ${tr.first} → ${tr.last} kg（${tr.days} 天 ${tr.deltaKg > 0 ? '+' : ''}${tr.deltaKg}）`);

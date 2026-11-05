@@ -188,3 +188,26 @@ test('当天提醒条数到上限就不再发', () => {
   e.data.sentKeys = ['2026-11-05|log-breakfast'];
   assert.deepEqual(e.dueDietReminders(at('2026-11-05T19:00:00')), []);
 });
+
+test('周报：7 天平均、热量达标天数、蛋白不足会点名', () => {
+  const e = mk({});
+  for (const d of ['2026-11-03', '2026-11-04', '2026-11-05']) {
+    e.addMeal({ date: d, at: new Date(d + 'T12:00:00').getTime(), slot: 'lunch', items: [{ name: '烹调油', grams: 200 }] });
+  }
+  const w = e.weekly(7);
+  assert.equal(w.logged, 3);
+  assert.equal(w.avgIntake, 1798);      // 899 × 2
+  assert.equal(w.onTarget, 3);          // 1798 落在目标 ±5%
+  assert.equal(w.proteinDays, 0);
+  assert.match(w.advice, /蛋白/);
+  assert.equal(w.days.length, 7);
+});
+
+test('周报带上体重趋势：一周 -0.5kg', () => {
+  const e = mk({});
+  e.addWeight({ kg: 70, date: '2026-10-30' });
+  e.addWeight({ kg: 69.5, date: '2026-11-05' });
+  const w = e.weekly(7);
+  assert.equal(w.weight.deltaKg, -0.5);
+  assert.equal(w.weight.days, 6);
+});

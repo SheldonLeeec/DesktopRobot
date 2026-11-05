@@ -150,7 +150,9 @@ app.whenReady().then(async () => {
     await pause(260);
     const rows = await exec("document.querySelectorAll('.nrow').length");
     assert.ok(rows >= 13, 'rows=' + rows);
-    results.push('detail shows all nutrient rows');
+    assert.equal(await exec("document.querySelectorAll('.wk-b').length"), 7);
+    assert.match(await exec("document.querySelector('[data-week-nums]').textContent"), /平均|还没记录/);
+    results.push('detail shows nutrients and 7-day bars');
     await shot('diet-detail.png');
 
     // 空热量：把一天塞成奶茶 + 方便面（先关掉详情，截主界面）
