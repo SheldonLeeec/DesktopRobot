@@ -21,22 +21,22 @@ app.whenReady().then(async()=>{try{
     const tier=await run(pet,`__QC.motion.actions[${JSON.stringify(id)}].tier||'quick'`);
     assert.equal(await run(pet,`__QC.motion.perform(${JSON.stringify(id)},{quiet:true})`),true);
     await wait(60);
-    const a=await run(pet,`(()=>{const n=__QC.mascot.getEl();return {id:n.dataset.performance,tier:n.dataset.tier,particles:n.querySelectorAll('.qc-stage-particles i').length,epic:n.querySelectorAll('.qc-epic').length,nodes:n.querySelectorAll('.qc-epic *').length,animation:getComputedStyle(n.querySelector('.qc-bot-body')).animationName};})()`);
+    const a=await run(pet,`(()=>{const n=__QC.mascot.getEl();return {id:n.dataset.performance,tier:n.dataset.tier,fx:n.querySelectorAll('.qc-fx i').length,fxRoots:n.querySelectorAll('.qc-fx').length,fxNodes:n.querySelectorAll('.qc-fx *').length,epic:n.querySelectorAll('.qc-epic').length,nodes:n.querySelectorAll('.qc-epic *').length,animation:getComputedStyle(n.querySelector('.qc-bot-body')).animationName};})()`);
     assert.equal(a.id,id);assert.equal(a.tier,tier);
     if(tier==='epic'){
       epic++;assert.ok(a.epic>0,'no epic layers for '+id);assert.match(a.animation,/^ep-/);
       assert.ok(a.nodes<=80,'node budget '+a.nodes+' for '+id);
     }else{
-      quick++;assert.equal(a.particles,6);assert.match(a.animation,/qc-(stage|rocket|digger)/);
+      quick++;assert.equal(a.fxRoots,1,id+' fx roots');assert.ok(a.fx>=2&&a.fx<=6,id+' fx items '+a.fx);assert.ok(a.fxNodes<=10,id+' fx nodes '+a.fxNodes);assert.match(a.animation,/qc-q-/);
     }
     await run(pet,`__QC.motion.cancel(__QC.mascot.getEl())`);await wait(30);
   }
   assert.equal(quick+epic,29);assert.equal(quick,22);assert.equal(epic,7);
-  checks.push('29 actions: 22 quick with one particle layer, 7 epic with layered scenes under budget');
+  checks.push('29 actions: 22 quick with one character-scale fx layer, 7 epic with layered scenes');
   await run(pet,`__QC.motion.perform('magic',{quiet:true})`);await wait(100);
   await run(pet,`__QC.motion.perform('magic',{quiet:true})`);
-  assert.equal(await run(pet,`__QC.mascot.getEl().querySelectorAll('.qc-stage-particles').length`),1);
-  await wait(2800);assert.equal(await run(pet,`!!__QC.mascot.getEl().dataset.performance`),false);
+  assert.equal(await run(pet,`__QC.mascot.getEl().querySelectorAll('.qc-fx').length`),1);
+  await wait(3200);assert.equal(await run(pet,`!!__QC.mascot.getEl().dataset.performance`),false);
   checks.push('repeated actions restart and clean up on completion');
   for(const [key,value] of [['dragging','1'],['focus','1'],['travel','plane'],['pull','left'],['state','thinking']]){
     const result=await run(pet,`(async()=>{const n=__QC.mascot.getEl();__QC.motion.perform('magic',{quiet:true});n.dataset[${JSON.stringify(key)}]=${JSON.stringify(value)};await Promise.resolve();return [!!n.dataset.performance,__QC.motion.perform('magic',{quiet:true})];})()`);
@@ -59,7 +59,7 @@ app.whenReady().then(async()=>{try{
   checks.push('pet size scales around the bottom center');
   pet.webContents.debugger.attach('1.3');await pet.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await run(pet,`__QC.motion.cancel(__QC.mascot.getEl());__QC.mascot.clearMood();__QC.motion.perform('magic')`);
-  assert.equal(await run(pet,`__QC.mascot.getEl().querySelectorAll('.qc-stage-particles').length`),0);checks.push('reduced motion keeps feedback without animated particles');
+  assert.equal(await run(pet,`__QC.mascot.getEl().querySelectorAll('.qc-fx').length`),0);checks.push('reduced motion keeps feedback without building fx nodes');
   const geometry=await run(pet,`(()=>{const Q=__QC,n=Q.mascot.getEl(),root=n.getBoundingClientRect(),out=[];for(const k of ['hat','outfit','prop'])for(const id of Q.mascot.WEAR_ITEMS[k])if(id!=='none'){Q.mascot.setWear({[k]:id},{save:false});const r=n.querySelector('.qc-bot-'+k+' i[data-i='+id+']').getBoundingClientRect();out.push({wear:{[k]:id},left:root.left-r.left,right:r.right-root.right,top:root.top-r.top,bottom:r.bottom-root.bottom});}return out;})()`);
   const {wearInsets}=require('../wardrobe-bounds');
   for(const g of geometry){const limits=wearInsets(g.wear);for(const edge of ['left','right','top','bottom'])assert.ok(g[edge]<=limits[edge]+.1,JSON.stringify(g)+' exceeds '+edge);}

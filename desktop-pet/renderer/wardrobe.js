@@ -124,7 +124,7 @@
       else {apply({...current,wear:{...current.wear,[category]:id}},Q.mascot.WEAR_CN[category][id]);}
       const target=card.querySelector(`[data-item="${id}"]`);target?.focus({preventScroll:true});return;
     }
-    if(b.dataset.action==='perform'){const id=picker.value==='theme'?Q.motion.themed(current.wear):picker.value;Q.motion.preview($('.hero-bot'),id);api?.perform?.(id);status(Q.motion.actions[id].name+' · 桌宠空闲时同步表演');return;}
+    if(b.dataset.action==='perform'){const id=picker.value==='theme'?Q.motion.themed(current.wear):picker.value;Q.motion.preview($('.hero-bot'),id,{stage:true});api?.perform?.(id);status(Q.motion.actions[id].name+' · 桌宠空闲时同步表演');return;}
     if(b.dataset.action==='undo'&&undo.length)apply(undo.pop(),'已撤销',false);
     if(b.dataset.action==='reset')apply({wear:blank,skin:current.skin},'轻装上阵');
     if(b.dataset.action==='random') {const options=presets.filter(p=>JSON.stringify(p.wear)!==JSON.stringify(current.wear)||p.skin!==current.skin);const p=options[Math.floor(Math.random()*options.length)];apply(p,p.name);}

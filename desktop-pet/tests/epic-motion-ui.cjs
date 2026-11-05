@@ -13,6 +13,7 @@ const root = path.resolve(__dirname, '..'), checks = [], errors = [];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (w, js) => w.webContents.executeJavaScript(js);
 let pet, studio, stage;
+let forceFlat = false, responseDelay = 0;
 const PET_BOX = { left: 450, top: 315, right: 525, bottom: 393 };
 const ZOOM = 1.5;
 
@@ -43,7 +44,13 @@ app.whenReady().then(async () => {
       zoom: ZOOM,
       onReset: (r) => { try { pet.webContents.send('pet:stage-reset', r); } catch (e) {} }
     });
-    ipcMain.handle('pet:stage', (e, req = {}) => stage.acquire({ id: req.id, want: req.want, mode: req.mode, ttl: req.ttl }));
+    ipcMain.handle('pet:stage', async (e, req = {}) => {
+      if (forceFlat) return { ok: true, mode: 'flat', granted: 0 };
+      const result = stage.acquire({ id: req.id, want: req.want, mode: req.mode, ttl: req.ttl });
+      const delay = responseDelay;
+      if (delay) await wait(delay);
+      return result;
+    });
     ipcMain.on('pet:stage-end', () => stage.restore('renderer'));
     await wait(320);
 
@@ -90,6 +97,30 @@ app.whenReady().then(async () => {
     assert.equal(pet.getBounds().height, base.height, 'window must shrink after cancel');
     assert.equal(await run(pet, `__QC.mascot.getEl().querySelectorAll('.qc-epic').length`), 0);
     checks.push('cancel removes the scene and puts the window back');
+
+    responseDelay = 220;
+    await run(pet, `__QC.motion.perform('rocket',{quiet:true})`);
+    await wait(60);
+    assert.equal(await run(pet, `__QC.mascot.getEl().dataset.preparing`), '1');
+    await run(pet, `__QC.motion.cancel(__QC.mascot.getEl())`);
+    responseDelay = 0;
+    await run(pet, `__QC.motion.perform('storm',{quiet:true})`);
+    await wait(300);
+    assert.equal(await run(pet, `__QC.mascot.getEl().dataset.performance`), 'storm');
+    assert.ok(pet.getBounds().height > base.height, 'stale reply must not close the new stage');
+    await run(pet, `__QC.motion.cancel(__QC.mascot.getEl())`);
+    await wait(60);
+    checks.push('pending scenes pause; a cancelled request cannot close the next scene');
+
+    forceFlat = true;
+    await run(pet, `__QC.motion.perform('rocket',{quiet:true})`);
+    await wait(100);
+    assert.equal(await run(pet, `__QC.mascot.getEl().dataset.performance`), 'space');
+    assert.equal(await run(pet, `__QC.mascot.getEl().querySelectorAll('.qc-epic').length`), 0);
+    assert.equal(pet.getBounds().height, base.height);
+    await run(pet, `__QC.motion.cancel(__QC.mascot.getEl())`);
+    forceFlat = false;
+    checks.push('no headroom uses a compact action instead of flying offscreen');
 
     // 自动收尾：把时长改短，等它自己结束
     await run(pet, `__QC.motion.actions.aurora.ms=1200;__QC.motion.perform('aurora',{quiet:true})`);

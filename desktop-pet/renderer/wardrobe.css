@@ -67,19 +67,25 @@ footer {display:flex;align-items:center;justify-content:space-between;padding:12
 .performance-controls button {flex-shrink:0;padding:9px 8px;background:#8a9fe826;color:#dce6ff;border-color:#9caff65e;font-size:11px;}
 .action-hint {font-size:10px;color:#a8b9dc;margin:7px 0 2px;}
 .collection nav {flex-wrap:wrap;gap:5px;}
-.hero-bot .qc-stage-particles {display:block;}
+.hero-bot .qc-fx {display:block;}
 
 /* 表演舞台：桌宠里由 pet.js 注入，这里给预览一套自己的预算。
    史诗动作的舞台要更高、机器人要小一点，否则场景一定被 overflow 裁掉。 */
 .qc-bot.mannequin {--stage-h:8px;--stage-l:16px;--stage-r:16px;}
 .qc-bot.mannequin.hero-bot {--stage-h:15px;--stage-l:18px;--stage-r:18px;}
 .stage {transition:height .22s ease;}
-.stage[data-epic] {height:300px;}
-.stage[data-epic] .hero {transform:none;}
-.stage[data-epic] .hero-bot {transform:scale(1.8);--stage-h:56px;--stage-l:32px;--stage-r:32px;}
+.stage[data-epic] {height:300px;transition:none;}
+.stage[data-epic] .hero {position:absolute;bottom:30px;left:calc(50% - 25px);transform:none;}
+.stage[data-epic] .hero-bot {transform:scale(1.1);transform-origin:50% 100%;--stage-h:172px;--stage-l:65px;--stage-r:65px;}
 .stage[data-epic] .stage-caption {display:none;}
+.stage[data-act] {height:300px;transition:none;}
+.stage[data-act] .hero {position:absolute;bottom:30px;left:calc(50% - 25px);transform:none;}
+.stage[data-act] .hero-bot {transform:scale(1.1);transform-origin:50% 100%;--stage-h:172px;--stage-l:65px;--stage-r:65px;}
+.stage[data-act] .stage-caption {display:none;}
+.stage[data-act] .pedestal {bottom:26px;opacity:.45;}
 .stage[data-epic] .pedestal {bottom:26px;opacity:.45;}
 @media(max-width:650px) {
-  .stage[data-epic] {height:260px;}
-  .stage[data-epic] .hero-bot {transform:scale(1.5);--stage-h:52px;--stage-l:26px;--stage-r:26px;}
+  .stage[data-epic],.stage[data-act] {height:260px;}
+  .stage[data-act] .hero-bot {transform:scale(.9);}
+  .stage[data-epic] .hero-bot {transform:scale(.9);--stage-h:172px;--stage-l:65px;--stage-r:65px;}
 }
