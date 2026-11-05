@@ -11,7 +11,9 @@
   let tab = 'focus';       // focus | tasks | stats
   let range = 'today';     // today | week | month
   let mode = 'pomo';       // pomo | flow —— 空闲时用户选的计时方式
-  let detailOpen = false;  // 圆环明细：按任务拆分今天学了多久
+  let detailOpen = false;  // 圆环明细：按小任务拆分今天学了多久
+  let newTopicOpen = false; // 空闲时点「＋」展开的小任务输入框
+  let editing = null;      // 分类页里正在改名的那一项：{kind:'cat'|'topic', id}
   try { if (localStorage.getItem('qc.pet.pomoMode') === 'flow') mode = 'flow'; } catch (e) {}
   let lastSig = '';
   let ticker = null;
@@ -197,6 +199,30 @@
   }
   .qc-pw-sel:focus { border-color: rgba(79,140,255,.6); }
 
+  /* 大类 + 小任务并排，右边一个「＋」加小任务 */
+  .qc-pw-picks { display: flex; gap: 6px; align-items: center; }
+  .qc-pw-picks .qc-pw-sel { flex: 1 1 0; min-width: 0; }
+  .qc-pw-picks [data-role="cat"] { flex: 0 0 38%; }
+  .qc-pw-plus {
+    flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
+    color: #b9c6dd; font-size: 15px; line-height: 1;
+  }
+  .qc-pw-plus:hover { background: rgba(79,140,255,.22); border-color: rgba(79,140,255,.5); color: #fff; }
+  .qc-pw-newtopic { display: flex; gap: 6px; margin-top: 7px; }
+  .qc-pw-newtopic input {
+    flex: 1 1 auto; min-width: 0; padding: 6px 9px; border-radius: 8px;
+    background: #1a1d25; border: 1px solid rgba(255,255,255,.11);
+    color: #e6e8eb; font: inherit; font-size: 12.5px; outline: none;
+  }
+  .qc-pw-newtopic input:focus { border-color: rgba(79,140,255,.6); }
+  .qc-pw-newtopic button {
+    flex: 0 0 auto; padding: 6px 12px; border-radius: 8px; cursor: pointer;
+    background: rgba(79,140,255,.24); border: 1px solid rgba(120,165,255,.5);
+    color: #eaf1ff; font: inherit; font-size: 12.5px;
+  }
+  .qc-pw-newtopic button:hover { background: rgba(79,140,255,.36); }
+
   .qc-pw-chips { display: flex; align-items: center; gap: 5px; margin-top: 12px; }
   .qc-pw-chip {
     flex: 1 1 0; padding: 5px 0; border-radius: 7px; cursor: pointer;
@@ -260,6 +286,7 @@
     color: #e6e8eb; font: inherit; font-size: 12px; outline: none;
   }
   .qc-pw-add button {
+    flex: 0 0 auto; white-space: nowrap;
     flex: 0 0 42px; border-radius: 8px; cursor: pointer;
     background: rgba(79,140,255,.18); border: 1px solid rgba(79,140,255,.4);
     color: #9dc0ff; font: inherit; font-size: 12.5px;
@@ -286,6 +313,25 @@
   .qc-pw-empty {
     text-align: center; color: #6f7787; font-size: 12px; padding: 28px 10px; line-height: 1.8;
   }
+
+  /* ---- 分类管理（大类 → 小任务） ---- */
+  .qc-pw-cat { margin-bottom: 12px; }
+  .qc-pw-cat-hd {
+    display: flex; align-items: center; gap: 7px;
+    padding: 5px 4px 6px; border-bottom: 1px solid rgba(255,255,255,.07);
+  }
+  .qc-pw-cat-hd .n { flex: 1 1 auto; font-size: 12.5px; font-weight: 600; color: #dbe3f2; cursor: text; }
+  .qc-pw-cat-hd .qc-pw-dot { width: 9px; height: 9px; }
+  .qc-pw-rename {
+    flex: 1 1 auto; min-width: 0; padding: 3px 7px; border-radius: 6px;
+    background: #1a1d25; border: 1px solid rgba(79,140,255,.6);
+    color: #e6e8eb; font: inherit; font-size: 12.5px; outline: none;
+  }
+  .qc-pw-add-sub { margin: 6px 0 0; }
+  .qc-pw-add-sub input { font-size: 11.5px; }
+  .qc-pw-add-sub button { font-size: 11.5px; padding: 4px 9px; }
+  .qc-pw-item-empty { cursor: default; opacity: .55; }
+  .qc-pw-item-empty:hover { background: transparent; }
 
   /* ---- 统计 ---- */
   .qc-pw-range { display: flex; gap: 4px; margin-bottom: 12px; }
@@ -407,25 +453,73 @@
     }
   }
 
-  function taskOptions(selected) {
-    const tasks = Q.pomo ? Q.pomo.tasks() : [];
-    let html = `<option value=""${!selected ? ' selected' : ''}>未分类</option>`;
-    tasks.filter(t => !t.completed).forEach((t) => {
-      const c = Q.pomo.catOf(t.catId);
-      html += `<option value="${esc(t.id)}"${t.id === selected ? ' selected' : ''}>${esc(c.name)} · ${esc(t.title)}</option>`;
-    });
-    return html;
+  /* ---------- 分类配色：同一个大类下的小任务，色相按顺序错开 ---------- */
+  function hexToHsl(hex) {
+    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || ''));
+    if (!m) return { h: 250, s: 70, l: 60 };
+    const r = parseInt(m[1], 16) / 255;
+    const g = parseInt(m[2], 16) / 255;
+    const b = parseInt(m[3], 16) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    let h = 0;
+    let s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+      else if (max === g) h = ((b - r) / d + 2) / 6;
+      else h = ((r - g) / d + 4) / 6;
+    }
+    return { h: h * 360, s: s * 100, l: l * 100 };
+  }
+
+  /* 第 0 个小任务沿用大类的颜色，往后每个错开 47° 色相，饼图里能一眼分开 */
+  function topicColor(catColor, idx) {
+    const { h, s, l } = hexToHsl(catColor);
+    const hue = (h + idx * 47) % 360;
+    const l2 = Math.min(72, Math.max(44, l + ((idx % 3) - 1) * 8));
+    const s2 = Math.min(88, Math.max(54, s - (idx % 2) * 10));
+    return `hsl(${Math.round(hue)}, ${Math.round(s2)}%, ${Math.round(l2)}%)`;
+  }
+
+  /* 一条统计记录该用什么颜色：小任务按它在同类里的位置取色，老记录退回大类色 */
+  function colorOfRow(pomo, row) {
+    const tp = row.topicId && pomo.topicOf ? pomo.topicOf(row.topicId) : null;
+    if (!tp) return pomo.catOf(row.catId).color;
+    const sibs = (pomo.topics() || []).filter((t) => t.catId === tp.catId);
+    const idx = Math.max(0, sibs.findIndex((t) => t.id === tp.id));
+    return topicColor(pomo.catOf(tp.catId).color, idx);
+  }
+
+  function catOptions(pomo, selCat) {
+    return (pomo.cats() || [])
+      .map((c) => `<option value="${esc(c.id)}"${c.id === selCat ? ' selected' : ''}>${esc(c.name)}</option>`)
+      .join('');
+  }
+
+  function topicOptions(pomo, selCat, selTopic) {
+    const list = (pomo.topics() || []).filter((t) => t.catId === selCat);
+    if (!list.length) return `<option value="">（这个大类下还没有小任务）</option>`;
+    return (
+      `<option value=""${!selTopic ? ' selected' : ''}>不限小任务</option>` +
+      list
+        .map((t) => `<option value="${esc(t.id)}"${t.id === selTopic ? ' selected' : ''}>${esc(t.name)}</option>`)
+        .join('')
+    );
   }
 
   function focusHTML() {
     const pomo = Q.pomo || {};
     const st = pomo.state ? pomo.state() : { running: false, ratio: 1 };
-    const cur = pomo.curTask ? pomo.curTask() : '';
+    const selCat = st.catId || (pomo.selCat ? pomo.selCat() : '');
+    const selTopic = st.topicId || (pomo.selTopic ? pomo.selTopic() : '');
     const mins = Number(S.pomoCustom) || 25;
     const running = !!st.running;
     // 运行中听引擎的（正在跑的就是那个模式），空闲时听用户选的
     const flow = running ? !!st.countUp : mode === 'flow';
-    const taskName = st.task ? st.task.title : '未分类';
+    const ctxName = st.topic ? st.cat.name + ' · ' + st.topic.name : st.cat ? st.cat.name : '未分类';
 
     const ringCls = 'qc-pw-ring' + (running && st.isBreak ? ' break' : '') + (st.done ? ' done' : '');
     const ringVal = running ? st.left : flow ? '00:00' : String(mins).padStart(2, '0') + ':00';
@@ -433,7 +527,7 @@
     const sub = st.paused ? '已暂停 · 放心处理别的事'
       : st.done ? '下一轮，由你开始'
       : countUpNow(st) ? '正计时中 · 你说了算'
-      : running ? (st.isBreak ? '离开屏幕，放松一下' : taskName)
+      : running ? (st.isBreak ? '离开屏幕，放松一下' : ctxName)
       : flow ? '不设结束，随时可停'
       : '准备开始';
 
@@ -443,10 +537,10 @@
     const rounds = cfg.rounds || 4;
     const filled = progress.completed % rounds || (progress.next === 'long' ? rounds : 0);
 
-    /* 圆环明细：按任务拆今天的时间（物理 / 政治各算各的） */
-    const byTask = today.byTask || {};
-    const rows = Object.keys(byTask)
-      .map((k) => byTask[k])
+    /* 圆环明细：按小任务拆今天的时间（物理 / 数学各算各的，颜色也分开） */
+    const byTopic = today.byTopic || {};
+    const rows = Object.keys(byTopic)
+      .map((k) => byTopic[k])
       .filter((r) => r.minutes > 0)
       .sort((a, b) => b.minutes - a.minutes);
     const detail = detailOpen
@@ -461,14 +555,14 @@
                   .map((r) => {
                     const c = pomo.catOf(r.catId);
                     return `<div class="qc-pw-drow">
-                      <i style="background:${esc(c.color)}"></i>
-                      <span class="n">${esc(r.title)}</span>
+                      <i style="background:${esc(colorOfRow(pomo, r))}"></i>
+                      <span class="n">${esc(r.name)}</span>
                       <span class="c">${esc(c.name)}</span>
                       <span class="v">${r.minutes} 分${r.count ? ` · ${r.count} 个` : ''}</span>
                     </div>`;
                   })
                   .join('')
-              : '<div class="qc-pw-dempty">今天还没有记录。开一轮番茄，这里就会按任务分开算。</div>'
+              : '<div class="qc-pw-dempty">今天还没有记录。开一轮番茄，这里就会按小任务分开算。</div>'
           }
           <div class="qc-pw-dfoot">合计 ${today.total} 分钟 · ${today.count} 个番茄</div>
         </div>`
@@ -526,10 +620,28 @@
       ${detail}
 
       <div class="qc-pw-field">
-        <div class="qc-pw-lab">这一轮做哪件事</div>
-        <select class="qc-pw-sel" data-role="task" ${running ? 'disabled' : ''}>
-          ${taskOptions(cur)}
-        </select>
+        <div class="qc-pw-lab">这一轮做什么</div>
+        <div class="qc-pw-picks">
+          <select class="qc-pw-sel" data-role="cat" ${running ? 'disabled' : ''} aria-label="大类">
+            ${catOptions(pomo, selCat)}
+          </select>
+          <select class="qc-pw-sel" data-role="topic" ${running ? 'disabled' : ''} aria-label="小任务">
+            ${topicOptions(pomo, selCat, selTopic)}
+          </select>
+          ${
+            running
+              ? ''
+              : `<button class="qc-pw-plus" data-act="new-topic" title="在当前大类下新建小任务" aria-label="新建小任务">＋</button>`
+          }
+        </div>
+        ${
+          newTopicOpen && !running
+            ? `<div class="qc-pw-newtopic">
+                 <input data-role="topic-name" type="text" maxlength="24" placeholder="小任务名字，如「物理」">
+                 <button data-act="add-topic">添加</button>
+               </div>`
+            : ''
+        }
       </div>
 
       ${
@@ -574,53 +686,85 @@
     `;
   }
 
-  function tasksHTML() {
-    const list = Q.pomo ? Q.pomo.tasks() : [];
-    const cats = Q.pomo ? Q.pomo.cats() : [];
-    const cur = Q.pomo ? Q.pomo.curTask() : '';
+  /* 分类管理：大类 → 小任务。和「待办」是两套东西，互不影响。 */
+  function catsHTML() {
+    const pomo = Q.pomo || {};
+    const cats = pomo.cats ? pomo.cats() : [];
+    const topics = pomo.topics ? pomo.topics() : [];
+    const selCat = pomo.selCat ? pomo.selCat() : '';
 
-    const opts = cats.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-    const add = `
+    const addCat = `
       <div class="qc-pw-add">
-        <input data-role="task-title" type="text" maxlength="40" placeholder="加个任务，回车添加">
-        <select data-role="task-cat">${opts}</select>
-        <button data-act="add-task">加</button>
+        <input data-role="new-cat" type="text" maxlength="12" placeholder="新建大类，如「娱乐」">
+        <button data-act="add-cat">加大类</button>
       </div>`;
 
-    if (!list.length) {
-      return add + `<div class="qc-pw-empty">还没有任务。<br>加一个，然后开番茄时就能记到它头上。</div>`;
-    }
+    const body = cats
+      .map((c) => {
+        const mine = topics.filter((t) => t.catId === c.id);
+        const editingThis = editing && editing.kind === 'cat' && editing.id === c.id;
+        const head = editingThis
+          ? `<input class="qc-pw-rename" data-edit-cat="${esc(c.id)}" type="text" maxlength="12" value="${esc(c.name)}">`
+          : `<span class="n" data-rename-cat="${esc(c.id)}" title="双击改名">${esc(c.name)}</span>`;
 
-    const items = list
-      .map((t) => {
-        const c = Q.pomo.catOf(t.catId);
-        return `<li class="qc-pw-item${t.id === cur ? ' on' : ''}" data-task="${esc(t.id)}">
-          <i class="qc-pw-dot" style="background:${esc(c.color)}"></i>
-          <button class="task-check" data-complete="${esc(t.id)}" aria-label="${t.completed?'重新打开任务':'完成任务'}">${t.completed?'✓':'○'}</button><span class="qc-pw-t" style="${t.completed?'text-decoration:line-through;opacity:.55':''}">${esc(t.title)}</span>
-          <em class="qc-pw-em">${t.done || 0} 番茄</em>
-          <button class="qc-pw-del" data-del="${esc(t.id)}" title="删除">×</button>
-        </li>`;
+        const rows = mine.length
+          ? mine
+              .map((t) => {
+                const idx = mine.findIndex((x) => x.id === t.id);
+                const col = topicColor(c.color, Math.max(0, idx));
+                const editingRow = editing && editing.kind === 'topic' && editing.id === t.id;
+                const name = editingRow
+                  ? `<input class="qc-pw-rename" data-edit-topic="${esc(t.id)}" type="text" maxlength="24" value="${esc(t.name)}">`
+                  : `<span class="n" data-rename-topic="${esc(t.id)}" title="双击改名">${esc(t.name)}</span>`;
+                return `<li class="qc-pw-item" data-topic-row="${esc(t.id)}">
+                  <i class="qc-pw-dot" style="background:${esc(col)}"></i>
+                  ${name}
+                  <em class="qc-pw-em">${t.count || 0} 番茄</em>
+                  <button class="qc-pw-del" data-del-topic="${esc(t.id)}" title="删除">×</button>
+                </li>`;
+              })
+              .join('')
+          : `<li class="qc-pw-item qc-pw-item-empty"><span class="n">还没有小任务</span></li>`;
+
+        return `<div class="qc-pw-cat" data-cat="${esc(c.id)}">
+          <div class="qc-pw-cat-hd">
+            <i class="qc-pw-dot" style="background:${esc(c.color)}"></i>
+            ${head}
+            <button class="qc-pw-del" data-del-cat="${esc(c.id)}" title="删除大类（小任务会并入其它大类）">×</button>
+          </div>
+          <ul class="qc-pw-list">${rows}</ul>
+          <div class="qc-pw-add qc-pw-add-sub">
+            <input data-role="new-topic" data-cat="${esc(c.id)}" type="text" maxlength="24" placeholder="在「${esc(c.name)}」下加小任务，如「物理」">
+            <button data-act="add-topic-cat" data-cat="${esc(c.id)}">加</button>
+          </div>
+        </div>`;
       })
       .join('');
 
-    return add + `<ul class="qc-pw-list">${items}</ul>`;
+    const hint = topics.length
+      ? ''
+      : `<div class="qc-pw-empty">还没有小任务。<br>先在上面加一个「物理」，开番茄时就能选它，统计也会单独算。</div>`;
+
+    return addCat + body + hint + (selCat ? '' : '');
   }
 
   function statsHTML() {
-    const st = Q.pomo ? Q.pomo.stats(range) : { total: 0, count: 0, partial: 0, byCat: {}, byDay: [] };
-    const cats = Q.pomo ? Q.pomo.cats() : [];
+    const pomo = Q.pomo || {};
+    const st = pomo.stats ? pomo.stats(range) : { total: 0, count: 0, partial: 0, byCat: {}, byTopic: {}, byDay: [] };
 
-    const segs = cats
-      .map((c) => ({ cat: c, minutes: st.byCat[c.id] || 0 }))
-      .filter((x) => x.minutes > 0)
-      .sort((a, b) => b.minutes - a.minutes);
+    /* 饼图按「小任务」切，每个小任务一个颜色；老记录没有小任务就退回大类色 */
+    const segs = Object.keys(st.byTopic || {})
+      .map((k) => st.byTopic[k])
+      .filter((r) => r.minutes > 0)
+      .sort((a, b) => b.minutes - a.minutes)
+      .map((r) => Object.assign({}, r, { color: colorOfRow(pomo, r), catName: pomo.catOf(r.catId).name }));
 
     let acc = 0;
     const stops = segs.map((s) => {
       const from = (acc / st.total) * 100;
       acc += s.minutes;
       const to = (acc / st.total) * 100;
-      return `${s.cat.color} ${from.toFixed(2)}% ${to.toFixed(2)}%`;
+      return `${s.color} ${from.toFixed(2)}% ${to.toFixed(2)}%`;
     });
     const bg = st.total ? `conic-gradient(${stops.join(',')})` : 'conic-gradient(#252a35 0 100%)';
 
@@ -628,8 +772,8 @@
       ? `<ul class="qc-pw-legend">${segs
           .map(
             (s) =>
-              `<li><i style="background:${esc(s.cat.color)}"></i>` +
-              `<span class="n">${esc(s.cat.name)}</span>` +
+              `<li title="${esc(s.catName)}"><i style="background:${esc(s.color)}"></i>` +
+              `<span class="n">${esc(s.name)}</span>` +
               `<span class="v">${s.minutes} 分 · ${Math.round((s.minutes / st.total) * 100)}%</span></li>`
           )
           .join('')}</ul>`
@@ -692,18 +836,18 @@
     if (st.running) mode = st.countUp ? 'flow' : 'pomo';
     lastSig = (st.paused ? 'p' : st.running ? 'r' : 'i') + '|' + (st.isBreak ? 'b' : 'f') + '|' + mode;
 
-    const body = tab === 'focus' ? focusHTML() : tab === 'tasks' ? tasksHTML() : statsHTML();
+    const body = tab === 'focus' ? focusHTML() : tab === 'tasks' ? catsHTML() : statsHTML();
     win.dataset.mode = mode;
     win.dataset.running = st.running ? '1' : '0';
     win.innerHTML = `
       <div class="qc-pw-hd">
         <b>番茄钟</b>
-        <span class="sub">${tab === 'focus' ? (mode === 'flow' ? '正计时 · 不设结束' : '专注一件事') : tab === 'tasks' ? '任务清单' : '时间花在哪'}</span>
+        <span class="sub">${tab === 'focus' ? (mode === 'flow' ? '正计时 · 不设结束' : '专注一件事') : tab === 'tasks' ? '大类与小任务' : '时间花在哪'}</span>
         <button class="qc-pw-x" data-act="close" title="关闭">×</button>
       </div>
       <div class="qc-pw-tabs">
         <button class="qc-pw-tab${tab === 'focus' ? ' on' : ''}" data-tab="focus">专注</button>
-        <button class="qc-pw-tab${tab === 'tasks' ? ' on' : ''}" data-tab="tasks">任务</button>
+        <button class="qc-pw-tab${tab === 'tasks' ? ' on' : ''}" data-tab="tasks">分类</button>
         <button class="qc-pw-tab${tab === 'stats' ? ' on' : ''}" data-tab="stats">统计</button>
       </div>
       <div class="qc-pw-body">${body}</div>
@@ -815,10 +959,48 @@
       });
     }
 
-    const sel = el.querySelector('[data-role="task"]');
-    if (sel) {
-      sel.addEventListener('change', () => {
-        Q.pomo.setTask(sel.value);
+    /* 大类 / 小任务：只改「下一轮做什么」，不影响正在跑的这轮 */
+    const catSel = el.querySelector('[data-role="cat"]');
+    const topicSel = el.querySelector('[data-role="topic"]');
+    if (catSel) {
+      catSel.addEventListener('change', () => {
+        Q.pomo.pickCat(catSel.value);
+        Q.pomo.pickTopic('');
+        refresh();
+      });
+    }
+    if (topicSel) {
+      topicSel.addEventListener('change', () => {
+        Q.pomo.pickTopic(topicSel.value);
+        refresh();
+      });
+    }
+
+    const newTopicBtn = el.querySelector('[data-act="new-topic"]');
+    if (newTopicBtn) {
+      newTopicBtn.addEventListener('click', () => {
+        newTopicOpen = !newTopicOpen;
+        refresh();
+      });
+    }
+
+    function addTopicInline() {
+      const inp = win.querySelector('[data-role="topic-name"]');
+      const v = inp ? inp.value.trim() : '';
+      if (!v) return;
+      Q.pomo.addTopic(v, catSel ? catSel.value : '');
+      newTopicOpen = false;
+      refresh();
+    }
+    const addTopicBtn = el.querySelector('[data-act="add-topic"]');
+    if (addTopicBtn) addTopicBtn.addEventListener('click', addTopicInline);
+    const topicNameInp = el.querySelector('[data-role="topic-name"]');
+    if (topicNameInp) {
+      topicNameInp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          addTopicInline();
+        }
       });
     }
 
@@ -827,8 +1009,7 @@
         const act = b.getAttribute('data-act');
         if (act === 'pause' || act === 'resume') { Q.pomo[act](); return; }
         if (act === 'stopwatch') {
-          const s = el.querySelector('[data-role="task"]');
-          Q.pomo.startCountUp(s ? s.value : '');
+          Q.pomo.startCountUp({ catId: catSel ? catSel.value : '', topicId: topicSel ? topicSel.value : '' });
           refresh();
           return;
         }
@@ -841,56 +1022,116 @@
         const mins = Math.max(1, Math.min(180, Number(inp ? inp.value : S.pomoCustom) || 25));
         S.pomoCustom = mins;
         try { chrome.storage.sync.set({ pomoCustom: mins }); } catch (e) {}
-        const selTask = el.querySelector('[data-role="task"]');
-        const taskId = act === 'break' ? '' : (selTask ? selTask.value : '');
+        const sel = act === 'break' ? null : { catId: catSel ? catSel.value : '', topicId: topicSel ? topicSel.value : '' };
         const cfg = Q.pomo.settings();
-        Q.pomo.start(act === 'break' ? (Q.pomo.progress().next==='long'?cfg.long:cfg.short) : mins, act === 'break', taskId);
+        Q.pomo.start(act === 'break' ? (Q.pomo.progress().next==='long'?cfg.long:cfg.short) : mins, act === 'break', sel);
         refresh();
       });
     });
 
-    const addBtn = el.querySelector('[data-act="add-task"]');
-    const titleInp = el.querySelector('[data-role="task-title"]');
-    const catSel = el.querySelector('[data-role="task-cat"]');
-
-    function addTask() {
-      if (!titleInp) return;
-      const v = titleInp.value.trim();
+    /* ---------- 分类页：大类与小任务 ---------- */
+    function addCat() {
+      const inp = win.querySelector('[data-role="new-cat"]');
+      const v = inp ? inp.value.trim() : '';
       if (!v) return;
-      Q.pomo.addTask(v, catSel ? catSel.value : '');
-      titleInp.value = '';
+      Q.pomo.addCat(v);
       refresh();
-      const again = win.querySelector('[data-role="task-title"]');
-      if (again) again.focus();
     }
-
-    if (addBtn) addBtn.addEventListener('click', addTask);
-    if (titleInp) {
-      titleInp.addEventListener('keydown', (e) => {
+    const addCatBtn = el.querySelector('[data-act="add-cat"]');
+    if (addCatBtn) addCatBtn.addEventListener('click', addCat);
+    const newCatInp = el.querySelector('[data-role="new-cat"]');
+    if (newCatInp) {
+      newCatInp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
           e.preventDefault();
-          addTask();
+          addCat();
         }
       });
     }
 
-    el.querySelectorAll('[data-task]').forEach((li) => {
-      li.addEventListener('click', (e) => {
-        if (e.target && e.target.closest && e.target.closest('[data-del], [data-complete]')) return;
-        if (Q.pomo.taskOf(li.getAttribute('data-task'))?.completed) return;
-        Q.pomo.setTask(li.getAttribute('data-task'));
-        tab = 'focus';
+    el.querySelectorAll('[data-act="add-topic-cat"]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const catId = b.getAttribute('data-cat');
+        const inp = el.querySelector('[data-role="new-topic"][data-cat="' + catId + '"]');
+        const v = inp ? inp.value.trim() : '';
+        if (!v) return;
+        Q.pomo.addTopic(v, catId);
+        refresh();
+      });
+    });
+    el.querySelectorAll('[data-role="new-topic"]').forEach((inp) => {
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          const v = inp.value.trim();
+          if (!v) return;
+          Q.pomo.addTopic(v, inp.getAttribute('data-cat'));
+          refresh();
+        }
+      });
+    });
+
+    el.querySelectorAll('[data-del-cat]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        Q.pomo.delCat(b.getAttribute('data-del-cat'));
+        refresh();
+      });
+    });
+    el.querySelectorAll('[data-del-topic]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        Q.pomo.delTopic(b.getAttribute('data-del-topic'));
         refresh();
       });
     });
 
-    el.querySelectorAll('[data-del]').forEach((b) => {
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        Q.pomo.delTask(b.getAttribute('data-del'));
+    /* 双击名字改名：换成输入框，回车保存，Esc 取消 */
+    el.querySelectorAll('[data-rename-cat]').forEach((s) => {
+      s.addEventListener('dblclick', () => {
+        editing = { kind: 'cat', id: s.getAttribute('data-rename-cat') };
         refresh();
       });
     });
+    el.querySelectorAll('[data-rename-topic]').forEach((s) => {
+      s.addEventListener('dblclick', () => {
+        editing = { kind: 'topic', id: s.getAttribute('data-rename-topic') };
+        refresh();
+      });
+    });
+
+    async function commitEdit(inp, kind, id) {
+      const v = inp ? inp.value.trim() : '';
+      editing = null;
+      if (v) {
+        if (kind === 'cat') await Q.pomo.renameCat(id, v);
+        else await Q.pomo.renameTopic(id, v);
+      }
+      refresh();
+    }
+
+    const editCat = el.querySelector('[data-edit-cat]');
+    if (editCat) {
+      const id = editCat.getAttribute('data-edit-cat');
+      editCat.focus();
+      editCat.select();
+      editCat.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); commitEdit(editCat, 'cat', id); }
+        if (e.key === 'Escape') { editing = null; refresh(); }
+      });
+      editCat.addEventListener('blur', () => { if (editing) commitEdit(editCat, 'cat', id); });
+    }
+    const editTopic = el.querySelector('[data-edit-topic]');
+    if (editTopic) {
+      const id = editTopic.getAttribute('data-edit-topic');
+      editTopic.focus();
+      editTopic.select();
+      editTopic.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); commitEdit(editTopic, 'topic', id); }
+        if (e.key === 'Escape') { editing = null; refresh(); }
+      });
+      editTopic.addEventListener('blur', () => { if (editing) commitEdit(editTopic, 'topic', id); });
+    }
   }
 
   Q.pomoWin = {

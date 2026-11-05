@@ -42,18 +42,24 @@ app.whenReady().then(async()=>{
  await pause(450);
  await shot(panel,'focus-stopwatch.png');
  await exec(panel,'window.__QC.pomo.stop()');
- await exec(panel,"window.__QC.pomo.addTask('整理今日笔记','study')");await exec(panel,"window.__QC.pomoWin.setTab('tasks')");await pause(100);
- await exec(panel,"window.__QC.S.shadow.querySelector('[data-complete]').click()");await pause(100);assert.equal(e.data.tasks[0].completed,true);results.push('complete task');
+ await exec(panel,"window.__QC.pomo.addTopic('物理','study')");await exec(panel,"window.__QC.pomo.addTopic('数学','study')");
+ await exec(panel,"window.__QC.pomoWin.setTab('tasks')");await pause(150);
+ assert.equal(await exec(panel,"!!window.__QC.S.shadow.querySelector('[data-topic-row]')"),true);results.push('topics listed in category tab');
+ const dots = await exec(panel,"JSON.stringify(Array.from(window.__QC.S.shadow.querySelectorAll('[data-topic-row] .qc-pw-dot')).map(e=>e.style.background))");
+ assert.equal(new Set(JSON.parse(dots)).size, 2, '两个小任务的颜色要能区分：' + dots);
+ results.push('topics have distinct colors');
  /* 切回番茄钟，截一张空闲态对照图（先回到专注页，模式卡片才在） */
  await exec(panel,"window.__QC.pomoWin.setTab('focus')");await pause(150);
  await exec(panel,"window.__QC.S.shadow.querySelector('[data-pick-mode=pomo]').click()");await pause(250);
  await shot(panel,'focus-pomo.png');
  assert.equal(await exec(panel,"getComputedStyle(window.__QC.S.shadow.querySelector('.qc-pw-ring .fg')).opacity"),'0.45');results.push('idle ring dimmed, not a full bright circle');
 
- /* 圆环点开 = 按任务拆的明细 */
+ /* 圆环点开 = 按小任务拆的明细（含一条没有 topicId 的老记录） */
+ const tps = JSON.parse(await exec(panel,'JSON.stringify(window.__QC.pomo.topics())'));
  e.data.sessions.push(
-   { id: 'sd1', taskId: 'x1', taskTitle: '物理', catId: 'study', start: Date.now() - 7200000, minutes: 45, partial: false, planned: 25 },
-   { id: 'sd2', taskId: 'x2', taskTitle: '政治', catId: 'study', start: Date.now() - 3600000, minutes: 30, partial: false, planned: 25 }
+   { id: 'sd1', topicId: tps[0].id, topicName: '物理', catId: 'study', start: Date.now() - 7200000, minutes: 45, partial: false, planned: 25 },
+   { id: 'sd2', topicId: tps[1].id, topicName: '数学', catId: 'study', start: Date.now() - 3600000, minutes: 30, partial: false, planned: 25 },
+   { id: 'sd3', taskTitle: '旧记录', catId: 'work', start: Date.now() - 1800000, minutes: 20, partial: false, planned: 25 }
  );
  for (const w of windows) w.webContents.send('focus:state', e.data);
  await pause(150);
@@ -78,9 +84,9 @@ app.whenReady().then(async()=>{
  /* 切标签后窗口高度必须立刻跟上（不然会「先显示一半，再补出下半边」） */
  await exec(panel,"window.__QC.pomoWin.setTab('focus')");await pause(220);
  const hFocus = windows[1].getBounds().height;
- await exec(panel,"window.__QC.pomoWin.setTab('tasks')");await pause(220);
- const hTasks = windows[1].getBounds().height;
- assert.ok(hFocus > hTasks, `focus 页应该比任务页高：${hFocus} vs ${hTasks}`);
+ await exec(panel,"window.__QC.pomoWin.setTab('stats')");await pause(220);
+ const hStats = windows[1].getBounds().height;
+ assert.ok(hFocus !== hStats, `切到统计页窗口高度要跟着变：${hFocus} vs ${hStats}`);
  results.push('tab switch resizes window eagerly');
 
  for(const w of windows)assert.deepEqual(await exec(w,'window.__petErrors||[]'),[]);results.push('no renderer errors');
