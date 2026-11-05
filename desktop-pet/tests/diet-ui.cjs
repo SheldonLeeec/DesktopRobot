@@ -90,6 +90,43 @@ app.whenReady().then(async () => {
     assert.equal(await exec("document.querySelector('[data-water]').textContent"), '200');
     results.push('water button works');
 
+    // 喝水自定义：预设 300 → 500，手填 250 → 750，清零 → 0
+    await exec("document.querySelector('[data-water-open]').click()");
+    await pause(160);
+    assert.equal(await exec("document.querySelector('[data-water-sheet]').hidden"), false);
+    await exec("document.querySelector('[data-wml=\"300\"]').click()");
+    await pause(320);
+    assert.equal(engine.summary().nutrition.water, 500);
+    assert.equal(await exec("document.querySelector('[data-water-sheet]').hidden"), true);
+
+    await exec("document.querySelector('[data-water-open]').click()");
+    await pause(160);
+    await exec("var i=document.querySelector('[data-wcustom]');i.value='250';document.querySelector('[data-wadd]').click()");
+    await pause(320);
+    assert.equal(engine.summary().nutrition.water, 750);
+
+    await exec("document.querySelector('[data-water-open]').click()");
+    await pause(160);
+    await exec("document.querySelector('[data-wreset]').click()");
+    await pause(320);
+    assert.equal(engine.summary().nutrition.water, 0);
+    results.push('water presets / custom / reset');
+
+    // 图片入口在，但没选图时预览条是收起的
+    assert.equal(await exec("!!document.querySelector('[data-pick]')"), true);
+    assert.equal(await exec("document.querySelector('[data-imgbar]').hidden"), true);
+
+    // 拖入一张图（走 text/html 里的 data URL 兜底），预览条要出现
+    const px = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    await exec(`(function(){const d=new DataTransfer();d.setData('text/html','<img src="${px}">');document.dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));})()`);
+    await pause(220);
+    assert.equal(await exec("document.querySelector('[data-imgbar]').hidden"), false);
+    assert.match(await exec("document.querySelector('[data-preview]').src"), /^data:image\//);
+    await exec("document.querySelector('[data-img-clear]').click()");
+    await pause(120);
+    assert.equal(await exec("document.querySelector('[data-imgbar]').hidden"), true);
+    results.push('photo entry present, drop shows preview');
+
     // 改份量：米饭 200 → 100
     await exec("document.querySelector('[data-edit-meal]').click()");
     await pause(200);

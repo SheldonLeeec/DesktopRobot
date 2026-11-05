@@ -27,7 +27,14 @@
     trend: $('[data-trend]'),
     edit: $('[data-edit]'),
     editTitle: $('[data-edit-title]'),
-    editList: $('[data-edit-list]')
+    editList: $('[data-edit-list]'),
+    waterSheet: $('[data-water-sheet]'),
+    wToday: $('[data-wtoday]'),
+    wGoal: $('[data-wgoal]'),
+    wCustom: $('[data-wcustom]'),
+    imgbar: $('[data-imgbar]'),
+    preview: $('[data-preview]'),
+    file: $('[data-file]')
   };
 
   const esc = (s) =>
@@ -39,6 +46,7 @@
 
   let data = null;
   let editing = null;
+  let image = '';        // 待识别的图片（dataURL）
   let toastTimer = 0;
 
   function toast(msg) {
@@ -139,6 +147,8 @@
     renderMeals(s);
     el.water.textContent = s.nutrition.water;
     el.waterTarget.textContent = t.water;
+    el.wToday.textContent = s.nutrition.water;
+    el.wGoal.textContent = t.water;
   }
 
   function renderDetail() {
@@ -216,20 +226,68 @@
     el.edit.hidden = true;
   }
 
+  async function addWater(ml) {
+    const n = Math.round(Number(ml) || 0);
+    if (!(n > 0)) return toast('填个毫升数');
+    try {
+      await api.dietCommand('water', { ml: n });
+      await load();
+      el.waterSheet.hidden = true;
+      okToast(`喝了 ${n} ml`);
+    } catch (err) {
+      toast(cleanErr(err));
+    }
+  }
+
+  /* ---------------- 图片 ---------------- */
+
+  function showImage() {
+    el.imgbar.hidden = !image;
+    if (image) {
+      el.preview.src = image;
+      el.text.placeholder = '（可选）说一句这是什么，比如「黄焖鸡米饭」';
+    } else {
+      el.preview.removeAttribute('src');
+      el.text.placeholder = '说一句：午饭牛肉面加卤蛋';
+    }
+  }
+
+  function setImageData(url) {
+    if (!/^data:image\//i.test(String(url || ''))) return toast('这张图读不出来');
+    image = String(url);
+    showImage();
+  }
+
+  function setImageFile(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type || '')) return toast('这不是图片');
+    if (file.size > 8 * 1024 * 1024) return toast('图片太大了，换一张小点的');
+    const fr = new FileReader();
+    fr.onload = () => setImageData(String(fr.result || ''));
+    fr.onerror = () => toast('图片读不出来，重新粘一次');
+    fr.readAsDataURL(file);
+  }
+
+  function clearImage() {
+    image = '';
+    showImage();
+  }
+
   /* ---------------- 事件 ---------------- */
 
   el.form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = el.text.value.trim();
-    if (!text || el.send.disabled) return;
+    if ((!text && !image) || el.send.disabled) return;
     el.send.disabled = true;
-    el.send.textContent = '…';
+    el.send.textContent = image ? '识图…' : '…';
     try {
-      const r = await api.dietAnalyze({ text });
+      const r = await api.dietAnalyze({ text, image });
       if (!r || !r.ok) {
         toast((r && r.error) || '没记上，换个说法再试一次');
       } else {
         el.text.value = '';
+        clearImage();
         await load();
         // 先用那一行报个「记下了」，两秒后自动回到「今天缺什么」
         if (r.reply) {
@@ -304,14 +362,31 @@
   });
 
   document.querySelectorAll('[data-water-add]').forEach((b) => {
-    b.addEventListener('click', async () => {
-      try {
-        await api.dietCommand('water', { ml: Number(b.getAttribute('data-water-add')) || 200 });
-        await load();
-      } catch (err) {
-        toast(cleanErr(err));
-      }
-    });
+    b.addEventListener('click', () => addWater(Number(b.getAttribute('data-water-add')) || 200));
+  });
+
+  $('[data-water-open]').addEventListener('click', () => {
+    el.waterSheet.hidden = false;
+    el.wCustom.value = '';
+    setTimeout(() => el.wCustom.focus(), 60);
+  });
+  $('[data-water-close]').addEventListener('click', () => { el.waterSheet.hidden = true; });
+  document.querySelectorAll('[data-wml]').forEach((b) => {
+    b.addEventListener('click', () => addWater(Number(b.getAttribute('data-wml'))));
+  });
+  $('[data-wadd]').addEventListener('click', () => addWater(Number(el.wCustom.value)));
+  el.wCustom.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addWater(Number(el.wCustom.value)); }
+  });
+  $('[data-wreset]').addEventListener('click', async () => {
+    try {
+      await api.dietCommand('resetWater', {});
+      await load();
+      el.waterSheet.hidden = true;
+      okToast('今天的饮水已清零');
+    } catch (err) {
+      toast(cleanErr(err));
+    }
   });
 
   $('[data-weight-save]').addEventListener('click', async () => {
@@ -326,6 +401,38 @@
     }
   });
 
+  $('[data-pick]').addEventListener('click', () => el.file.click());
+  el.file.addEventListener('change', () => {
+    const f = el.file.files && el.file.files[0];
+    if (f) setImageFile(f);
+    el.file.value = '';
+  });
+  $('[data-img-clear]').addEventListener('click', clearImage);
+
+  // 微信里复制图片 → 在这里 Ctrl+V
+  document.addEventListener('paste', (e) => {
+    const items = e.clipboardData ? Array.from(e.clipboardData.items || []) : [];
+    const hit = items.find((i) => i.type && i.type.startsWith('image/'));
+    if (!hit) return;
+    const f = hit.getAsFile();
+    if (!f) return;
+    e.preventDefault();
+    setImageFile(f);
+  });
+
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const files = e.dataTransfer ? Array.from(e.dataTransfer.files || []) : [];
+    const f = files.find((x) => /^image\//.test(x.type || ''));
+    if (f) return setImageFile(f);
+    // 微信有时只给 text/html 里的 data URL
+    const html = e.dataTransfer ? e.dataTransfer.getData('text/html') : '';
+    const m = String(html).match(/data:image\/[a-z+]+;base64,[^"']+/i);
+    if (m) return setImageData(m[0]);
+    toast('拿不到这张图：在微信里右键图片「复制」，回来按 Ctrl+V');
+  });
+
   $('[data-detail]').addEventListener('click', openDetail);
   $('[data-sheet-close]').addEventListener('click', closeDetail);
   $('[data-edit-close]').addEventListener('click', closeEdit);
@@ -334,7 +441,8 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (!el.edit.hidden) closeEdit();
+      if (!el.waterSheet.hidden) el.waterSheet.hidden = true;
+      else if (!el.edit.hidden) closeEdit();
       else if (!el.sheet.hidden) closeDetail();
     }
   });

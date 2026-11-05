@@ -63,5 +63,6 @@ contextBridge.exposeInMainWorld('petAPI', {
   saveConfig: (cfg) => ipcRenderer.invoke('settings:save', cfg),
   closeSettings: () => ipcRenderer.send('settings:close'),
   dragSettingsStart: () => ipcRenderer.send('settings:dragStart'),
-  dragSettingsEnd: () => ipcRenderer.send('settings:dragEnd')
+  dragSettingsEnd: () => ipcRenderer.send('settings:dragEnd'),
+  resizeSettings: (h) => ipcRenderer.send('settings:resize', h)
 });

@@ -40,7 +40,27 @@
     font-size: 16px; line-height: 1; cursor: pointer; padding: 0 4px;
   }
   .hd .x:hover { color: #e8eaef; }
+
+  /* 三段导航：先选「你在管什么」，再看细节 */
+  .tabs {
+    flex: 0 0 auto; display: flex; gap: 4px;
+    margin: 10px 14px 0; padding: 4px;
+    background: rgba(9,14,24,.42); border: 1px solid rgba(255,255,255,.06);
+    border-radius: 10px;
+  }
+  .tabs button {
+    flex: 1 1 0; height: 30px; border: 0; border-radius: 7px;
+    background: transparent; color: #8d97a9; font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .tabs button.on { background: rgba(59,123,255,.20); color: #dbe7ff; font-weight: 600; }
+  .tabs button:hover:not(.on) { background: rgba(255,255,255,.05); color: #c3cad6; }
+  .pane-hint {
+    font-size: 11px; line-height: 1.6; color: #6f7787;
+    padding: 10px 2px 2px;
+  }
   .body { flex: 1 1 auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .body > section { display: flex; flex-direction: column; gap: 12px; }
+  .body > section[hidden] { display: none; }
   label { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: #9aa3b4; }
   input, select {
     background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
@@ -105,7 +125,16 @@
       <button class="x" data-x="1" title="关闭">×</button>
     </div>
 
+    <div class="tabs" role="tablist">
+      <button data-pane="basic" class="on" role="tab">AI 与桌宠</button>
+      <button data-pane="answer" role="tab">答题</button>
+      <button data-pane="life" role="tab">生活助手</button>
+    </div>
+
     <div class="body">
+      <section data-pane-body="basic">
+        <p class="pane-hint">先填这里。填完就能聊天、换装、调大小；下面两页不用管也不影响。</p>
+
       <label>
         API 地址
         <input id="baseUrl" placeholder="https://api.deepseek.com/v1" />
@@ -157,6 +186,11 @@
           <option value="1">标准</option>
         </select>
       </label>
+      <p class="pane-hint">密钥只保存在本机；聊天内容会发给你填的模型服务。按 Ctrl + Enter 保存，Esc 关闭。</p>
+      </section>
+
+      <section data-pane-body="answer" hidden>
+        <p class="pane-hint">只有用浏览器答题才需要这些。不打勾也不影响聊天、番茄钟和饮食记录。</p>
 
       <div class="grp sec">
         <div class="grp-t">答题与浏览器</div>
@@ -246,6 +280,10 @@
           换别家就填别家的（gpt-4o-mini、qwen-vl-max 等）；开截图模式后按快捷键不再读网页，而是滚一屏截一张（最多 5 张）。
         </div>
       </div>
+      </section>
+
+      <section data-pane-body="life" hidden>
+        <p class="pane-hint">减脂记录和健康提醒，跟答题完全独立。第一次用只填「身体档案」就够了。</p>
 
       <div class="grp sec">
         <div class="grp-t">饮食助手（减脂）</div>
@@ -335,12 +373,7 @@
           按 <b>Ctrl + Alt + D</b> 打开「今天吃了什么」。记录只存在本机 <b>diet-state.json</b>；照片分析会发给你配的视觉模型。
         </div>
       </div>
-
-      <div class="tip">
-        密钥保存在本机，仅用于请求你填写的模型服务。聊天内容会发送给该服务。<br />
-        温度越低，回答越稳定。按 Ctrl + Enter 保存，Esc 关闭。<br />
-        专注计时期间它会临时安静（可在番茄钟的「节奏设置」里关掉），结束后自动恢复。
-      </div>
+      </section>
     </div>
 
     <div class="foot">

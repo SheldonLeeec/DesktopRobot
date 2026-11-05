@@ -148,6 +148,7 @@
       }
     } catch (_) {}
     try { await loadDiet(); } catch (_) {}
+    setTimeout(fitHeight, 60);
   }
 
   async function save() {
@@ -220,6 +221,36 @@
 
   document.querySelectorAll('[data-x]').forEach((b) => {
     b.addEventListener('click', () => api.closeSettings());
+  });
+
+  /* 三段导航：一次只显示一页，别把所有开关摊在一起 */
+  function fitHeight() {
+    if (!api.resizeSettings) return;
+    const body = document.querySelector('.body');
+    const card = document.querySelector('.card');
+    const sec = document.querySelector('[data-pane-body]:not([hidden])');
+    if (!body || !card) return;
+    const cs = getComputedStyle(body);
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    // body 是 flex:1，scrollHeight 永远等于当前窗口高度；要量里面那一页的真实高度
+    const need = sec ? sec.getBoundingClientRect().height + pad + 24 : body.scrollHeight;
+    const chrome = card.getBoundingClientRect().height - body.getBoundingClientRect().height;
+    api.resizeSettings(Math.round(need + chrome + 6));
+  }
+
+  function showPane(name) {
+    document.querySelectorAll('[data-pane-body]').forEach((p) => {
+      p.hidden = p.getAttribute('data-pane-body') !== name;
+    });
+    document.querySelectorAll('[data-pane]').forEach((b) => {
+      b.classList.toggle('on', b.getAttribute('data-pane') === name);
+    });
+    const body = document.querySelector('.body');
+    if (body) body.scrollTop = 0;
+    setTimeout(fitHeight, 30);
+  }
+  document.querySelectorAll('[data-pane]').forEach((b) => {
+    b.addEventListener('click', () => showPane(b.getAttribute('data-pane')));
   });
 
   $('swAuto').addEventListener('click', () => {

@@ -687,6 +687,9 @@ class DietEngine {
       case 'water':
         this.addWater(arg);
         break;
+      case 'resetWater':
+        this.resetWater(arg);
+        break;
       case 'weight':
         this.addWeight(arg);
         break;

@@ -44,7 +44,8 @@ window.petAPI = {
   },
   closeSettings: () => { window.__closed += 1; },
   dragSettingsStart: () => {},
-  dragSettingsEnd: () => {}
+  dragSettingsEnd: () => {},
+  resizeSettings: (h) => { window.__fit = h; ipcRenderer.send('test:resize', h); }
 };
 
 // 第二个场景：快捷键被占用

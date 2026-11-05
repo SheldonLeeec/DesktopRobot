@@ -16,6 +16,7 @@ const { Bridge, DEFAULT_PORT: BRIDGE_PORT } = require('./bridge');
 const { petBox } = require('./wardrobe-bounds');
 const { DietEngine } = require('./diet-engine');
 const { parseMeal } = require('./diet-parse');
+const { analyzePhoto } = require('./diet-vision');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -1080,26 +1081,44 @@ ipcMain.handle('diet:analyze', async (e, payload) => {
   if (!dietEngine) initDiet();
 
   const text = String((payload && payload.text) || '').trim();
-  if (!text) return { ok: false, error: '说一句吃了什么' };
+  const image = typeof (payload && payload.image) === 'string' && /^data:image\//i.test(payload.image)
+    ? payload.image
+    : '';
+  if (!text && !image) return { ok: false, error: '说一句或粘张照片' };
 
-  const local = parseMeal(text);
+  const local = text ? parseMeal(text) : { slot: '', items: [], hit: false };
   const solid = local.items.filter((i) => !i.assumed);
   let items = local.items;
   let slot = local.slot;
-  let usedModel = false;
+  let source = 'text';
 
-  // 本地能拼出「带份量」的结果就直接用，省一次调用；否则问模型
-  if ((!local.hit || !solid.length) && dietEngine.data.settings.useModel) {
+  // 1) 有图：先让视觉模型认，认出多少算多少
+  if (image) {
     try {
-      const ai = await askDietModel(text, local.slot);
-      if (ai.items.length) {
-        items = ai.items;
-        slot = ai.slot;
-        usedModel = true;
-      }
+      const v = await analyzePhoto({ image, hint: text, cfg: loadConfig() });
+      items = v.items;
+      slot = v.slot || local.slot || 'lunch';
+      source = text ? 'photo+text' : 'photo';
     } catch (err) {
-      if (!local.hit) {
-        return { ok: false, error: String((err && err.message) || err).slice(0, 100) };
+      // 图没认出来但有文字：退回文字那条路，不让用户白等
+      if (!local.hit) return { ok: false, error: String((err && err.message) || err).slice(0, 120) };
+    }
+  }
+
+  // 2) 没图（或图失败但文字在）：本地能拼出「带份量」的结果就直接用，否则问文本模型
+  if (!items.length || (source === 'text' && (!local.hit || !solid.length) && dietEngine.data.settings.useModel)) {
+    if (dietEngine.data.settings.useModel) {
+      try {
+        const ai = await askDietModel(text, local.slot || slot || 'lunch');
+        if (ai.items.length) {
+          items = ai.items;
+          slot = ai.slot;
+          source = 'text+model';
+        }
+      } catch (err) {
+        if (!items.length) {
+          return { ok: false, error: String((err && err.message) || err).slice(0, 100) };
+        }
       }
     }
   }
@@ -1109,7 +1128,7 @@ ipcMain.handle('diet:analyze', async (e, payload) => {
   }
 
   try {
-    const meal = dietEngine.addMeal({ slot, items, source: usedModel ? 'text+model' : 'text', hint: text });
+    const meal = dietEngine.addMeal({ slot: slot || 'lunch', items, source, hint: text });
     saveDiet();
     broadcastDiet();
     const s = dietEngine.summary();
@@ -1857,6 +1876,17 @@ ipcMain.on('pomo:close', () => closePomo());
 ipcMain.on('settings:close', () => closeSettings());
 ipcMain.on('settings:dragStart', () => startFollow(settingsWin));
 ipcMain.on('settings:dragEnd', () => stopFollow());
+
+/* 设置页分了三类，内容长短不一：让窗口跟着当前页高度走，别留一大片空白 */
+ipcMain.on('settings:resize', (e, h) => {
+  if (!settingsWin || settingsWin.isDestroyed() || e.sender !== settingsWin.webContents) return;
+  const b = settingsWin.getBounds();
+  const a = screen.getDisplayNearestPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 }).workArea;
+  const H = Math.min(990, Math.max(520, Math.round(Number(h) || 760)));
+  if (b.height === H) return;
+  const y = Math.max(a.y + 12, Math.min(b.y, a.y + a.height - H - 12));
+  settingsWin.setBounds({ x: b.x, y, width: b.width, height: H });
+});
 ipcMain.on('pet:focus', () => {
   if (!win || win.isDestroyed()) return;
   if (!win.isVisible()) win.show();
@@ -2020,6 +2050,14 @@ if (!gotLock) {
               const base = process.env.DIET_SHOT;
               const main = await w.capturePage();
               fs.writeFileSync(base, main.toPNG());
+
+              // 拖一张图进来，截「图片预览」状态
+              await w.webContents.executeJavaScript(
+                "(function(){var d=new DataTransfer();d.setData('text/html','<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==\">');document.dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));})()"
+              );
+              await new Promise((r) => setTimeout(r, 260));
+              fs.writeFileSync(base.replace(/\.png$/, '-image.png'), (await w.capturePage()).toPNG());
+              await w.webContents.executeJavaScript("document.querySelector('[data-img-clear]').click()");
 
               await w.webContents.executeJavaScript("document.querySelector('[data-detail]').click()");
               await new Promise((r) => setTimeout(r, 320));

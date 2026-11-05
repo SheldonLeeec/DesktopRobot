@@ -104,6 +104,12 @@
     margin: 4px 14px 6px; padding: 6px 8px;
     font-size: 11.5px; color: var(--dim);
   }
+  .water .wlab {
+    border: 0; background: transparent; padding: 2px 0; cursor: pointer;
+    color: var(--dim); font: inherit; font-size: 11.5px;
+  }
+  .water .wlab:hover { color: #cfe0ff; }
+  .water .wlab::after { content: ' ▾'; font-size: 9px; color: #5f6b80; }
   .water b { color: var(--sub); font-weight: 600; font-size: 12.5px; }
   .water .sp { flex: 1 1 auto; }
   .water button {
@@ -135,6 +141,31 @@
   }
   .inputbar button:disabled { opacity: .5; cursor: default; }
   .inputbar button:active { transform: translateY(1px); }
+  .inputbar .pic {
+    flex: 0 0 auto; width: 34px; padding: 0; font-size: 12px;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(113,134,181,.22);
+    color: #a9b6cc; font-weight: 500;
+  }
+  .inputbar .pic:hover { background: rgba(107,141,244,.18); color: #cfe0ff; }
+
+  /* 粘/选了一张图：先预览，再配一句话 */
+  .imgbar {
+    flex: 0 0 auto; display: flex; align-items: center; gap: 9px;
+    padding: 8px 12px 0;
+  }
+  .imgbar[hidden] { display: none; }
+  .imgbar img {
+    width: 46px; height: 46px; border-radius: 9px; object-fit: cover;
+    border: 1px solid rgba(255,255,255,.12); background: #0f1420;
+  }
+  .imgbar .im { flex: 1 1 auto; min-width: 0; }
+  .imgbar .im b { display: block; font-size: 11.5px; color: var(--sub); font-weight: 600; }
+  .imgbar .im span { display: block; font-size: 10.5px; color: var(--dim); margin-top: 2px; line-height: 1.4; }
+  .imgbar button {
+    flex: 0 0 auto; width: 24px; height: 24px; border: 0; border-radius: 7px; cursor: pointer;
+    background: rgba(255,255,255,.07); color: var(--dim); font-size: 14px; line-height: 1;
+  }
+  .imgbar button:hover { background: rgba(248,113,113,.18); color: #ffd7d7; }
 
   .toast {
     position: absolute; left: 14px; right: 14px; bottom: 62px;
@@ -223,6 +254,31 @@
   }
   .eacts button.oil { background: rgba(251,191,36,.12); border-color: rgba(251,191,36,.28); color: #f3d18a; }
   .eacts button.danger { background: rgba(248,113,113,.10); border-color: rgba(248,113,113,.28); color: #f5b3b3; }
+
+  /* 喝水 */
+  .wchips { display: flex; gap: 8px; margin: 4px 0 12px; }
+  .wchips button {
+    flex: 1 1 0; height: 42px; border-radius: 10px; cursor: pointer;
+    background: rgba(52,211,153,.10); border: 1px solid rgba(52,211,153,.24);
+    color: #8ee6c0; font: inherit; font-size: 13px;
+  }
+  .wchips button:hover { background: rgba(52,211,153,.20); }
+  .wline { display: flex; gap: 8px; }
+  .wline input {
+    flex: 1 1 auto; min-width: 0; height: 34px; padding: 0 10px;
+    background: rgba(9,14,24,.42); color: var(--txt);
+    border: 1px solid var(--line); border-radius: 9px; font: inherit; outline: none;
+  }
+  .wline button {
+    flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 9px; cursor: pointer;
+    background: rgba(52,211,153,.16); border: 1px solid rgba(52,211,153,.3);
+    color: #b8f2d8; font: inherit; font-size: 12px;
+  }
+  .wreset {
+    margin-top: 16px; width: 100%; height: 32px; border-radius: 9px; cursor: pointer;
+    background: rgba(248,113,113,.08); border: 1px solid rgba(248,113,113,.22);
+    color: #f5b3b3; font: inherit; font-size: 11.5px;
+  }
 </style>
 <link rel="stylesheet" href="./theme.css" />
 </head>
@@ -247,16 +303,24 @@
       <ul class="meals" data-meals></ul>
 
       <div class="water">
-        <span>水 <b data-water>0</b> / <span data-water-target>1700</span> ml</span>
+        <button class="wlab" data-water-open>水 <b data-water>0</b> / <span data-water-target>1700</span> ml</button>
         <span class="sp"></span>
         <button data-water-add="200">+200</button>
       </div>
     </div>
 
+    <div class="imgbar" data-imgbar hidden>
+      <img data-preview alt="" />
+      <div class="im"><b>按这张图记</b><span>可以在下面补一句「这是什么」，会更准</span></div>
+      <button data-img-clear title="去掉图片">×</button>
+    </div>
+
     <form class="inputbar" data-form>
+      <button type="button" class="pic" data-pick title="选一张照片">图</button>
       <input data-text maxlength="120" autocomplete="off" placeholder="说一句：午饭牛肉面加卤蛋" />
       <button type="submit" data-send>记</button>
     </form>
+    <input type="file" accept="image/*" data-file hidden />
 
     <div class="toast" data-toast></div>
 
@@ -280,6 +344,28 @@
           热量和营养都是按食物库估算的，照片识别只是估计，别拿它当实验室数据。<br />
           这不是医疗建议；有基础疾病、孕期或未成年，请先问医生。
         </p>
+      </div>
+    </div>
+
+    <!-- 喝水 -->
+    <div class="sheet" data-water-sheet hidden>
+      <div class="sheet-hd">
+        <b>喝了多少水</b>
+        <button class="close" data-water-close>×</button>
+      </div>
+      <div class="sheet-body">
+        <div class="wchips">
+          <button data-wml="100">100</button>
+          <button data-wml="200">200</button>
+          <button data-wml="300">300</button>
+          <button data-wml="500">500</button>
+        </div>
+        <div class="wline">
+          <input type="number" min="1" max="3000" step="50" data-wcustom placeholder="自定义 ml" />
+          <button data-wadd>加上</button>
+        </div>
+        <button class="wreset" data-wreset>今天清零</button>
+        <p class="disclaimer">点数字直接加上，也可以自己填。今天已经喝了 <b data-wtoday>0</b> ml，目标是 <span data-wgoal>1700</span> ml。</p>
       </div>
     </div>
 
