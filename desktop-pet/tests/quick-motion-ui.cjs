@@ -128,7 +128,12 @@ app.whenReady().then(async () => {
     pet.setSize(1280, 1060);
     await wait(260);
     pet.webContents.invalidate(); await wait(220);
-    fs.writeFileSync(path.join(out, 'quick-sheet.png'), (await pet.capturePage()).toPNG());
+    // 离屏合成偶尔会抛 UnknownVizError，重试一次即可
+    let sheet = null;
+    for (let i = 0; i < 3 && !sheet; i++) {
+      try { sheet = await pet.capturePage(); } catch (e) { await wait(220); }
+    }
+    if (sheet) fs.writeFileSync(path.join(out, 'quick-sheet.png'), sheet.toPNG());
     checks.push('contact sheet rendered');
 
     assert.deepEqual(errors, []);

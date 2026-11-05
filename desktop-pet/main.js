@@ -427,8 +427,13 @@ function menuTemplate(forTray) {
       { label: '🌈  雨后彩虹', click: () => send({ type: 'perform', id: 'rainbow' }) },
       { label: '✈️  纸飞机', click: () => send({ type: 'perform', id: 'paperplane' }) },
       { label: '🎂  生日蛋糕', click: () => send({ type: 'perform', id: 'birthday' }) },
-      { label: '☕  热可可', click: () => send({ type: 'perform', id: 'cocoa' }) },
-      { label: '🌸  樱花飘落', click: () => send({ type: 'perform', id: 'sakura' }) }
+      { label: '☕  雨天咖啡馆', click: () => send({ type: 'perform', id: 'cocoa' }) },
+      { label: '🌸  樱花飘落', click: () => send({ type: 'perform', id: 'sakura' }) },
+      { type: 'separator' },
+      { label: '🏔  攀登雪山', click: () => send({ type: 'perform', id: 'climb' }) },
+      { label: '🛡  守卫城堡', click: () => send({ type: 'perform', id: 'castle' }) },
+      { label: '🎣  湖边垂钓', click: () => send({ type: 'perform', id: 'fishing' }) },
+      { label: '🚀  星际漂流', click: () => send({ type: 'perform', id: 'orbit' }) }
     ] },
     { label: '🎨  衣橱与换装', click: () => send({ type: 'wardrobe' }) },
     { label: '⌖  找回桌宠（移到右下角）', click: recenter }

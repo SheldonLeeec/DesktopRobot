@@ -15,7 +15,7 @@ app.whenReady().then(async()=>{try{
   pet=win(990,520);await pet.loadFile(path.join(root,'renderer/index.html'));
   await pet.webContents.setZoomFactor(1.5);   // 和 main.js 一致，否则测不到视口裁切
   studio=win(900,800);await studio.loadFile(path.join(root,'renderer/wardrobe.html'));await wait(200);
-  const ids=await run(pet,'Object.keys(__QC.motion.actions)');assert.equal(ids.length,34);
+  const ids=await run(pet,'Object.keys(__QC.motion.actions)');assert.equal(ids.length,38);
   let quick=0,epic=0;
   for(const id of ids){
     const tier=await run(pet,`__QC.motion.actions[${JSON.stringify(id)}].tier||'quick'`);
@@ -25,14 +25,14 @@ app.whenReady().then(async()=>{try{
     assert.equal(a.id,id);assert.equal(a.tier,tier);
     if(tier==='epic'){
       epic++;assert.ok(a.epic>0,'no epic layers for '+id);assert.match(a.animation,/^ep-/);
-      assert.ok(a.nodes<=80,'node budget '+a.nodes+' for '+id);
+      assert.ok(a.nodes<=130,'node budget '+a.nodes+' for '+id);
     }else{
       quick++;assert.equal(a.fxRoots,1,id+' fx roots');assert.ok(a.fx>=2&&a.fx<=6,id+' fx items '+a.fx);assert.ok(a.fxNodes<=10,id+' fx nodes '+a.fxNodes);assert.match(a.animation,/qc-q-/);
     }
     await run(pet,`__QC.motion.cancel(__QC.mascot.getEl())`);await wait(30);
   }
-  assert.equal(quick+epic,34);assert.equal(quick,22);assert.equal(epic,12);
-  checks.push('34 actions: 22 quick with one character-scale fx layer, 12 epic with layered scenes');
+  assert.equal(quick+epic,38);assert.equal(quick,22);assert.equal(epic,16);
+  checks.push('38 actions: 22 quick with one character-scale fx layer, 16 epic with layered scenes');
   await run(pet,`__QC.motion.perform('magic',{quiet:true})`);await wait(100);
   await run(pet,`__QC.motion.perform('magic',{quiet:true})`);
   assert.equal(await run(pet,`__QC.mascot.getEl().querySelectorAll('.qc-fx').length`),1);
@@ -71,7 +71,7 @@ app.whenReady().then(async()=>{try{
   // Every existing expression, then every new action at its middle pose.
   const moods=await run(studio,`[...new Set([...__QC.mascot.CSS.matchAll(/data-mood="([a-z]+)"/g)].map(m=>m[1]))]`);
   await run(studio,`(()=>{const Q=__QC,s=Q.S.shadow;s.querySelector('h2').textContent='现有表情 · 共 ${moods.length} 种';s.querySelector('.grid').innerHTML=${JSON.stringify(moods)}.map(m=>'<div class="item"><span class="mini-stage"><span class="qc-bot mannequin hero-bot" style="transform:scale(1.25)" data-performance="audit" data-state="idle" data-mood="'+m+'">'+Q.mascot.BOT_INNER+'</span></span><span class="item-name">'+m+'</span></div>').join('');})()`);await wait(500);await shot(studio,'expressions');
-  await run(studio,`(()=>{const Q=__QC,s=Q.S.shadow;s.querySelector('h2').textContent='34 种主题表演';s.querySelector('.grid').innerHTML=Object.entries(Q.motion.actions).map(([id,a])=>'<div class="item"><span class="mini-stage"><span class="qc-bot mannequin hero-bot" style="transform:scale(1.25)" data-state="idle" data-action-id="'+id+'" data-prop="'+({magic:'wand',bow:'cane',rain:'umbrella',guard:'shield',read:'book',float:'balloon',light:'lantern',paint:'brush',sing:'mic',scout:'telescope',bloom:'flower',flag:'flag',sweet:'lollipop'}[id]||'none')+'" data-outfit="'+(id==='space'?'astronaut':id==='dive'?'diving':'none')+'" data-hat="'+(id==='space'?'astronaut':id==='dive'?'diver':'none')+'">'+Q.mascot.BOT_INNER+'</span></span><span class="item-name">'+a.name+'</span></div>').join('');s.querySelectorAll('[data-action-id]').forEach(n=>Q.motion.preview(n,n.dataset.actionId));})()`);
+  await run(studio,`(()=>{const Q=__QC,s=Q.S.shadow;s.querySelector('h2').textContent='38 种主题表演';s.querySelector('.grid').innerHTML=Object.entries(Q.motion.actions).map(([id,a])=>'<div class="item"><span class="mini-stage"><span class="qc-bot mannequin hero-bot" style="transform:scale(1.25)" data-state="idle" data-action-id="'+id+'" data-prop="'+({magic:'wand',bow:'cane',rain:'umbrella',guard:'shield',read:'book',float:'balloon',light:'lantern',paint:'brush',sing:'mic',scout:'telescope',bloom:'flower',flag:'flag',sweet:'lollipop'}[id]||'none')+'" data-outfit="'+(id==='space'?'astronaut':id==='dive'?'diving':'none')+'" data-hat="'+(id==='space'?'astronaut':id==='dive'?'diver':'none')+'">'+Q.mascot.BOT_INNER+'</span></span><span class="item-name">'+a.name+'</span></div>').join('');s.querySelectorAll('[data-action-id]').forEach(n=>Q.motion.preview(n,n.dataset.actionId));})()`);
   await wait(700);await shot(studio,'performances');
   assert.deepEqual(errors,[]);checks.push('no renderer errors');
   fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({ok:true,checks,moods},null,2));

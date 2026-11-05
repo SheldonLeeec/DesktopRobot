@@ -58,11 +58,11 @@ app.whenReady().then(async () => {
     const botScreen = async () => run(pet, `(()=>{const r=__QC.mascot.getEl().getBoundingClientRect();return r.top;})()`);
 
     const ids = await run(pet, 'Object.keys(__QC.motion.actions)');
-    assert.equal(ids.length, 34);
+    assert.equal(ids.length, 38);
     const epics = await run(pet, `Object.entries(__QC.motion.actions).filter(([k,a])=>a.tier==='epic').map(([k,a])=>[k,a.ms])`);
-    assert.equal(epics.length, 12);
+    assert.equal(epics.length, 16);
     for (const [id, ms] of epics) assert.ok(ms >= 6000 && ms <= 9000, id + ' duration ' + ms);
-    checks.push('34 actions, 12 epics between 6 and 9 seconds');
+    checks.push('38 actions, 16 epics between 6 and 9 seconds');
 
     const top0 = await botScreen();
     assert.equal(await run(pet, `__QC.motion.perform('rocket',{quiet:true})`), true);
@@ -84,10 +84,10 @@ app.whenReady().then(async () => {
     for (const [id] of epics) {
       await run(pet, `__QC.motion.perform(${JSON.stringify(id)},{quiet:true})`);
       await wait(80);
-      const budget = await run(pet, `(()=>{const n=__QC.mascot.getEl();const roots=n.querySelectorAll('.qc-epic');return {nodes:n.querySelectorAll('.qc-epic *').length,layers:roots.length,big:[...roots].every(r=>r.children.length<=10)};})()`);
-      assert.ok(budget.nodes <= 80, id + ' nodes ' + budget.nodes);
+      const budget = await run(pet, `(()=>{const n=__QC.mascot.getEl();const roots=n.querySelectorAll('.qc-epic');return {nodes:n.querySelectorAll('.qc-epic *').length,layers:roots.length,big:[...roots].every(r=>r.children.length<=12)};})()`);
+      assert.ok(budget.nodes <= 130, id + ' nodes ' + budget.nodes);
       assert.ok(budget.layers >= 1 && budget.layers <= 2, id + ' layers ' + budget.layers);
-      assert.ok(budget.big, id + ' too many layers');
+      assert.ok(budget.big, id + ' too many direct children');
       await run(pet, `__QC.motion.cancel(__QC.mascot.getEl())`);
       await wait(60);
     }

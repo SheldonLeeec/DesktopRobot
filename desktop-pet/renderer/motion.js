@@ -91,7 +91,7 @@
   Q.mascot.CSS += css;
 
   /* ---------- 表演层（快速 / 史诗共用） ---------- */
-  const EPIC_NODES = 80;            // 史诗单次节点上限
+  const EPIC_NODES = 130;           // 史诗单次节点上限（场景变复杂后放宽）
   const FX_NODES = 10;              // 快速动作的特效层节点上限
   let extraCss = '';
   const active = new Map();

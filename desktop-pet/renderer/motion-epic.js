@@ -222,6 +222,7 @@
           `<i style="--x:${[50, 61, 68, 60, 48, 41][i]}%;--y:${[64, 48, 30, 17, 27, 42][i]}%;--d:${1000 + i * 260}ms"></i>`) + '</span>' +
         '<span class="birds">' + rep(3, (i) =>
           `<i style="--i:${i};--y:${[26, 35, 45][i]}%"></i>`) + '</span>' +
+        '<span class="kite">' + svg('<path d="M18 2 34 20 18 44 2 20Z" fill="#ffd08a" stroke="#fff3d8" stroke-width="1.2"/><path d="M18 2v42M2 20h32" stroke="#e0a45c" stroke-width="1"/><path d="M18 44c-6 8 2 12-4 18s4 8 0 12" fill="none" stroke="#ffb3c8" stroke-width="1.4" stroke-dasharray="3 3"/>', '0 0 36 76') + '</span>' +
         '<span class="hill"></span>',
       front:
         '<span class="plane">' + svg('<path d="M2 12 30 2 18 22 13 15Z" fill="#f7fbff" stroke="#b9cfe6" stroke-width="1"/><path d="M30 2 13 15 12 24 17 20Z" fill="#dfeaf7"/><path d="M30 2 13 15" stroke="#9fbad6" stroke-width=".8"/>', '0 0 32 26') + '</span>' +
@@ -249,6 +250,8 @@
     scene: () => ({
       back:
         '<span class="warm"></span>' +
+        '<span class="bunting">' + rep(5, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '<span class="balloons">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
         '<span class="table"></span>',
       front:
         '<span class="cake">' + svg(CAKE, '0 0 96 86') + '</span>' +
@@ -257,7 +260,8 @@
         '<span class="confetti">' + rep(12, (i) =>
           `<i style="--a:${i * 30}deg;--r:${26 + (i % 4) * 10}px;--s:${2 + (i % 3)}px;--d:${(i % 4) * 90}ms"></i>`) + '</span>' +
         '<span class="sparks">' + rep(4, (i) =>
-          `<i style="--x:${[27, 41, 60, 74][i]}%;--y:${[58, 40, 38, 56][i]}%;--d:${2800 + i * 760}ms"></i>`) + '</span>'
+          `<i style="--x:${[27, 41, 60, 74][i]}%;--y:${[58, 40, 38, 56][i]}%;--d:${2800 + i * 760}ms"></i>`) + '</span>' +
+        '<span class="gift"><i class="box"></i><i class="lid"></i><i class="ribbon"></i></span>'
     })
   };
 
@@ -270,19 +274,34 @@
     '<g fill="#fff6ea"><rect x="15" y="12" width="6" height="4" rx="1.4"/><rect x="25" y="14" width="5" height="3.4" rx="1.2"/></g>' +
     '<path d="M14 26h20" stroke="#e8d2bb" stroke-width="2" stroke-linecap="round"/>';
 
+  const CAT = '<path d="M31 41c5-10 1-19-6-21-7-2-12 4-11 11 1 6 4 10 4 10Z" fill="#4a4258"/>' +
+    '<path d="M13 41c-5-2-8-6-9-11" fill="none" stroke="#4a4258" stroke-width="3" stroke-linecap="round"/>' +
+    '<circle cx="26" cy="16" r="9" fill="#4a4258"/>' +
+    '<path d="M19 9 16 2l7 4ZM33 9l3-7-7 4Z" fill="#4a4258"/>' +
+    '<circle cx="23" cy="16" r="1.5" fill="#ffe9c9"/><circle cx="30" cy="16" r="1.5" fill="#ffe9c9"/>' +
+    '<path d="M26 20h2l-1 1.8Z" fill="#ffb3c8"/>';
+
   const cocoa = {
-    name: '热可可', tier: 'epic', ms: 7000, fallback: 'read',
+    name: '雨天咖啡馆', tier: 'epic', ms: 8000, fallback: 'read',
     pose: 'sip', expression: 'smile', effect: 'fireflies',
-    line: '先喝口热的，再继续。', sayMs: 1100,
-    stage: { mode: 'fit', want: 190 },
+    line: '下雨天，正好慢慢喝一杯。', sayMs: 1200,
+    stage: { mode: 'fit', want: 240 },
     scene: () => ({
       back:
-        '<span class="warm"></span>' +
-        '<span class="lamp"></span>' +
+        '<span class="window">' +
+          '<span class="rain">' + rep(9, (i) =>
+            `<i style="--x:${seed(i, 88, 5) + 4}%;--d:${i * 260}ms;--h:${9 + (i % 3) * 3}px"></i>`) + '</span>' +
+          '<span class="pane"></span>' +
+        '</span>' +
+        '<span class="frame"><i></i></span>' +
+        '<span class="plant"><i></i><i></i><i></i><b></b></span>' +
         '<span class="table"></span>',
       front:
+        '<span class="plate"><i class="dish"></i><i class="cookie"></i>' +
+          rep(3, (i) => `<i class="crumb" style="--i:${i}"></i>`) + '</span>' +
         '<span class="cup">' + svg(CUP, '0 0 54 46') + '</span>' +
         '<span class="steam">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '<span class="cat">' + svg(CAT, '0 0 40 42') + '</span>' +
         '<span class="hearts">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>'
     })
   };
@@ -321,7 +340,116 @@
     })
   };
 
-  Q.motion.define({ rocket, storm, mine, meteor, deepsea, aurora, fireworks, rainbow, paperplane, birthday, cocoa, sakura }, `
+
+  /* ---------------- 攀登雪山 ---------------- */
+  const climb = {
+    name: '攀登雪山', tier: 'epic', ms: 8000, fallback: 'stretch',
+    pose: 'climb', expression: 'determined', effect: 'snow',
+    line: '再往上一点，就到顶了。', sayMs: 1200,
+    stage: { mode: 'max' },
+    scene: () => ({
+      back:
+        '<span class="sky"></span>' +
+        '<span class="cliff"><i class="cap"></i><i class="ledge l0"></i><i class="ledge l1"></i></span>' +
+        '<span class="fog"><i class="f0"></i><i class="f1"></i></span>',
+      front:
+        '<span class="rope">' + svg('<path d="M6 0C22 96 54 150 64 278" fill="none" stroke="#e3d3ad" stroke-width="1.6" stroke-dasharray="6 4"/>', '0 0 80 280') + '</span>' +
+        '<span class="axe">' + svg('<path d="M15 2v44" stroke="#8a6a4a" stroke-width="4" stroke-linecap="round"/><path d="M4 6h22l-4 8H8Z" fill="#c9d8e6" stroke="#eef6ff"/><path d="M4 6 0 10l6 2Z" fill="#aebfce"/>', '0 0 30 50') + '</span>' +
+        '<span class="pebbles">' + rep(6, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '<span class="snow">' + rep(9, (i) => `<i style="--i:${i};--d:${i * 320}ms;--s:${2 + (i % 3)}px"></i>`) + '</span>' +
+        '<span class="summit"></span>' +
+        '<span class="flag">' + svg('<path d="M2 50V4" stroke="#b08a63" stroke-width="2.4" stroke-linecap="round"/><path d="M3 5h26l-6 8 6 8H3Z" fill="#ff9a72" stroke="#ffd8c2" stroke-width=".8"/>', '0 0 32 52') + '</span>' +
+        '<span class="dust">' + rep(5, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '<span class="mist"></span>'
+    })
+  };
+
+  /* ---------------- 守卫城堡 ---------------- */
+  const WALL = '<path d="M0 60V28h20V14h20v14h20V14h20v14h20V14h20v14h20V14h20v14h20V14h20v14h20v32Z" fill="#5d6378"/>' +
+    '<path d="M0 60V42h240v18Z" fill="#4a5064"/>' +
+    '<g fill="#6d7590" opacity=".9"><rect x="8" y="46" width="18" height="6" rx="1"/><rect x="40" y="46" width="18" height="6" rx="1"/><rect x="72" y="46" width="18" height="6" rx="1"/><rect x="104" y="46" width="18" height="6" rx="1"/><rect x="136" y="46" width="18" height="6" rx="1"/><rect x="168" y="46" width="18" height="6" rx="1"/><rect x="200" y="46" width="18" height="6" rx="1"/></g>';
+
+  const castle = {
+    name: '守卫城堡', tier: 'epic', ms: 7000, fallback: 'guard',
+    pose: 'guard', expression: 'determined', effect: 'sparks',
+    line: '城墙交给我，你安心忙你的。', sayMs: 1200,
+    stage: { mode: 'fit', want: 230 },
+    scene: () => ({
+      back:
+        '<span class="sky"></span>' +
+        '<span class="moon"></span>' +
+        '<span class="towers"><i class="t0"></i><i class="t1"></i></span>' +
+        '<span class="wall">' + svg(WALL, '0 0 240 60') + '</span>' +
+        '<span class="banners">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>',
+      front:
+        '<span class="arrows">' + rep(7, (i) => `<i style="--i:${i};--y:${6 + (i % 4) * 11}px"></i>`) + '</span>' +
+        '<span class="shield">' + svg('<path d="M22 2C32 8 40 10 42 12c0 20-8 32-20 38C10 44 2 32 2 12 4 10 12 8 22 2Z" fill="#c3d3e6" stroke="#eef6ff" stroke-width="1.4"/><path d="M22 8c7 4 11 5 13 6 0 14-5 24-13 29-8-5-13-15-13-29 2-1 6-2 13-6Z" fill="#7595bb"/><path d="M22 16v20M12 26h20" stroke="#eaf4ff" stroke-width="2" stroke-linecap="round"/>', '0 0 44 50') + '</span>' +
+        '<span class="sparks">' + rep(9, (i) => `<i style="--a:${i * 40}deg;--i:${i}"></i>`) + '</span>' +
+        '<span class="chips">' + rep(5, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '<span class="flag">' + svg('<path d="M2 46V4" stroke="#8a6a4a" stroke-width="2"/><path d="M3 5h22l-5 6 5 6H3Z" fill="#8fd0ff" stroke="#d9f1ff" stroke-width=".8"/>', '0 0 28 48') + '</span>'
+    })
+  };
+
+  /* ---------------- 湖边垂钓 ---------------- */
+  const FISH = '<path d="M8 10c6-8 17-8 24 0-7 8-18 8-24 0Z" fill="#8fd3e8"/>' +
+    '<path d="M8 10 0 3v14Z" fill="#5fb0cc"/><circle cx="25" cy="8" r="1.6" fill="#12303d"/>' +
+    '<path d="M15 6c2 3 2 5 0 8" fill="none" stroke="#e6faff" stroke-width="1"/>';
+
+  const fishing = {
+    name: '湖边垂钓', tier: 'epic', ms: 8000, fallback: 'float',
+    pose: 'fish', expression: 'curious', effect: 'bubbles',
+    line: '嘘——有鱼在下面。', sayMs: 1100,
+    stage: { mode: 'fit', want: 240 },
+    scene: () => ({
+      back:
+        '<span class="sky"></span>' +
+        '<span class="sun"></span>' +
+        '<span class="hills"></span>' +
+        '<span class="dock"></span>' +
+        '<span class="water">' +
+          '<span class="glint">' + rep(5, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '</span>' +
+        '<span class="reeds"><i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i></span>' +
+        '<span class="clouds"><i></i><i></i></span>',
+      front:
+        '<span class="ripples"><i class="r1"></i><i class="r2"></i><i class="r3"></i></span>' +
+        '<span class="splash">' + rep(5, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '<span class="rod">' + svg('<path d="M2 96C22 70 40 40 50 4" fill="none" stroke="#8a6a4a" stroke-width="3" stroke-linecap="round"/><circle cx="51" cy="4" r="2" fill="#e8d6b0"/>', '0 0 56 100') + '</span>' +
+        '<span class="line"><i class="bobber"></i></span>' +
+        '<span class="fish">' + svg(FISH, '0 0 34 20') + '</span>' +
+        '<span class="flies"><i style="--i:0"></i><i style="--i:1"></i></span>'
+    })
+  };
+
+  /* ---------------- 星际漂流 ---------------- */
+  const EARTH = '<circle cx="60" cy="60" r="58" fill="#2f6fae"/>' +
+    '<path d="M18 46c10-12 22-10 30-2s16 6 22 2 14 2 16 12-6 20-18 22-20-4-26-12-14-10-24-22Z" fill="#5cba8c"/>' +
+    '<path d="M76 22c8-6 18-2 22 6s0 16-8 18-16-2-18-10 0-10 4-14Z" fill="#5cba8c"/>' +
+    '<path d="M24 82c8-6 18-4 22 2s-4 14-14 14-12-10-8-16Z" fill="#4aa87a"/>' +
+    '<circle cx="60" cy="60" r="58" fill="none" stroke="#9fdcff" stroke-width="2" opacity=".5"/>';
+
+  const orbit = {
+    name: '星际漂流', tier: 'epic', ms: 8000, fallback: 'space',
+    pose: 'orbit', expression: 'wonder', effect: 'stars',
+    line: '从这里看，地球像一颗蓝色弹珠。', sayMs: 1400,
+    stage: { mode: 'max' },
+    scene: () => ({
+      back:
+        '<span class="sky"></span>' +
+        '<span class="nebula"><i></i><i></i></span>' +
+        '<span class="stars">' + rep(14, (i) =>
+          `<i style="--x:${seed(i, 92, 3)}%;--y:${seed(i, 70, 7)}%;--d:${(i % 6) * 380}ms;--s:${1 + (i % 3)}px"></i>`) + '</span>' +
+        '<span class="earth">' + svg(EARTH, '0 0 120 120') + '</span>' +
+        '<span class="ring"></span>' +
+        '<span class="rocks">' + rep(4, (i) => `<i style="--i:${i}"></i>`) + '</span>',
+      front:
+        '<span class="comet"></span>' +
+        '<span class="jet"><i></i><i></i></span>' +
+        '<span class="orbiters">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>'
+    })
+  };
+
+  Q.motion.define({ rocket, storm, mine, meteor, deepsea, aurora, fireworks, rainbow, paperplane, birthday, cocoa, sakura, climb, castle, fishing, orbit }, `
     /* All scenes share the robot's ground plane (y=52) and centre (x=25).
        Scene dimensions stay in character units, independent of native window size. */
     .qc-bot[data-tier="epic"]{--scene-w:min(232px,calc(50px + 2 * min(var(--stage-l,90px),var(--stage-r,90px))));--scene-h:min(380px,calc(var(--stage-h,210px) + 52px));--flight:max(12px,calc(var(--scene-h) - 148px));}
@@ -330,7 +458,12 @@
     .qc-epic .stars,.qc-epic .clouds,.qc-epic .count,.qc-epic .dust,.qc-epic .rain,.qc-epic .leaves,.qc-epic .crack,.qc-epic .clods,.qc-epic .showers,.qc-epic .bubbles,.qc-epic .beams,.qc-epic .caustics,.qc-epic .fish,.qc-epic .flakes,
     .qc-epic .flames,.qc-epic .smoke,.qc-epic .confetti,.qc-epic .sparks,.qc-epic .steam,.qc-epic .hearts,
     .qc-epic .petals,.qc-epic .near,.qc-epic .ground-petals,.qc-epic .drizzle,.qc-epic .glints,.qc-epic .drips,
-    .qc-epic .breeze,.qc-epic .swirls,.qc-epic .birds,.qc-epic .puffs{inset:0;}
+    .qc-epic .breeze,.qc-epic .swirls,.qc-epic .birds,.qc-epic .puffs,
+    .qc-epic .window,.qc-epic .pane,.qc-epic .plate,.qc-epic .cat,.qc-epic .bunting,.qc-epic .balloons,
+    .qc-epic .gift,.qc-epic .kite,.qc-epic .cliff,.qc-epic .fog,.qc-epic .pebbles,.qc-epic .snow,
+    .qc-epic .flag,.qc-epic .towers,.qc-epic .banners,.qc-epic .shield,.qc-epic .arrows,.qc-epic .chips,
+    .qc-epic .water,.qc-epic .reeds,.qc-epic .ripples,.qc-epic .splash,.qc-epic .fish,.qc-epic .flies,
+    .qc-epic .nebula,.qc-epic .earth,.qc-epic .ring,.qc-epic .rocks,.qc-epic .jet,.qc-epic .orbiters,.qc-epic .glint{inset:0;}
     .qc-bot[data-tier="epic"] .qc-bot-head,.qc-bot[data-tier="epic"] .qc-bot-prop{animation:none;}
     .qc-bot[data-tier="epic"] .qc-bot-body{transition:none;}
     .qc-bot[data-preparing] *, .qc-bot[data-preparing] *::before,.qc-bot[data-preparing] *::after{animation-play-state:paused!important;}
@@ -649,32 +782,79 @@
       84%{transform:translateY(1px)}
       92%{transform:translateY(-1px) rotate(-2deg)}}
 
-    /* ---- 热可可：杯子推近、热气打圈、喝一口再靠回去 ---- */
+    /* ---- 雨天咖啡馆：雨窗、吊灯、曲奇、猫，和一个慢慢喝完的下午 ---- */
     .qc-epic[data-id="cocoa"] .warm{inset:0;background:
-      radial-gradient(ellipse at 50% 80%,#ffc98a42,transparent 62%),
-      radial-gradient(ellipse at 24% 40%,#ffe3b51f,transparent 60%);}
-    .qc-epic[data-id="cocoa"] .lamp{left:-8%;top:2%;width:78%;height:64%;
-      background:radial-gradient(ellipse 46% 40% at 26% 10%,#ffe2ad4a,transparent 74%);
-      animation:ep-cc-fade var(--act-ms) ease-out both;}
-    @keyframes ep-cc-fade{0%{opacity:0;transform:translateY(-4px)}18%,86%{opacity:1;transform:none}100%{opacity:0}}
-    .qc-epic[data-id="cocoa"] .table{left:4%;right:4%;bottom:5px;height:12px;border-radius:50%;
-      background:radial-gradient(ellipse,#a97e5e4d,transparent 74%);}
-    .qc-epic[data-id="cocoa"] .cup{left:calc(67% - 22px);bottom:8px;width:44px;height:38px;
+      radial-gradient(ellipse at 58% 76%,#ffc07a66,transparent 58%),
+      radial-gradient(ellipse at 20% 30%,#a9cdea42,transparent 64%),
+      radial-gradient(ellipse at 84% 30%,#ffe0b433,transparent 56%);}
+    .qc-epic[data-id="cocoa"] .window{left:5%;bottom:17%;top:auto;width:48%;height:70%;border-radius:8px;overflow:hidden;
+      background:linear-gradient(168deg,#9fc3e052,#6f9cc033);
+      box-shadow:inset 0 0 0 2px #d8c3a866,0 0 22px #a8c8e826;
+      animation:ep-cc-window var(--act-ms) ease-out both;}
+    @keyframes ep-cc-window{0%{opacity:0;transform:translateY(-8px)}14%,90%{opacity:1;transform:none}100%{opacity:0}}
+    .qc-epic[data-id="cocoa"] .pane{inset:0;}
+    .qc-epic[data-id="cocoa"] .pane::before,.qc-epic[data-id="cocoa"] .pane::after{content:"";position:absolute;background:#d8c3a866;}
+    .qc-epic[data-id="cocoa"] .pane::before{left:50%;top:0;bottom:0;width:2px;}
+    .qc-epic[data-id="cocoa"] .pane::after{left:0;right:0;top:48%;height:2px;}
+    .qc-epic[data-id="cocoa"] .rain{inset:0;}
+    .qc-epic[data-id="cocoa"] .rain i{left:var(--x);top:-12%;width:1px;height:var(--h);border-radius:1px;
+      background:linear-gradient(transparent,#a9cde8);opacity:0;animation:ep-cc-rain 1.7s linear var(--d) infinite;}
+    @keyframes ep-cc-rain{0%{opacity:0;transform:translateY(-10px)}22%{opacity:.75}100%{opacity:0;transform:translateY(130px)}}
+    .qc-epic[data-id="cocoa"] .frame{left:64%;bottom:40%;top:auto;width:46px;height:38px;border-radius:3px;
+      background:#f6ecdc;box-shadow:0 0 0 3px #c9a87f,0 4px 10px #3a241322;animation:ep-fade-in var(--act-ms) ease-out both;}
+    .qc-epic[data-id="cocoa"] .frame i{position:absolute;inset:5px;border-radius:1px;overflow:hidden;
+      background:linear-gradient(160deg,#cfe4f2,#f6dcc8);}
+    .qc-epic[data-id="cocoa"] .frame i::before{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;
+      background:linear-gradient(#8fae8a,#5f7f62);clip-path:polygon(0 100%,0 46%,26% 18%,46% 42%,66% 8%,100% 44%,100% 100%);}
+    .qc-epic[data-id="cocoa"] .plant{left:5%;bottom:8px;top:auto;width:26px;height:34px;
+      animation:ep-fade-in var(--act-ms) ease-out both;}
+    .qc-epic[data-id="cocoa"] .plant b{position:absolute;left:4px;bottom:0;width:18px;height:12px;
+      background:linear-gradient(#c97f5e,#a35f43);clip-path:polygon(10% 0,90% 0,78% 100%,22% 100%);}
+    .qc-epic[data-id="cocoa"] .plant i{position:absolute;left:10px;bottom:11px;width:7px;height:14px;
+      border-radius:50%/60% 60% 40% 40%;background:linear-gradient(#93cd8c,#4f8f5c);transform-origin:50% 100%;}
+    .qc-epic[data-id="cocoa"] .plant i:nth-child(1){transform:rotate(-30deg) translateY(-1px);}
+    .qc-epic[data-id="cocoa"] .plant i:nth-child(2){transform:translateY(-5px);}
+    .qc-epic[data-id="cocoa"] .plant i:nth-child(3){transform:rotate(30deg) translateY(-1px);}
+    .qc-epic[data-id="cocoa"] .table{left:-2%;right:-2%;bottom:0;top:auto;height:9px;border-radius:3px 3px 0 0;
+      background:linear-gradient(#b0835f,#7d5540);box-shadow:0 -2px 6px #3a241333,inset 0 2px 0 #d8b49180;}
+    .qc-epic[data-id="cocoa"] .plate{left:calc(84% - 28px);bottom:6px;top:auto;width:56px;height:20px;
+      animation:ep-fade-in var(--act-ms) ease-out both;}
+    .qc-epic[data-id="cocoa"] .plate .dish{position:absolute;left:0;bottom:0;width:56px;height:12px;border-radius:50%;
+      background:radial-gradient(ellipse,#f4e8d8,#cdb6a2 68%,transparent 72%);}
+    .qc-epic[data-id="cocoa"] .plate .cookie{position:absolute;left:16px;bottom:9px;width:24px;height:15px;border-radius:50%;
+      background:radial-gradient(ellipse at 38% 28%,#eec084,#bf8748);box-shadow:inset 0 -2px 2px #9a6a3a66;}
+    .qc-epic[data-id="cocoa"] .plate .cookie::before,.qc-epic[data-id="cocoa"] .plate .cookie::after{content:"";position:absolute;
+      width:3px;height:3px;border-radius:50%;background:#8a5a34;opacity:.8;}
+    .qc-epic[data-id="cocoa"] .plate .cookie::before{left:6px;top:4px;}
+    .qc-epic[data-id="cocoa"] .plate .cookie::after{left:14px;top:8px;}
+    .qc-epic[data-id="cocoa"] .plate .crumb{position:absolute;left:calc(6px + var(--i) * 15px);bottom:1px;width:3px;height:2px;
+      border-radius:50%;background:#c99a63;opacity:.75;}
+    .qc-epic[data-id="cocoa"] .cup{left:calc(62% - 21px);bottom:9px;width:42px;height:36px;
       filter:drop-shadow(0 4px 6px #2a1a1233);animation:ep-cc-cup var(--act-ms) cubic-bezier(.2,.9,.3,1.1) both;}
     @keyframes ep-cc-cup{0%,4%{opacity:0;transform:translateY(26px) scale(.92)}
       16%{opacity:1;transform:translateY(0) scale(1)}
       22%{transform:translateY(-2px)}
       28%,92%{opacity:1;transform:none}
       100%{opacity:0;transform:translateY(4px) scale(.98)}}
-    .qc-epic[data-id="cocoa"] .steam i{left:calc(67% - 6px + (var(--i) - 1) * 8px);bottom:44px;width:12px;height:12px;
-      border-radius:50%;background:radial-gradient(circle,#d9e6f2e6,transparent 72%);filter:blur(1.8px);opacity:0;
+    .qc-epic[data-id="cocoa"] .steam i{left:calc(62% - 6px + (var(--i) - 1) * 8px);bottom:42px;width:12px;height:12px;
+      border-radius:50%;background:radial-gradient(circle,#dbe8f4e6,transparent 72%);filter:blur(1.8px);opacity:0;
       animation:ep-cc-steam 3s ease-in-out calc(600ms + var(--i) * 520ms) infinite;}
     @keyframes ep-cc-steam{
       0%{opacity:0;transform:translateY(4px) scale(.5)}
       24%{opacity:.8}
       100%{opacity:0;transform:translate(5px,-48px) scale(1.9)}}
-    .qc-epic[data-id="cocoa"] .hearts i{left:calc(67% - 3px);bottom:48px;width:6px;height:6px;background:#ffb8c8;
-      transform:rotate(45deg);opacity:0;animation:ep-cc-heart 2.2s ease-out calc(3000ms + var(--i) * 520ms) both;}
+    .qc-epic[data-id="cocoa"] .cat{left:14%;bottom:6px;top:auto;width:40px;height:42px;transform-origin:50% 100%;
+      filter:drop-shadow(0 3px 4px #2a1a1233);animation:ep-cc-cat var(--act-ms) ease-in-out both;}
+    @keyframes ep-cc-cat{
+      0%,38%{opacity:0;transform:translateX(-46px)}
+      46%{opacity:1;transform:translateX(0)}
+      52%{transform:translateY(1px) scale(1.03,.97)}
+      58%,66%{transform:none}
+      72%{transform:translateX(7px) rotate(-4deg)}
+      78%{transform:translateX(3px) rotate(2deg)}
+      86%,100%{opacity:1;transform:none}}
+    .qc-epic[data-id="cocoa"] .hearts i{left:30%;bottom:44px;width:6px;height:6px;background:#ffb8c8;
+      transform:rotate(45deg);opacity:0;animation:ep-cc-heart 2.4s ease-out calc(4200ms + var(--i) * 520ms) both;}
     .qc-epic[data-id="cocoa"] .hearts i::before,.qc-epic[data-id="cocoa"] .hearts i::after{content:"";position:absolute;
       width:6px;height:6px;border-radius:50%;background:inherit;}
     .qc-epic[data-id="cocoa"] .hearts i::before{left:-3px;}
@@ -687,12 +867,14 @@
       14%{transform:translateY(-1px) scale(.98,1.02)}
       24%{transform:translateY(1px) rotate(6deg)}
       32%{transform:translateY(3px) rotate(5deg) scale(1.02,.97)}
-      38%{transform:translateY(1px) rotate(6deg)}
-      46%{transform:translateY(-2px) rotate(-3deg)}
-      60%{transform:rotate(2deg)}
-      74%{transform:translateY(-1px) rotate(-2deg)}
-      84%{transform:translateY(2px) scale(1.04,.95)}
-      91%{transform:translateY(-1px)}}
+      40%{transform:translateY(1px) rotate(5deg)}
+      48%{transform:translateY(-2px) rotate(-5deg)}
+      58%{transform:translateX(-2px) rotate(-7deg)}
+      70%{transform:translateX(-3px) rotate(-9deg)}
+      78%{transform:translateY(-1px) rotate(-3deg)}
+      86%{transform:translateY(-5px) rotate(2deg)}
+      92%{transform:translateY(1px) scale(1.05,.94)}
+      96%{transform:translateY(-1px)}}
 
     /* ---- 樱花：整棵树探进来，花瓣飘一路，一片落在手边 ---- */
     .qc-epic[data-id="sakura"] .sky{inset:0;background:
@@ -753,5 +935,345 @@
       78%{transform:translateY(1px) rotate(5deg) scale(1.06,.92)}
       84%{transform:translateY(-3px) rotate(-3deg) scale(.99,1.02)}
       90%{transform:translateY(1px) rotate(2deg)}}
+
+    /* ---- 生日：彩旗、气球、礼物，把桌面变成派对 ---- */
+    .qc-epic[data-id="birthday"] .bunting::before{content:"";position:absolute;left:3%;right:3%;top:6%;height:30px;
+      border-top:1px solid #e8c9b099;border-radius:50%;}
+    .qc-epic[data-id="birthday"] .bunting i{position:absolute;width:0;height:0;border-left:7px solid transparent;
+      border-right:7px solid transparent;border-top:14px solid #e58fa2;transform-origin:50% 0;
+      animation:ep-bunting 2.6s ease-in-out infinite alternate;}
+    .qc-epic[data-id="birthday"] .bunting i:nth-child(1){left:10%;top:8%;}
+    .qc-epic[data-id="birthday"] .bunting i:nth-child(2){left:27%;top:11%;border-top-color:#8fd0c0;animation-delay:-.5s;}
+    .qc-epic[data-id="birthday"] .bunting i:nth-child(3){left:44%;top:12.5%;border-top-color:#ffd98a;animation-delay:-1s;}
+    .qc-epic[data-id="birthday"] .bunting i:nth-child(4){left:61%;top:11%;border-top-color:#cbb6ff;animation-delay:-1.5s;}
+    .qc-epic[data-id="birthday"] .bunting i:nth-child(5){left:78%;top:8%;border-top-color:#ffb8d4;animation-delay:-2s;}
+    @keyframes ep-bunting{from{transform:rotate(-6deg)}to{transform:rotate(6deg)}}
+    .qc-epic[data-id="birthday"] .balloons{animation:ep-fade-in var(--act-ms) ease-out both;}
+    .qc-epic[data-id="birthday"] .balloons i{position:absolute;left:calc(6% + var(--i) * 8%);bottom:calc(48% + var(--i) * 8%);
+      width:18px;height:22px;border-radius:50% 50% 46% 46%;
+      background:radial-gradient(circle at 35% 30%,#ffd0d8,#e8748f);box-shadow:inset -2px -3px 4px #b34a6655;
+      animation:ep-balloon 4.4s ease-in-out infinite alternate;}
+    .qc-epic[data-id="birthday"] .balloons i::after{content:"";position:absolute;left:8px;top:22px;width:1px;height:28px;
+      background:linear-gradient(#d8b3a9aa,transparent);}
+    .qc-epic[data-id="birthday"] .balloons i:nth-child(2){background:radial-gradient(circle at 35% 30%,#ffe6b4,#e8a94f);animation-delay:-1.4s;}
+    .qc-epic[data-id="birthday"] .balloons i:nth-child(3){background:radial-gradient(circle at 35% 30%,#d8ecff,#7aa8d8);animation-delay:-2.8s;}
+    @keyframes ep-balloon{from{transform:translateY(0) rotate(-3deg)}to{transform:translateY(-10px) rotate(3deg)}}
+    .qc-epic[data-id="birthday"] .gift{left:8%;bottom:8px;top:auto;width:34px;height:30px;
+      animation:ep-gift var(--act-ms) cubic-bezier(.2,.9,.3,1.2) both;}
+    .qc-epic[data-id="birthday"] .gift .box{position:absolute;left:0;right:0;bottom:0;top:8px;border-radius:3px;
+      background:linear-gradient(#8fc9d8,#5f9fb4);}
+    .qc-epic[data-id="birthday"] .gift .lid{position:absolute;left:-3px;right:-3px;top:2px;height:9px;border-radius:2px;
+      background:#a9dcea;}
+    .qc-epic[data-id="birthday"] .gift .ribbon{position:absolute;left:13px;top:2px;bottom:0;width:8px;background:#ffd98a;}
+    .qc-epic[data-id="birthday"] .gift .ribbon::before{content:"";position:absolute;left:-2px;top:-10px;width:12px;height:9px;
+      border:2px solid #ffd98a;border-bottom-color:transparent;border-radius:50%;}
+    @keyframes ep-gift{0%,8%{opacity:0;transform:translateY(18px) scale(.8)}
+      18%{opacity:1;transform:none}
+      22%{transform:scale(1.04,.96)}
+      26%,92%{opacity:1;transform:none}
+      100%{opacity:0}}
+    .qc-epic[data-id="paperplane"] .kite{left:78%;top:22%;width:36px;height:76px;transform-origin:50% 0;
+      animation:ep-kite 5.2s ease-in-out infinite alternate;}
+    @keyframes ep-kite{from{transform:rotate(-7deg) translateY(0)}to{transform:rotate(7deg) translateY(-9px)}}
+    @keyframes ep-fade-in{0%,6%{opacity:0}18%,90%{opacity:1}100%{opacity:0}}
+
+    /* ---- 攀登雪山：岩壁往下走、人往上走，最后插旗 ---- */
+    .qc-epic[data-id="climb"] .sky{inset:0;background:
+      radial-gradient(ellipse at 50% 14%,#b7d3ea52,transparent 58%),
+      radial-gradient(ellipse at 50% 94%,#7d97b02e,transparent 60%);}
+    .qc-epic[data-id="climb"] .cliff{right:-8%;bottom:-14%;top:auto;width:78%;height:132%;
+      background:linear-gradient(158deg,#4c5c74 0%,#3a475c 38%,#2b3545 100%);
+      clip-path:polygon(100% 0,100% 100%,0 100%,5% 76%,1% 54%,17% 42%,12% 24%,33% 13%,43% 0);
+      animation:ep-climb-scroll var(--act-ms) cubic-bezier(.4,0,.25,1) both;
+      filter:drop-shadow(-8px 0 14px #0b142099);}
+    .qc-epic[data-id="climb"] .cliff .cap{position:absolute;left:0;right:0;top:0;height:26%;
+      background:linear-gradient(#e6eff8d9,#c7d8e600);
+      clip-path:polygon(100% 0,100% 46%,76% 26%,54% 52%,32% 30%,14% 58%,0 34%,0 0);}
+    .qc-epic[data-id="climb"] .cliff .ledge{position:absolute;height:7px;border-radius:3px;
+      background:linear-gradient(#a8b8cc55,#5a6a8066 60%,transparent);box-shadow:0 2px 5px #0b142033;}
+    .qc-epic[data-id="climb"] .cliff .l0{left:12%;right:32%;top:46%;}
+    .qc-epic[data-id="climb"] .cliff .l1{left:28%;right:8%;top:68%;}
+    .qc-epic[data-id="climb"] .cliff::before{content:"";position:absolute;inset:0;
+      background:linear-gradient(112deg,transparent 36%,#ffffff12 36.6%,transparent 37.2%),
+        linear-gradient(96deg,transparent 61%,#00000024 61.6%,transparent 62.2%),
+        radial-gradient(ellipse at 26% 22%,#93a8c02e,transparent 58%);}
+    @keyframes ep-climb-scroll{0%{transform:translateY(-54px)}60%{transform:translateY(70px)}
+      82%{transform:translateY(340px)}100%{transform:translateY(360px)}}
+    .qc-epic[data-id="climb"] .fog i{left:-30%;width:64%;height:22px;border-radius:50%;
+      background:radial-gradient(ellipse,#d7e8f78c,transparent 72%);filter:blur(4px);opacity:0;
+      animation:ep-fog 7s linear infinite;}
+    .qc-epic[data-id="climb"] .fog .f0{top:32%;}
+    .qc-epic[data-id="climb"] .fog .f1{top:64%;animation-delay:-3.4s;}
+    .qc-epic[data-id="climb"] .mist{left:-10%;right:-10%;bottom:-4%;height:18%;
+      background:linear-gradient(#dfeaf600,#eaf3fb99 60%,#eaf3fbbb);
+      filter:blur(3px);}
+    @keyframes ep-fog{0%{opacity:0;transform:translateX(-30px)}22%{opacity:.75}100%{opacity:0;transform:translateX(150px)}}
+    .qc-epic[data-id="climb"] .rope{left:6%;top:-2%;width:44%;height:70%;transform-origin:50% 0;
+      animation:ep-rope var(--act-ms) ease-in-out both;}
+    @keyframes ep-rope{0%{opacity:0;transform:rotate(-4deg)}
+      10%{opacity:.85;transform:rotate(2deg)}
+      30%{opacity:.85;transform:rotate(-3deg)}
+      52%{opacity:.85;transform:rotate(3deg)}
+      72%{opacity:.85;transform:rotate(-2deg)}
+      78%,100%{opacity:0;transform:rotate(0)}}
+    .qc-epic[data-id="climb"] .axe{left:calc(50% + 10px);bottom:20px;width:34px;height:54px;transform-origin:50% 88%;
+      animation:ep-climb-axe var(--act-ms) ease-in-out both;}
+    @keyframes ep-climb-axe{0%{opacity:0;transform:rotate(20deg)}
+      6%{opacity:1;transform:rotate(30deg)}
+      14%{transform:rotate(-42deg) translateY(-6px)}
+      19%{transform:rotate(28deg) translateY(2px)}
+      28%{transform:rotate(-46deg) translateY(-6px)}
+      33%{transform:rotate(30deg) translateY(2px)}
+      42%{transform:rotate(-42deg) translateY(-5px)}
+      47%{transform:rotate(28deg)}
+      54%{opacity:1;transform:rotate(10deg)}
+      60%,100%{opacity:0;transform:translateY(18px)}}
+    .qc-epic[data-id="climb"] .pebbles i{left:calc(50% + 16px);bottom:26px;width:4px;height:3px;border-radius:1px;
+      background:#b7c3d2;opacity:0;--dx:calc((var(--i) - 2.5) * 11px);
+      animation:ep-climb-rock 2.4s ease-in calc(700ms + var(--i) * 620ms) both;}
+    @keyframes ep-climb-rock{0%{opacity:0;transform:none}
+      10%{opacity:.9;transform:translate(calc(var(--dx) * .4),4px) rotate(30deg)}
+      100%{opacity:0;transform:translate(var(--dx),80px) rotate(200deg)}}
+    .qc-epic[data-id="climb"] .snow i{left:calc(8% + var(--i) * 10%);top:-8%;width:var(--s);height:var(--s);border-radius:50%;
+      background:#eaf4ff;opacity:0;animation:ep-snowfall 3.4s linear var(--d) infinite;}
+    @keyframes ep-snowfall{0%{opacity:0;transform:translate(0,0)}14%{opacity:.85}100%{opacity:0;transform:translate(-52px,340px)}}
+    .qc-epic[data-id="climb"] .summit{left:-14%;right:-14%;bottom:-7%;top:auto;height:15%;
+      border-radius:50% 50% 0 0/64% 64% 0 0;transform-origin:50% 100%;
+      background:linear-gradient(#ffffff,#e2eef8 46%,#b9ccdf);
+      box-shadow:0 -8px 18px #dbe9f855,inset 0 3px 0 #fff;
+      opacity:0;animation:ep-summit var(--act-ms) cubic-bezier(.3,.85,.4,1) both;}
+    @keyframes ep-summit{0%,66%{opacity:0;transform:translateY(104%)}
+      76%{opacity:1;transform:translateY(7%)}
+      84%,100%{opacity:1;transform:translateY(0)}}
+    .qc-epic[data-id="climb"] .flag{left:calc(50% + 14px);bottom:30px;top:auto;width:32px;height:52px;transform-origin:2px 100%;
+      opacity:0;animation:ep-plant var(--act-ms) ease-out both;}
+    @keyframes ep-plant{0%,74%{opacity:0;transform:translateY(26px) rotate(-8deg)}
+      82%{opacity:1;transform:translateY(-12px) rotate(5deg)}
+      88%{transform:translateY(0) rotate(-2deg)}
+      92%,100%{opacity:1;transform:none}}
+    .qc-epic[data-id="climb"] .dust i{left:calc(50% + 11px);bottom:30px;width:5px;height:4px;border-radius:50%;
+      background:#cfd9e6;opacity:0;--dx:calc((var(--i) - 2) * 13px);
+      animation:ep-summit-dust var(--act-ms) ease-out both;}
+    @keyframes ep-summit-dust{0%,78%{opacity:0;transform:translate(0,0) scale(.4)}
+      82%{opacity:.65;transform:translate(calc(var(--dx) * .7),-6px) scale(1)}
+      100%{opacity:0;transform:translate(var(--dx),2px) scale(.2)}}
+    .qc-bot[data-pose="climb"] .qc-bot-body{animation:ep-climb var(--act-ms) ease-in-out both;}
+    @keyframes ep-climb{0%{transform:none}
+      8%{transform:translateY(2px) scale(1.03,.96)}
+      16%{transform:translateY(-6px) rotate(-3deg)}
+      24%{transform:translateY(-2px) rotate(2deg)}
+      34%{transform:translateY(-12px) rotate(-2deg)}
+      44%{transform:translateY(-8px) rotate(3deg)}
+      56%{transform:translateY(-18px) rotate(-2deg)}
+      66%{transform:translateY(-14px) rotate(2deg)}
+      76%{transform:translateY(-30px)}
+      84%{transform:translateY(-28px) scale(1.04,.95)}
+      90%{transform:translateY(-34px) scale(.98,1.03)}
+      96%,100%{transform:translateY(-31px)}}
+
+    /* ---- 守卫城堡：箭雨、盾牌、火花，最后把旗子举起来 ---- */
+    .qc-epic[data-id="castle"] .sky{inset:0;background:
+      radial-gradient(ellipse at 50% 86%,#ff9a6a52,transparent 60%),
+      radial-gradient(ellipse at 50% 16%,#3d3f6a55,transparent 66%);}
+    .qc-epic[data-id="castle"] .moon{left:64%;top:10%;width:34px;height:34px;border-radius:50%;top:auto;bottom:58%;
+      background:radial-gradient(circle at 36% 32%,#fff8e2,#ffe0a8 62%,#ffcf8a00 78%);
+      box-shadow:0 0 22px 8px #ffe0a83d;opacity:.9;}
+    .qc-epic[data-id="castle"] .towers i{position:absolute;bottom:38px;width:44px;height:96px;
+      background:linear-gradient(#4c5266,#393e50);}
+    .qc-epic[data-id="castle"] .towers .t0{left:1%;}
+    .qc-epic[data-id="castle"] .towers .t1{right:1%;}
+    .qc-epic[data-id="castle"] .towers i::before{content:"";position:absolute;left:0;right:0;top:-9px;height:11px;
+      background:repeating-linear-gradient(90deg,#4c5266 0 9px,transparent 9px 15px);}
+    .qc-epic[data-id="castle"] .wall{left:-6%;right:-6%;bottom:-1px;height:60px;filter:drop-shadow(0 -3px 6px #0b0f1a55);}
+    .qc-epic[data-id="castle"] .banners i{position:absolute;bottom:58px;width:16px;height:26px;transform-origin:50% 0;
+      background:linear-gradient(#d4635c,#a8453f);clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);
+      animation:ep-banner 2.4s ease-in-out infinite alternate;}
+    .qc-epic[data-id="castle"] .banners i:nth-child(1){left:20%;}
+    .qc-epic[data-id="castle"] .banners i:nth-child(2){left:49%;background:linear-gradient(#6d9fd6,#3f6ea6);animation-delay:-.8s;}
+    .qc-epic[data-id="castle"] .banners i:nth-child(3){left:76%;animation-delay:-1.6s;}
+    @keyframes ep-banner{from{transform:skewX(-7deg) rotate(-2deg)}to{transform:skewX(7deg) rotate(2deg)}}
+    .qc-epic[data-id="castle"] .arrows i{right:-18%;bottom:calc(26px + var(--y));width:30px;height:2.5px;background:#8a6a45;
+      box-shadow:0 0 0 0 transparent;
+      opacity:0;animation:ep-arrow 1.5s linear calc(400ms + var(--i) * 420ms) 2 both;}
+    .qc-epic[data-id="castle"] .arrows i::before{content:"";position:absolute;left:-7px;top:-3px;width:0;height:0;
+      border:4px solid transparent;border-right-color:#e8eef8;}
+    .qc-epic[data-id="castle"] .arrows i::after{content:"";position:absolute;right:-2px;top:-3px;width:7px;height:8px;
+      background:#c9736a;clip-path:polygon(0 50%,100% 0,100% 100%);}
+    @keyframes ep-arrow{0%{opacity:0;transform:translateX(0)}
+      12%{opacity:1}
+      78%{opacity:1;transform:translateX(-148px)}
+      100%{opacity:0;transform:translateX(-170px)}}
+    .qc-epic[data-id="castle"] .shield{left:calc(50% + 2px);bottom:20px;top:auto;width:34px;height:39px;transform-origin:80% 90%;
+      filter:drop-shadow(0 3px 5px #10182855);animation:ep-shield var(--act-ms) ease-in-out both;}
+    @keyframes ep-shield{0%,8%{opacity:0;transform:rotate(30deg) translateY(10px)}
+      16%{opacity:1;transform:rotate(16deg)}
+      26%{transform:rotate(-4deg) translateY(-6px)}
+      34%{transform:rotate(-2deg) translateY(-4px)}
+      46%{transform:rotate(-7deg) translateY(-8px)}
+      56%{transform:rotate(-2deg) translateY(-4px)}
+      70%{transform:rotate(-10deg) translateY(-12px)}
+      82%,100%{opacity:1;transform:rotate(-14deg) translateY(-16px)}}
+    .qc-epic[data-id="castle"] .sparks i{left:calc(50% + 4px);bottom:40px;width:2px;height:9px;border-radius:2px;
+      background:#ffd98a;box-shadow:0 0 6px #ffbe6baa;transform-origin:50% 0;opacity:0;
+      animation:ep-spark 1s ease-out calc(900ms + var(--i) * 150ms) both;}
+    @keyframes ep-spark{0%{opacity:0;transform:rotate(var(--a)) translateY(0) scaleY(.4)}
+      25%{opacity:1;transform:rotate(var(--a)) translateY(-14px) scaleY(1)}
+      100%{opacity:0;transform:rotate(var(--a)) translateY(-38px) scaleY(.2)}}
+    .qc-epic[data-id="castle"] .chips i{left:calc(50% + 10px);bottom:26px;width:4px;height:3px;border-radius:1px;
+      background:#c9d3e2;opacity:0;--dx:calc((var(--i) - 2) * 12px);
+      animation:ep-chip 1.4s ease-out calc(1000ms + var(--i) * 240ms) both;}
+    @keyframes ep-chip{0%{opacity:0;transform:none}
+      20%{opacity:.9;transform:translate(calc(var(--dx) * .5),-10px)}
+      100%{opacity:0;transform:translate(var(--dx),34px) rotate(180deg)}}
+    .qc-epic[data-id="castle"] .flag{left:calc(50% - 46px);bottom:8px;top:auto;width:28px;height:48px;transform-origin:2px 100%;
+      opacity:0;animation:ep-victory var(--act-ms) ease-out both;}
+    @keyframes ep-victory{0%,74%{opacity:0;transform:translateY(22px) rotate(-10deg)}
+      84%{opacity:1;transform:translateY(-6px) rotate(4deg)}
+      92%,100%{opacity:1;transform:none}}
+    .qc-bot[data-pose="guard"] .qc-bot-body{animation:ep-guard var(--act-ms) ease-in-out both;}
+    @keyframes ep-guard{0%,100%{transform:none}
+      8%{transform:translateY(2px) scale(1.04,.95)}
+      16%{transform:translateX(-2px) rotate(-4deg)}
+      24%{transform:translateX(3px) rotate(5deg)}
+      32%{transform:translateX(-2px) rotate(-3deg)}
+      40%{transform:translateX(2px) rotate(4deg)}
+      52%{transform:translateX(-1px) rotate(-2deg)}
+      70%{transform:translateY(-4px) rotate(2deg)}
+      84%{transform:translateY(-7px) scale(1.03,.97)}
+      92%{transform:translateY(1px) scale(1.05,.93)}
+      96%{transform:translateY(-2px)}}
+
+    /* ---- 湖边垂钓：抛竿、浮标、涟漪、一条鱼 ---- */
+    .qc-epic[data-id="fishing"] .sky{inset:0;background:
+      radial-gradient(ellipse at 50% 52%,#ffd9a04d,transparent 58%),
+      radial-gradient(ellipse at 50% 12%,#8fc0cf4d,transparent 64%);}
+    .qc-epic[data-id="fishing"] .sun{left:26%;bottom:54%;width:22px;height:22px;border-radius:50%;
+      background:radial-gradient(circle,#fff5d6,#ffcb78 58%,#ff9a5c00 76%);
+      box-shadow:0 0 20px 7px #ffcb7852;animation:ep-fade-in var(--act-ms) ease-out both;}
+    .qc-epic[data-id="fishing"] .hills{left:2%;right:2%;bottom:54%;height:16px;border-radius:50%;
+      background:radial-gradient(ellipse,#5c8a7a66,transparent 72%);}
+    .qc-epic[data-id="fishing"] .clouds i{position:absolute;left:12%;top:14%;width:52px;height:16px;border-radius:50%;
+      background:#ffffff8f;filter:blur(2.5px);animation:ep-cloud-slow 9s linear infinite;}
+    .qc-epic[data-id="fishing"] .clouds i:nth-child(2){left:58%;top:24%;width:38px;height:12px;animation-delay:-4.5s;}
+    @keyframes ep-cloud-slow{0%{opacity:0;transform:translateX(-14px)}18%{opacity:.8}100%{opacity:0;transform:translateX(26px)}}
+    .qc-epic[data-id="fishing"] .dock{left:24%;right:-6%;bottom:0;top:auto;height:12px;border-radius:2px 2px 0 0;
+      background:linear-gradient(#b08a5f,#7b5a3e);box-shadow:0 -2px 6px #00151b66,inset 0 2px 0 #d8b48a66;}
+    .qc-epic[data-id="fishing"] .dock::before{content:"";position:absolute;left:8%;right:8%;top:12px;height:26px;
+      background:repeating-linear-gradient(90deg,#6b4d34 0 6px,transparent 6px 46px);opacity:.8;}
+    .qc-epic[data-id="fishing"] .water{left:-10%;right:-10%;bottom:0;top:auto;height:55%;border-radius:46% 46% 0 0/9% 9% 0 0;
+      background:linear-gradient(to top,#0a3646,#12586c 48%,#2f8b9c 100%);
+      box-shadow:inset 0 10px 22px #0000004d;}
+    .qc-epic[data-id="fishing"] .glint i{top:calc(16% + var(--i) * 14%);left:calc(12% + var(--i) * 15%);width:26px;height:1.5px;
+      border-radius:2px;background:#bfeaf5aa;opacity:0;animation:ep-glint 3.2s ease-in-out calc(var(--i) * 420ms) infinite;}
+    @keyframes ep-glint{0%,100%{opacity:0;transform:scaleX(.4)}45%{opacity:.8;transform:scaleX(1)}}
+    .qc-epic[data-id="fishing"] .reeds i{left:calc(4% + var(--i) * 7%);bottom:2%;width:2px;height:52px;
+      background:linear-gradient(#7f9a5e,#4d6b3c);transform-origin:50% 100%;
+      animation:ep-reed 2.8s ease-in-out calc(var(--i) * 400ms) infinite alternate;}
+    .qc-epic[data-id="fishing"] .reeds i::before{content:"";position:absolute;left:-2px;top:-8px;width:6px;height:12px;
+      border-radius:50%;background:#8a6a3e;}
+    @keyframes ep-reed{from{transform:rotate(-4deg)}to{transform:rotate(5deg)}}
+    .qc-epic[data-id="fishing"] .rod{left:calc(50% + 4px);bottom:24px;width:56px;height:100px;transform-origin:6px 96%;
+      animation:ep-cast var(--act-ms) ease-in-out both;}
+    @keyframes ep-cast{0%{opacity:0;transform:rotate(-46deg)}
+      8%{opacity:1;transform:rotate(-46deg)}
+      16%{transform:rotate(16deg)}
+      22%{transform:rotate(6deg)}
+      34%,58%{transform:rotate(12deg)}
+      66%{transform:rotate(-24deg)}
+      74%,100%{transform:rotate(-14deg)}}
+    .qc-epic[data-id="fishing"] .line{left:calc(50% + 62px);bottom:12%;width:1px;height:30%;
+      background:linear-gradient(#ffffff00,#d6ecf2cc);opacity:0;animation:ep-line var(--act-ms) linear both;}
+    @keyframes ep-line{0%,18%{opacity:0}26%,92%{opacity:.85}100%{opacity:0}}
+    .qc-epic[data-id="fishing"] .bobber{position:absolute;left:-3.5px;bottom:-4px;width:7px;height:9px;border-radius:50% 50% 45% 45%;
+      background:linear-gradient(#ff8a5c 55%,#f6f2ea 55%);box-shadow:0 0 6px #ff9a5c88;
+      animation:ep-bobber 2.4s ease-in-out infinite;}
+    @keyframes ep-bobber{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+    .qc-epic[data-id="fishing"] .ripples i{left:calc(50% + 58px);bottom:12%;width:26px;height:7px;margin-left:-13px;
+      border:1px solid #cdeef6aa;border-radius:50%;opacity:0;animation:ep-ripple 2.6s ease-out infinite;}
+    .qc-epic[data-id="fishing"] .ripples .r1{animation-delay:.4s;}
+    .qc-epic[data-id="fishing"] .ripples .r2{animation-delay:1.1s;}
+    .qc-epic[data-id="fishing"] .ripples .r3{animation-delay:1.8s;}
+    @keyframes ep-ripple{0%{opacity:0;transform:scale(.4)}25%{opacity:.8}100%{opacity:0;transform:scale(2.1)}}
+    .qc-epic[data-id="fishing"] .splash i{left:calc(50% + 58px);bottom:13%;width:3px;height:3px;border-radius:50%;
+      background:#d6f2fa;opacity:0;animation:ep-splash 1.2s ease-out calc(5500ms + var(--i) * 60ms) both;}
+    @keyframes ep-splash{0%{opacity:0;transform:translateY(0) scale(.6)}
+      20%{opacity:1}
+      100%{opacity:0;transform:translate(calc((var(--i) - 2) * 7px),-26px) scale(1)}}
+    .qc-epic[data-id="fishing"] .fish{left:calc(50% + 46px);bottom:12%;top:auto;width:34px;height:20px;opacity:0;
+      filter:drop-shadow(0 2px 3px #06303d66);animation:ep-catch var(--act-ms) ease-in-out both;}
+    @keyframes ep-catch{0%,66%{opacity:0;transform:translateY(10px) rotate(20deg) scale(.7)}
+      72%{opacity:1;transform:translateY(-6px) rotate(-18deg) scale(1)}
+      80%{transform:translateY(-24px) rotate(12deg)}
+      88%,100%{opacity:1;transform:translateY(-30px) rotate(-6deg)}}
+    .qc-epic[data-id="fishing"] .flies i{left:calc(72% + var(--i) * 9%);top:calc(30% + var(--i) * 12%);width:8px;height:4px;
+      border-radius:50%;background:#9fd8e8aa;filter:blur(.4px);animation:ep-fly 4s ease-in-out infinite;}
+    .qc-epic[data-id="fishing"] .flies i::before{content:"";position:absolute;left:-4px;top:-2px;width:5px;height:3px;
+      border-radius:50%;background:#d6f4ffcc;}
+    @keyframes ep-fly{0%,100%{transform:translate(0,0)}30%{transform:translate(-10px,-6px)}60%{transform:translate(8px,4px)}}
+    .qc-bot[data-pose="fish"] .qc-bot-body{animation:ep-fish-body var(--act-ms) ease-in-out both;}
+    @keyframes ep-fish-body{0%,100%{transform:none}
+      8%{transform:translateY(2px) scale(1.03,.96)}
+      14%{transform:translateY(-2px) rotate(-8deg)}
+      18%{transform:translateY(-1px) rotate(10deg)}
+      24%{transform:rotate(3deg)}
+      32%,54%{transform:rotate(2deg) translateY(-1px)}
+      62%{transform:translateY(-3px) rotate(-6deg)}
+      68%{transform:translateY(1px) rotate(-12deg)}
+      76%{transform:translateY(-4px) rotate(-8deg)}
+      86%{transform:translateY(-8px) rotate(3deg) scale(1.02,.98)}
+      92%{transform:translateY(1px) scale(1.05,.94)}
+      96%{transform:translateY(-2px)}}
+
+    /* ---- 星际漂流：地球、光环、小行星、彗星，还有一个后空翻 ---- */
+    .qc-epic[data-id="orbit"] .sky{inset:0;background:
+      radial-gradient(ellipse 86% 74% at 50% 46%,#131735b8 0%,#1b2048a6 42%,#2a2a5c4d 70%,transparent 88%),
+      radial-gradient(ellipse 60% 46% at 46% 34%,#4a2f7a66,transparent 76%);}
+    .qc-epic[data-id="orbit"] .nebula i{position:absolute;border-radius:50%;filter:blur(12px);opacity:.55;}
+    .qc-epic[data-id="orbit"] .nebula i:nth-child(1){left:2%;top:4%;width:62%;height:42%;
+      background:radial-gradient(ellipse,#8a5cd48c,transparent 70%);}
+    .qc-epic[data-id="orbit"] .nebula i:nth-child(2){right:-4%;top:28%;width:56%;height:36%;
+      background:radial-gradient(ellipse,#3f7fd08c,transparent 70%);}
+    .qc-epic[data-id="orbit"] .earth{left:-18%;bottom:-24%;top:auto;width:70%;height:70%;
+      filter:drop-shadow(0 0 16px #6fc4ff4d);animation:ep-earth var(--act-ms) ease-out both;}
+    @keyframes ep-earth{0%{opacity:0;transform:translateY(18px) scale(.94)}16%,90%{opacity:1;transform:none}100%{opacity:0}}
+    .qc-epic[data-id="orbit"] .ring{left:-30%;bottom:-8%;top:auto;width:96%;height:28%;border:2px solid #9fdcff5c;
+      border-radius:50%;transform:rotate(-18deg);animation:ep-earth var(--act-ms) ease-out both;}
+    .qc-epic[data-id="orbit"] .rocks i{left:102%;top:var(--y);width:10px;height:8px;border-radius:40% 60% 55% 45%;
+      background:linear-gradient(140deg,#6f6a86,#3d3a52);box-shadow:inset -2px -2px 3px #0006;opacity:0;
+      animation:ep-rock 9s linear infinite;}
+    .qc-epic[data-id="orbit"] .rocks i:nth-child(1){--y:18%;animation-delay:-1s;}
+    .qc-epic[data-id="orbit"] .rocks i:nth-child(2){--y:34%;width:7px;height:6px;animation-delay:-4.4s;}
+    .qc-epic[data-id="orbit"] .rocks i:nth-child(3){--y:56%;width:14px;height:11px;animation-delay:-7s;}
+    .qc-epic[data-id="orbit"] .rocks i:nth-child(4){--y:70%;width:6px;height:5px;animation-delay:-2.6s;}
+    @keyframes ep-rock{0%{opacity:0;transform:translate(0,0) rotate(0)}
+      12%{opacity:.85}
+      100%{opacity:0;transform:translate(-250px,42px) rotate(-160deg)}}
+    .qc-epic[data-id="orbit"] .comet{left:64%;top:6%;width:54px;height:2px;border-radius:2px;
+      background:linear-gradient(90deg,transparent,#fff);opacity:0;transform:rotate(28deg);
+      animation:ep-comet 2.2s ease-in 1200ms both;}
+    @keyframes ep-comet{0%{opacity:0;transform:translate(60px,-40px) rotate(28deg) scaleX(.4)}
+      18%{opacity:1}
+      100%{opacity:0;transform:translate(-120px,90px) rotate(28deg) scaleX(1.2)}}
+    .qc-epic[data-id="orbit"] .jet i{left:calc(50% - 30px);bottom:8px;width:14px;height:26px;border-radius:50%;
+      background:radial-gradient(ellipse at 50% 18%,#fff,#9fe8ff 40%,#4fb8ff 66%,#5ab8ff00 78%);
+      filter:blur(.8px);opacity:.95;box-shadow:0 0 10px #7fd4ff66;transform-origin:50% 0;animation:ep-jet 1.4s ease-in-out infinite alternate;}
+    .qc-epic[data-id="orbit"] .jet i:nth-child(2){left:calc(50% + 16px);height:16px;animation-delay:-.7s;}
+    @keyframes ep-jet{from{transform:scaleY(.55);opacity:.5}to{transform:scaleY(1.15);opacity:.95}}
+    .qc-epic[data-id="orbit"] .orbiters i{left:calc(50% - 2px);bottom:26px;width:4px;height:4px;border-radius:50%;
+      background:#bfe7ff;box-shadow:0 0 7px #9fdcff;transform-origin:2px 26px;animation:ep-orbit 6.5s linear infinite;}
+    .qc-epic[data-id="orbit"] .orbiters i:nth-child(2){animation-delay:-2.2s;}
+    .qc-epic[data-id="orbit"] .orbiters i:nth-child(3){animation-delay:-4.4s;}
+    @keyframes ep-orbit{to{transform:rotate(360deg)}}
+    .qc-bot[data-pose="orbit"] .qc-bot-body{animation:ep-orbit-body var(--act-ms) ease-in-out both;transform-origin:50% 60%;}
+    @keyframes ep-orbit-body{0%{transform:none}
+      10%{transform:translateY(-5px) rotate(-5deg)}
+      24%{transform:translateY(-12px) rotate(7deg)}
+      38%{transform:translateY(-7px) rotate(-4deg)}
+      50%{transform:translateY(-14px) rotate(-10deg)}
+      64%{transform:translateY(-10px) rotate(352deg)}
+      70%{transform:translateY(-12px) rotate(360deg)}
+      82%{transform:translateY(-6px) rotate(360deg)}
+      92%{transform:translateY(1px) rotate(360deg) scale(1.03,.96)}
+      100%{transform:translateY(0) rotate(360deg)}}
   `);
 })();
