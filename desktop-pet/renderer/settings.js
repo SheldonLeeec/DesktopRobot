@@ -41,6 +41,72 @@
     };
   }
 
+  /* ---------------- 饮食助手 ---------------- */
+
+  async function loadDiet() {
+    if (!api.dietCommand) return;
+    const d = await api.dietCommand('get');
+    if (!d) return;
+    const p = d.profile || {};
+    const s = d.settings || {};
+
+    $('dSex').value = p.sex === 'female' ? 'female' : 'male';
+    $('dYear').value = String(p.birthYear || 2000);
+    $('dHeight').value = String(p.heightCm || 175);
+    $('dWeight').value = String(p.weightKg || 70);
+    $('dTargetWeight').value = String(p.targetWeightKg || 65);
+    $('dActivity').value = String(p.activity || 1.375);
+    $('dDeficit').value = String(p.deficit === 300 ? 300 : 500);
+
+    const t = d.targets || {};
+    const warn = (t.warnings && t.warnings[0]) || '';
+    $('dTarget').textContent = t.kcal ? `${t.kcal}${warn ? '（' + warn + '）' : ''}` : '—';
+
+    setSw($('swDWater'), s.remindWater !== false);
+    setSw($('swDFruit'), s.remindFruit !== false);
+    setSw($('swDVeg'), s.remindVeg !== false);
+    setSw($('swDProtein'), s.remindProtein !== false);
+    setSw($('swDLog'), s.remindLog !== false);
+    $('dQuietFrom').value = s.quietFrom || '22:30';
+    $('dQuietTo').value = s.quietTo || '07:30';
+  }
+
+  async function saveDietFields() {
+    if (!api.dietCommand) return;
+    const year = Number($('dYear').value);
+    const height = Number($('dHeight').value);
+    const weight = Number($('dWeight').value);
+    const target = Number($('dTargetWeight').value);
+    if (!(year > 1920 && year <= new Date().getFullYear())) throw Error('出生年填得不太对');
+    if (!(height >= 120 && height <= 230)) throw Error('身高请填 120~230 cm');
+    if (!(weight >= 25 && weight <= 300)) throw Error('体重请填 25~300 kg');
+    if (!(target >= 25 && target <= 300)) throw Error('目标体重请填 25~300 kg');
+
+    await api.dietCommand('profile', {
+      sex: $('dSex').value,
+      birthYear: year,
+      heightCm: height,
+      weightKg: weight,
+      targetWeightKg: target,
+      activity: Number($('dActivity').value),
+      deficit: Number($('dDeficit').value)
+    });
+
+    const d = await api.dietCommand('settings', {
+      remindWater: swOn($('swDWater')),
+      remindFruit: swOn($('swDFruit')),
+      remindVeg: swOn($('swDVeg')),
+      remindProtein: swOn($('swDProtein')),
+      remindLog: swOn($('swDLog')),
+      quietFrom: $('dQuietFrom').value || '22:30',
+      quietTo: $('dQuietTo').value || '07:30'
+    });
+    if (d && d.targets) {
+      const warn = (d.targets.warnings && d.targets.warnings[0]) || '';
+      $('dTarget').textContent = `${d.targets.kcal}${warn ? '（' + warn + '）' : ''}`;
+    }
+  }
+
   async function load() {
     if (!api || !api.getConfig) return;
     const cfg = await api.getConfig();
@@ -81,6 +147,7 @@
         $('pageLimit').value = String(Number(live.pageLimit) || 30);
       }
     } catch (_) {}
+    try { await loadDiet(); } catch (_) {}
   }
 
   async function save() {
@@ -114,6 +181,14 @@
     if (!Number.isFinite(cfg.temperature) || cfg.temperature < 0 || cfg.temperature > 2) {
       msg('温度请填写 0 到 2'); $('temperature').focus(); return;
     }
+
+    try {
+      await saveDietFields();
+    } catch (err) {
+      msg(String((err && err.message) || err).replace(/^Error invoking remote method '[^']+':\s*/, '').replace(/^Error:\s*/, ''));
+      return;
+    }
+
     if ($('save').disabled) return;
     $('save').disabled = true;
     msg('正在保存…');
@@ -161,6 +236,11 @@
 
   $('swHide').addEventListener('click', () => setSw($('swHide'), !swOn($('swHide'))));
   $('swShot').addEventListener('click', () => setSw($('swShot'), !swOn($('swShot'))));
+
+  ['swDWater', 'swDFruit', 'swDVeg', 'swDProtein', 'swDLog'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('click', () => setSw(el, !swOn(el)));
+  });
 
   $('save').addEventListener('click', save);
 

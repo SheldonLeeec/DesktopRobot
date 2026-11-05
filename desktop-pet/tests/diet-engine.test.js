@@ -1,0 +1,150 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { DietEngine } = require('../diet-engine');
+const { parseMeal } = require('../diet-parse');
+
+const AT = new Date('2026-11-05T20:00:00').getTime();
+const now = () => AT;
+const mk = (profile) => new DietEngine({ profile }, now);
+
+test('BMR/TDEE 用 Mifflin-St Jeor，缺口按设置扣', () => {
+  const e = mk({ sex: 'male', birthYear: 1996, heightCm: 175, weightKg: 70, activity: 1.375, deficit: 500 });
+  const t = e.targets();
+  assert.equal(t.bmr, Math.round(10 * 70 + 6.25 * 175 - 5 * 30 + 5));
+  assert.equal(t.tdee, Math.round(t.bmr * 1.375));
+  assert.equal(t.kcal, t.tdee - 500);
+  assert.equal(t.deficit, 500);
+});
+
+test('女性摄入不低于 1200，男性不低于 1500', () => {
+  const f = mk({ sex: 'female', birthYear: 1996, heightCm: 150, weightKg: 45, activity: 1.2, deficit: 500 });
+  const ft = f.targets();
+  assert.equal(ft.kcal, 1200);
+  assert.ok(ft.warnings.some((w) => w.includes('1200')));
+
+  const m = mk({ sex: 'male', birthYear: 1996, heightCm: 160, weightKg: 50, activity: 1.2, deficit: 750 });
+  const mt = m.targets();
+  assert.equal(mt.kcal, 1500);
+});
+
+test('BMI 低于 18.5 不设缺口，只维持', () => {
+  const e = mk({ sex: 'female', birthYear: 1996, heightCm: 170, weightKg: 45, activity: 1.375, deficit: 500 });
+  const t = e.targets();
+  assert.equal(t.deficit, 0);
+  assert.equal(t.kcal, t.tdee);
+  assert.ok(t.warnings.some((w) => w.includes('BMI')));
+});
+
+test('未成年人不设缺口', () => {
+  const y = new Date(AT).getFullYear() - 16;
+  const e = mk({ sex: 'male', birthYear: y, heightCm: 175, weightKg: 70, activity: 1.375, deficit: 500 });
+  const t = e.targets();
+  assert.equal(t.deficit, 0);
+  assert.ok(t.warnings.some((w) => w.includes('未成年')));
+});
+
+test('减脂蛋白按 1.6g/kg 给，脂肪不低于 0.6g/kg', () => {
+  const e = mk({ sex: 'male', birthYear: 1996, heightCm: 175, weightKg: 70, activity: 1.375, deficit: 500 });
+  const t = e.targets();
+  assert.equal(t.protein, 112);
+  assert.ok(t.fat >= Math.round(70 * 0.6));
+});
+
+test('本地解析认得份量：一碗 / 两个 / 半碗', () => {
+  const p = parseMeal('早饭一碗米饭，两个鸡蛋，半碗面条');
+  assert.equal(p.slot, 'breakfast');
+  const by = Object.fromEntries(p.items.map((i) => [i.name, i.grams]));
+  assert.equal(by['米饭'], 200);
+  assert.equal(by['鸡蛋'], 100);   // 一个 50g × 2
+  assert.equal(by['面条'], 150);   // 一碗 300g × 0.5
+  assert.ok(p.items.every((i) => i.assumed === false));
+});
+
+test('没说份量时用默认一份，并标成「估」', () => {
+  const p = parseMeal('中午吃了牛肉面');
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].grams, 450);
+  assert.equal(p.items[0].assumed, true);
+  assert.ok(p.items[0].confidence < 0.6);
+});
+
+test('入账按库里的每 100g 算，不让模型算', () => {
+  const e = mk({});
+  const meal = e.addMeal({ slot: 'lunch', items: [{ name: '米饭', grams: 200 }] });
+  assert.equal(meal.totals.kcal, 232);       // 116 × 2
+  assert.equal(meal.totals.protein, 5.2);
+  assert.equal(meal.items[0].source, 'db');
+  assert.equal(meal.items[0].foodId, 'rice');
+});
+
+test('番茄炒蛋要算进蔬菜，不能当成 0 蔬菜', () => {
+  const e = mk({});
+  e.addMeal({ slot: 'lunch', items: [{ name: '番茄炒蛋', grams: 250 }] });
+  const s = e.summary();
+  assert.ok(s.nutrition.veg > 100, `veg=${s.nutrition.veg}`);
+});
+
+test('热量吃够但蛋白纤维空：判成空热量日', () => {
+  const e = mk({});
+  e.addMeal({ slot: 'snack', items: [
+    { name: '奶茶', grams: 500 },
+    { name: '面包', grams: 140 },
+    { name: '方便面', grams: 200 }
+  ] });
+  const s = e.summary();
+  // 热量已经到了目标的 85% 以上（但还没超），营养却是空的
+  assert.equal(s.energy.status, 'ok');
+  assert.equal(s.nutrition.emptyCalorie, true);
+  assert.ok(s.nutrition.emptyHits.includes('protein'));
+  assert.ok(s.nutrition.score < 60);
+});
+
+test('三餐吃对：不算空热量，缺项会指出具体营养素', () => {
+  const e = mk({});
+  e.addMeal({ slot: 'breakfast', items: [{ name: '燕麦片', grams: 40 }, { name: '牛奶', grams: 250 }] });
+  e.addMeal({ slot: 'lunch', items: [{ name: '米饭', grams: 200 }, { name: '鸡胸肉', grams: 150 }, { name: '西兰花', grams: 200 }] });
+  e.addMeal({ slot: 'dinner', items: [{ name: '红薯', grams: 200 }, { name: '鲈鱼', grams: 200 }, { name: '菠菜', grams: 200 }] });
+  const s = e.summary();
+  assert.equal(s.nutrition.emptyCalorie, false);
+  assert.ok(s.nutrition.rows.protein.pct > 0.8);
+  assert.ok(Array.isArray(s.nutrition.missing));
+});
+
+test('改份量后总数跟着重算', () => {
+  const e = mk({});
+  const meal = e.addMeal({ slot: 'lunch', items: [{ name: '米饭', grams: 200 }] });
+  e.updateItem({ mealId: meal.id, index: 0, grams: 100 });
+  const fresh = e.data.meals[0];
+  assert.equal(fresh.items[0].grams, 100);
+  assert.equal(fresh.totals.kcal, 116);
+});
+
+test('补一勺油 = 约 90 kcal', () => {
+  const e = mk({});
+  const meal = e.addMeal({ slot: 'lunch', items: [{ name: '米饭', grams: 200 }] });
+  e.addItem({ mealId: meal.id, name: '烹调油', grams: 10 });
+  assert.equal(e.data.meals[0].totals.kcal, 232 + 90);
+  assert.ok(e.data.meals[0].totals.fat > 10);
+});
+
+test('喝水累计，删除一顿后汇总归零', () => {
+  const e = mk({});
+  e.addWater({ ml: 200 });
+  e.addWater({ ml: 300 });
+  let s = e.summary();
+  assert.equal(s.nutrition.water, 500);
+
+  const meal = e.addMeal({ slot: 'lunch', items: [{ name: '米饭', grams: 200 }] });
+  e.deleteMeal({ id: meal.id });
+  s = e.summary();
+  assert.equal(s.energy.intake, 0);
+  assert.equal(s.nutrition.water, 500);
+});
+
+test('同一天体重覆盖而不是累加', () => {
+  const e = mk({});
+  e.addWeight({ kg: 70.2 });
+  e.addWeight({ kg: 69.8 });
+  assert.equal(e.data.weights.length, 1);
+  assert.equal(e.data.profile.weightKg, 69.8);
+});

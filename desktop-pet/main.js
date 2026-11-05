@@ -14,6 +14,8 @@ const { parseReminder } = require('./reminder-parse');
 const { AppWatch } = require('./app-watch');
 const { Bridge, DEFAULT_PORT: BRIDGE_PORT } = require('./bridge');
 const { petBox } = require('./wardrobe-bounds');
+const { DietEngine } = require('./diet-engine');
+const { parseMeal } = require('./diet-parse');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -41,6 +43,7 @@ let win = null;
 let tray = null;let wardrobeWin = null;
 let pomoWin = null;      // 番茄钟窗口
 let todoWin = null;      // 待办与提醒窗口
+let dietWin = null;      // 今天吃了什么
 let state = { x: null, y: null };
 
 /* 前台应用监听：拿不到就当没有，不影响其余功能 */
@@ -362,6 +365,7 @@ function menuTemplate(forTray) {
     { type: 'separator' },
     { label: '⏱  开始专注 / 番茄钟', accelerator: 'Ctrl+Alt+P', click: openPomo },
     { label: '☑  待办与提醒', accelerator: 'Ctrl+Alt+T', click: openTodo },
+    { label: '🍚  今天吃了什么', accelerator: 'Ctrl+Alt+D', click: openDiet },
     ...(focusEngine?.data.current
       ? [{
           label: focusEngine.data.current.paused ? '▶  继续计时' : '⏸  暂停计时',
@@ -902,6 +906,208 @@ ipcMain.on('todo:open', () => openTodo());
 ipcMain.on('todo:close', () => closeTodo());
 ipcMain.on('todo:dragStart', () => startFollow(todoWin));
 ipcMain.on('todo:dragEnd', () => stopFollow());
+
+/* ---------------- 饮食助手 ---------------- */
+
+let dietEngine = null;
+
+function saveDiet() {
+  if (!dietEngine) return;
+  try {
+    const target = path.join(app.getPath('userData'), 'diet-state.json');
+    fs.writeFileSync(target + '.tmp', JSON.stringify(dietEngine.data));
+    fs.renameSync(target + '.tmp', target);
+  } catch (e) {}
+}
+
+function broadcastDiet() {
+  if (!dietEngine) return;
+  const data = dietEngine.get();
+  if (dietWin && !dietWin.isDestroyed()) dietWin.webContents.send('diet:state', data);
+}
+
+function initDiet() {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'diet-state.json'), 'utf8'));
+  } catch (_) {}
+  dietEngine = new DietEngine(saved);
+}
+
+function openDiet() {
+  if (dietWin && !dietWin.isDestroyed()) {
+    if (dietWin.isMinimized()) dietWin.restore();
+    dietWin.show();
+    dietWin.focus();
+    return;
+  }
+
+  const a = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const W = 420;
+  const H = Math.min(620, a.height - 60);
+
+  dietWin = new BrowserWindow({
+    width: W,
+    height: H,
+    x: Math.round(a.x + a.width - W - 24),
+    y: Math.round(a.y + 24),
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  dietWin.setAlwaysOnTop(true);
+  dietWin.setMenuBarVisibility(false);
+  dietWin.loadFile(path.join(__dirname, 'renderer', 'diet.html'));
+
+  dietWin.once('ready-to-show', () => dietWin.show());
+  dietWin.on('closed', () => { dietWin = null; });
+}
+
+function closeDiet() {
+  if (dietWin && !dietWin.isDestroyed()) dietWin.close();
+  dietWin = null;
+}
+
+/* 模型只负责「这是什么、多少克」，热量一律回本地库算 */
+const DIET_SYS = `你是饮食记录解析器。用户会用一句话说吃了什么，你只输出 JSON，不要解释、不要算热量。
+
+格式：
+{"slot":"breakfast|lunch|dinner|snack","items":[{"name":"食物名","grams":0}]}
+
+规则：
+1. name 用中文常用名（米饭、番茄炒蛋、鸡腿），不用品牌名；主食和菜分开列
+2. grams 按中国常见份量估：一碗米饭 200g、一碗面 450g、一盘炒菜 250g、一个鸡蛋 50g、
+   一杯牛奶 250g、一个苹果 200g、一根香蕉 120g、一杯奶茶 500g
+3. 用户说了份量（半碗、两个、小份）就按他说的换算
+4. 认不出是什么就不要编，宁可不列
+5. 不输出热量、蛋白质等任何营养数值`;
+
+function parseJsonLoose(text) {
+  let s = String(text || '').trim();
+  s = s.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const a = s.indexOf('{');
+  const b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) throw Error('模型没按格式回');
+  return JSON.parse(s.slice(a, b + 1));
+}
+
+async function askDietModel(text, fallbackSlot) {
+  const cfg = loadConfig();
+  if (!cfg.apiKey) throw Error('还没配 API Key');
+  const base = String(cfg.baseUrl || '').replace(/\/+$/, '');
+  const url = /\/chat\/completions$/i.test(base) ? base : base + '/chat/completions';
+
+  const res = await fetch(url, {
+    method: 'POST',
+    signal: AbortSignal.timeout(30000),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
+    body: JSON.stringify({
+      model: cfg.model,
+      temperature: 0,
+      messages: [
+        { role: 'system', content: DIET_SYS },
+        { role: 'user', content: String(text).slice(0, 300) }
+      ]
+    })
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = (json && json.error && (json.error.message || json.error.type)) || 'HTTP ' + res.status;
+    throw Error(String(msg).slice(0, 120));
+  }
+  const content = json && json.choices && json.choices[0] && json.choices[0].message
+    ? json.choices[0].message.content
+    : '';
+  const obj = parseJsonLoose(content);
+  const items = (Array.isArray(obj.items) ? obj.items : [])
+    .map((it) => ({
+      name: String((it && it.name) || '').trim().slice(0, 24),
+      grams: Math.max(1, Math.min(3000, Math.round(Number(it && it.grams) || 0)))
+    }))
+    .filter((it) => it.name && it.grams > 0);
+  return { slot: ['breakfast', 'lunch', 'dinner', 'snack'].includes(obj.slot) ? obj.slot : fallbackSlot, items };
+}
+
+ipcMain.handle('diet:command', (e, action, arg) => {
+  const fromDiet = dietWin && !dietWin.isDestroyed() && e.sender === dietWin.webContents;
+  const fromSettings = settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents;
+  if (!fromDiet && !fromSettings) throw Error('窗口不可用');
+  if (!dietEngine) initDiet();
+  const result = dietEngine.command(action, arg);
+  saveDiet();
+  broadcastDiet();
+  return result;
+});
+
+ipcMain.handle('diet:analyze', async (e, payload) => {
+  if (!dietWin || e.sender !== dietWin.webContents) return { ok: false, error: '窗口不可用' };
+  if (!dietEngine) initDiet();
+
+  const text = String((payload && payload.text) || '').trim();
+  if (!text) return { ok: false, error: '说一句吃了什么' };
+
+  const local = parseMeal(text);
+  const solid = local.items.filter((i) => !i.assumed);
+  let items = local.items;
+  let slot = local.slot;
+  let usedModel = false;
+
+  // 本地能拼出「带份量」的结果就直接用，省一次调用；否则问模型
+  if ((!local.hit || !solid.length) && dietEngine.data.settings.useModel) {
+    try {
+      const ai = await askDietModel(text, local.slot);
+      if (ai.items.length) {
+        items = ai.items;
+        slot = ai.slot;
+        usedModel = true;
+      }
+    } catch (err) {
+      if (!local.hit) {
+        return { ok: false, error: String((err && err.message) || err).slice(0, 100) };
+      }
+    }
+  }
+
+  if (!items.length) {
+    return { ok: false, error: '没认出吃了什么。试试「一碗米饭、番茄炒蛋、一个鸡腿」' };
+  }
+
+  try {
+    const meal = dietEngine.addMeal({ slot, items, source: usedModel ? 'text+model' : 'text', hint: text });
+    saveDiet();
+    broadcastDiet();
+    const s = dietEngine.summary();
+    const names = meal.items.map((i) => i.name).join('、');
+    const left = s.energy.delta;
+    const tail = left >= 0 ? `今天还剩 ${left}` : `今天超了 ${-left}`;
+    return {
+      ok: true,
+      mealId: meal.id,
+      reply: `记下了：${names}，约 ${meal.totals.kcal} kcal。${tail}`
+    };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err).slice(0, 120) };
+  }
+});
+
+ipcMain.on('diet:open', (e) => {
+  if (win && e.sender === win.webContents) openDiet();
+});
+ipcMain.on('diet:close', () => closeDiet());
+ipcMain.on('diet:dragStart', () => startFollow(dietWin));
+ipcMain.on('diet:dragEnd', () => stopFollow());
 
 /* ---------------- 提醒触发与桌面便签 ---------------- */
 
@@ -1671,6 +1877,7 @@ if (!gotLock) {
     } catch (e) {}
 
     initFocus();
+    initDiet();
 
     // 先按存下来的大小算好机器人边界，再建窗口，首帧就不会按错尺寸贴边
     const bootCfg = loadConfig();
@@ -1682,6 +1889,7 @@ if (!gotLock) {
       globalShortcut.register('CommandOrControl+Alt+Q', toggleWin);
       globalShortcut.register('CommandOrControl+Alt+P', openPomo);
       globalShortcut.register('CommandOrControl+Alt+T', openTodo);
+      globalShortcut.register('CommandOrControl+Alt+D', openDiet);
     } catch (e) {}
     initAnswerHotkey();
 
@@ -1766,6 +1974,44 @@ if (!gotLock) {
             }
             app.quit();
           }, 1200);
+        });
+      }, 500);
+    }
+
+    // 调试用：DIET_SHOT=路径 时开饮食窗、塞两顿数据、截三张图（主界面 / 详情 / 改这顿）
+    if (process.env.DIET_SHOT) {
+      setTimeout(() => {
+        try {
+          if (!dietEngine) initDiet();
+          dietEngine.addMeal({ slot: 'breakfast', items: [{ name: '燕麦片', grams: 40 }, { name: '牛奶', grams: 250 }] });
+          dietEngine.addMeal({ slot: 'lunch', items: [{ name: '米饭', grams: 200 }, { name: '番茄炒蛋', grams: 250 }, { name: '鸡腿', grams: 100 }] });
+          dietEngine.addWater({ ml: 600 });
+        } catch (e) {}
+        openDiet();
+        const w = dietWin;
+        if (!w) return;
+        w.webContents.once('did-finish-load', () => {
+          setTimeout(async () => {
+            try {
+              const base = process.env.DIET_SHOT;
+              const main = await w.capturePage();
+              fs.writeFileSync(base, main.toPNG());
+
+              await w.webContents.executeJavaScript("document.querySelector('[data-detail]').click()");
+              await new Promise((r) => setTimeout(r, 320));
+              fs.writeFileSync(base.replace(/\.png$/, '-detail.png'), (await w.capturePage()).toPNG());
+
+              await w.webContents.executeJavaScript("document.querySelector('[data-sheet-close]').click();document.querySelector('[data-edit-meal]').click()");
+              await new Promise((r) => setTimeout(r, 320));
+              fs.writeFileSync(base.replace(/\.png$/, '-edit.png'), (await w.capturePage()).toPNG());
+
+              const errs = await w.webContents.executeJavaScript('JSON.stringify(window.__petErrors || [])');
+              console.log('diet-errors:', errs);
+            } catch (err) {
+              console.error('diet capture failed', err);
+            }
+            app.quit();
+          }, 1400);
         });
       }, 500);
     }

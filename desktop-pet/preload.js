@@ -39,6 +39,15 @@ contextBridge.exposeInMainWorld('petAPI', {
   dragTodoStart: () => ipcRenderer.send('todo:dragStart'),
   dragTodoEnd: () => ipcRenderer.send('todo:dragEnd'),
 
+  // 饮食助手
+  dietCommand: (action, arg) => ipcRenderer.invoke('diet:command', action, arg),
+  dietAnalyze: (payload) => ipcRenderer.invoke('diet:analyze', payload),
+  onDietState: (cb) => ipcRenderer.on('diet:state', (_e, data) => cb(data)),
+  openDiet: () => ipcRenderer.send('diet:open'),
+  closeDiet: () => ipcRenderer.send('diet:close'),
+  dragDietStart: () => ipcRenderer.send('diet:dragStart'),
+  dragDietEnd: () => ipcRenderer.send('diet:dragEnd'),
+
   // 桌面便签
   onNoteData: (cb) => ipcRenderer.on('note:data', (_e, r) => cb(r)),
   noteDone: (id) => ipcRenderer.send('note:done', id),

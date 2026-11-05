@@ -1,0 +1,139 @@
+/* 饮食窗口 UI 回归：起一个窗口，走一遍「记一顿 → 改份量 → 补油 → 详情」。 */
+const { app, BrowserWindow, ipcMain } = require('electron');
+const { DietEngine } = require('../diet-engine');
+const { parseMeal } = require('../diet-parse');
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert/strict');
+
+const output = fs.mkdtempSync(path.join(require('os').tmpdir(), 'quizcopilot-diet-ui-'));
+app.setPath('userData', path.join(output, 'profile'));
+console.log('UI test artifacts:', output);
+
+const engine = new DietEngine();
+let win = null;
+const results = [];
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const exec = (code) => win.webContents.executeJavaScript(code);
+
+app.on('window-all-closed', () => {});
+
+ipcMain.handle('diet:command', (e, action, arg) => {
+  const result = engine.command(action, arg);
+  if (win && !win.isDestroyed()) win.webContents.send('diet:state', engine.get());
+  return result;
+});
+
+ipcMain.handle('diet:analyze', async (e, payload) => {
+  const text = String((payload && payload.text) || '').trim();
+  const p = parseMeal(text);
+  if (!p.items.length) return { ok: false, error: 'no-food' };
+  const meal = engine.addMeal({ slot: p.slot, items: p.items, hint: text });
+  if (win) win.webContents.send('diet:state', engine.get());
+  return { ok: true, reply: `记下了：约 ${meal.totals.kcal} kcal` };
+});
+
+ipcMain.on('diet:close', () => {});
+ipcMain.on('diet:dragStart', () => {});
+ipcMain.on('diet:dragEnd', () => {});
+
+async function shot(name) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      fs.writeFileSync(path.join(output, name), (await win.capturePage()).toPNG());
+      return;
+    } catch (err) {
+      await pause(200);
+    }
+  }
+  results.push('shot failed: ' + name);
+}
+
+app.whenReady().then(async () => {
+  try {
+    win = new BrowserWindow({
+      width: 420,
+      height: 620,
+      show: false,
+      frame: false,
+      transparent: true,
+      webPreferences: {
+        offscreen: true,
+        preload: path.join(__dirname, '..', 'preload.js'),
+        backgroundThrottling: false
+      }
+    });
+    await win.loadFile(path.join(__dirname, '..', 'renderer', 'diet.html'));
+    await pause(400);
+
+    // 默认档案：男 175cm 70kg 500 缺口 → 目标 1795
+    assert.equal(await exec("document.querySelector('[data-target]').textContent"), '1795');
+    assert.equal(engine.targets().kcal, 1795);
+    results.push('target rendered from profile');
+
+    assert.match(await exec("document.querySelector('[data-status]').textContent"), /还没记/);
+    results.push('empty state hint');
+
+    // 记一顿：本地解析，不经模型
+    await exec("document.querySelector('[data-text]').value='午饭一碗米饭，番茄炒蛋，一个鸡腿';document.querySelector('[data-form]').dispatchEvent(new Event('submit',{cancelable:true}))");
+    await pause(450);
+    assert.equal(engine.data.meals.length, 1);
+    assert.equal(engine.data.meals[0].items.length, 3);
+    assert.equal(await exec("document.querySelectorAll('[data-meal]').length"), 1);
+    results.push('local parse adds a meal');
+    await shot('diet-main.png');
+
+    // 喝水
+    await exec("document.querySelector('[data-water-add]').click()");
+    await pause(260);
+    assert.equal(engine.summary().nutrition.water, 200);
+    assert.equal(await exec("document.querySelector('[data-water]').textContent"), '200');
+    results.push('water button works');
+
+    // 改份量：米饭 200 → 100
+    await exec("document.querySelector('[data-edit-meal]').click()");
+    await pause(200);
+    assert.equal(await exec("document.querySelectorAll('.eitem').length"), 3);
+    await exec("var i=document.querySelectorAll('[data-grams]')[0];i.value='100';i.dispatchEvent(new Event('change',{bubbles:true}))");
+    await pause(380);
+    assert.equal(engine.data.meals[0].items[0].grams, 100);
+    assert.equal(engine.data.meals[0].items[0].kcal, 116);
+    results.push('edit grams recalculates');
+    await shot('diet-edit.png');
+
+    // 补一勺油
+    const before = engine.data.meals[0].totals.kcal;
+    await exec("document.querySelector('[data-add-oil]').click()");
+    await pause(320);
+    assert.equal(engine.data.meals[0].totals.kcal, before + 90);
+    results.push('one spoon of oil adds 90 kcal');
+
+    // 详情
+    await exec("document.querySelector('[data-edit-close]').click();document.querySelector('[data-detail]').click()");
+    await pause(260);
+    const rows = await exec("document.querySelectorAll('.nrow').length");
+    assert.ok(rows >= 13, 'rows=' + rows);
+    results.push('detail shows all nutrient rows');
+    await shot('diet-detail.png');
+
+    // 空热量：把一天塞成奶茶 + 方便面（先关掉详情，截主界面）
+    await exec("document.querySelector('[data-sheet-close]').click()");
+    await pause(150);
+    engine.data.meals = [];
+    engine.addMeal({ slot: 'snack', items: [{ name: '奶茶', grams: 500 }, { name: '面包', grams: 140 }, { name: '方便面', grams: 200 }] });
+    win.webContents.send('diet:state', engine.get());
+    await pause(300);
+    assert.equal(engine.summary().nutrition.emptyCalorie, true);
+    assert.match(await exec("document.querySelector('[data-status]').textContent"), /热量够了/);
+    assert.ok((await exec("document.querySelector('[data-status]').className")).includes('bad'));
+    results.push('empty calorie day is flagged in UI');
+    await shot('diet-empty.png');
+
+    console.log('RESULTS', JSON.stringify({ ok: true, results }, null, 2));
+  } catch (err) {
+    console.log('RESULTS', JSON.stringify({ ok: false, results, error: String((err && err.stack) || err) }, null, 2));
+  } finally {
+    if (win && !win.isDestroyed()) win.destroy();
+    app.quit();
+  }
+});

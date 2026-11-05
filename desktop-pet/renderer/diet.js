@@ -1,0 +1,356 @@
+/* 「今天吃了什么」窗口：只渲染，数据全在主进程的 DietEngine 里。 */
+(function () {
+  const api = window.petAPI;
+  if (!api || !api.dietCommand) {
+    console.error('[diet] 主进程接口没接上');
+    return;
+  }
+
+  const $ = (s) => document.querySelector(s);
+  const el = {
+    date: $('[data-date]'),
+    left: $('[data-left]'),
+    in: $('[data-in]'),
+    target: $('[data-target]'),
+    bar: $('[data-bar]'),
+    status: $('[data-status]'),
+    meals: $('[data-meals]'),
+    water: $('[data-water]'),
+    waterTarget: $('[data-water-target]'),
+    form: $('[data-form]'),
+    text: $('[data-text]'),
+    send: $('[data-send]'),
+    toast: $('[data-toast]'),
+    sheet: $('[data-sheet]'),
+    nut: $('[data-nut]'),
+    weight: $('[data-weight]'),
+    trend: $('[data-trend]'),
+    edit: $('[data-edit]'),
+    editTitle: $('[data-edit-title]'),
+    editList: $('[data-edit-list]')
+  };
+
+  const esc = (s) =>
+    String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const SLOT = { breakfast: '早', lunch: '午', dinner: '晚', snack: '加' };
+  const SLOT_CN = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐' };
+  const ROW_ORDER = ['protein', 'fat', 'fiber', 'veg', 'fruit', 'dairy', 'water', 'ca', 'fe', 'zn', 'va', 'vc', 'k'];
+
+  let data = null;
+  let editing = null;
+  let toastTimer = 0;
+
+  function toast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.remove('ok');
+    el.toast.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.remove('on'), 3800);
+  }
+
+  function okToast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.add('on', 'ok');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.remove('on'), 2600);
+  }
+
+  function cleanErr(e) {
+    return String((e && e.message) || e)
+      .replace(/^Error invoking remote method '[^']+':\s*/, '')
+      .replace(/^Error:\s*/, '');
+  }
+
+  /* ---------------- 渲染 ---------------- */
+
+  function fmtDate(key) {
+    if (!key) return '今天';
+    const [y, m, d] = key.split('-').map(Number);
+    const now = new Date();
+    const same = now.getFullYear() === y && now.getMonth() + 1 === m && now.getDate() === d;
+    return same ? `${m}月${d}日 · 今天` : `${m}月${d}日`;
+  }
+
+  function statusOf(s) {
+    const n = s.nutrition;
+    if (!s.meals.length) return { text: '今天还没记，说一句就行', cls: 'quiet' };
+    if (n.emptyCalorie) {
+      const r = n.rows[n.missing[0]] || n.rows.protein;
+      return { text: `热量够了，但${r.label}只到 ${Math.round(r.pct * 100)}% —— 晚上别再吃主食，补点蛋白和菜`, cls: 'bad' };
+    }
+    if (s.energy.status === 'over') {
+      return { text: `超了 ${Math.max(0, s.energy.intake - s.energy.target)} kcal，明天主食减一点就行`, cls: 'warn' };
+    }
+    if (!n.missing.length) return { text: '热量和营养都在轨道上，照这样吃', cls: 'quiet' };
+    const first = n.rows[n.missing[0]];
+    const gap = Math.round(Math.max(0, first.target - first.value));
+    const second = n.missing[1] ? n.rows[n.missing[1]] : null;
+    return {
+      text: `${first.label}还差 ${gap}${first.unit}${second ? ` · ${second.label}也少了` : ''}`,
+      cls: ''
+    };
+  }
+
+  function mealTitle(m) {
+    return m.items.map((i) => i.name).join('、');
+  }
+
+  function renderMeals(s) {
+    if (!s.meals.length) {
+      el.meals.innerHTML = '<li class="empty">还没有记录。<br>下面输入一句，或者粘一张照片。</li>';
+      return;
+    }
+    el.meals.innerHTML = s.meals
+      .map(
+        (m) => `<li class="meal" data-meal="${esc(m.id)}">
+        <span class="slot">${SLOT[m.slot] || '·'}</span>
+        <span class="mid">
+          <div class="t">${esc(mealTitle(m))}</div>
+          <div class="s">${SLOT_CN[m.slot] || ''} · ${m.items.length} 样${String(m.source || '').includes('photo') ? ' · 照片' : ''}</div>
+        </span>
+        <span class="k">${m.totals.kcal}</span>
+        <button class="edit" data-edit-meal="${esc(m.id)}">改</button>
+      </li>`
+      )
+      .join('');
+  }
+
+  function render() {
+    if (!data) return;
+    const s = data.summary;
+    const t = data.targets;
+
+    el.date.textContent = fmtDate(s.date);
+    const left = s.energy.delta;
+    el.left.innerHTML = `${Math.abs(left)}<small>kcal</small>`;
+    el.left.classList.toggle('over', left < 0);
+    el.in.textContent = s.energy.intake;
+    el.target.textContent = s.energy.target;
+
+    const pct = Math.min(1, s.energy.pct);
+    el.bar.style.width = Math.round(pct * 100) + '%';
+    el.bar.classList.toggle('over', s.energy.status === 'over');
+
+    const st = statusOf(s);
+    el.status.textContent = st.text;
+    el.status.className = 'note ' + st.cls;
+
+    renderMeals(s);
+    el.water.textContent = s.nutrition.water;
+    el.waterTarget.textContent = t.water;
+  }
+
+  function renderDetail() {
+    if (!data) return;
+    const s = data.summary;
+    const rows = ROW_ORDER.filter((k) => s.nutrition.rows[k]).map((k) => s.nutrition.rows[k]);
+    el.nut.innerHTML = rows
+      .map((r) => {
+        const w = Math.min(100, Math.round(r.pct * 100));
+        return `<div class="nrow">
+          <span class="nm">${esc(r.label)}</span>
+          <span class="tr"><i class="${r.level}" style="width:${w}%"></i></span>
+          <span class="vl"><b>${Math.round(r.value)}</b> / ${Math.round(r.target)}${esc(r.unit)}</span>
+        </div>`;
+      })
+      .join('');
+
+    const w = data.profile.weightKg;
+    if (!el.weight.value) el.weight.value = String(w || '');
+    const tr = data.trend || {};
+    const bits = [];
+    if (tr.days >= 2) bits.push(`体重 ${tr.first} → ${tr.last} kg（${tr.days} 天 ${tr.deltaKg > 0 ? '+' : ''}${tr.deltaKg}）`);
+    if (tr.advice) bits.push(tr.advice);
+    el.trend.textContent = bits.join(' ') || '每天同一时间称，看一周趋势比看单天数字有用。';
+  }
+
+  function renderEdit() {
+    if (!editing) return;
+    const m = editing;
+    el.editTitle.textContent = `改这顿 · ${SLOT_CN[m.slot] || ''}`;
+    el.editList.innerHTML = m.items
+      .map((it, i) => {
+        const tag = it.source === 'db' ? '库里' : it.source === 'llm' ? '估的' : '按名字';
+        return `<div class="eitem">
+          <span class="nm">${esc(it.name)}</span>
+          <input type="number" min="1" max="3000" step="10" value="${Math.round(it.grams)}" data-grams="${i}" />
+          <span class="u">g</span>
+          <span class="src">${tag}</span>
+          <button class="del" data-del-item="${i}" title="删掉">×</button>
+        </div>`;
+      })
+      .join('');
+  }
+
+  /* ---------------- 数据 ---------------- */
+
+  async function load() {
+    try {
+      data = await api.dietCommand('get');
+      render();
+      if (!el.sheet.hidden) renderDetail();
+      if (editing) {
+        const fresh = (data.summary.meals || []).find((m) => m.id === editing.id);
+        if (fresh) {
+          editing = fresh;
+          renderEdit();
+        } else {
+          closeEdit();
+        }
+      }
+    } catch (e) {
+      toast(cleanErr(e));
+    }
+  }
+
+  function openDetail() {
+    renderDetail();
+    el.sheet.hidden = false;
+  }
+  function closeDetail() {
+    el.sheet.hidden = true;
+  }
+  function closeEdit() {
+    editing = null;
+    el.edit.hidden = true;
+  }
+
+  /* ---------------- 事件 ---------------- */
+
+  el.form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = el.text.value.trim();
+    if (!text || el.send.disabled) return;
+    el.send.disabled = true;
+    el.send.textContent = '…';
+    try {
+      const r = await api.dietAnalyze({ text });
+      if (!r || !r.ok) {
+        toast((r && r.error) || '没记上，换个说法再试一次');
+      } else {
+        el.text.value = '';
+        await load();
+        // 先用那一行报个「记下了」，两秒后自动回到「今天缺什么」
+        if (r.reply) {
+          el.status.textContent = r.reply;
+          setTimeout(() => { if (data) render(); }, 2400);
+        }
+      }
+    } catch (err) {
+      toast(cleanErr(err));
+    } finally {
+      el.send.disabled = false;
+      el.send.textContent = '记';
+    }
+  });
+
+  el.meals.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-edit-meal]');
+    if (!btn || !data) return;
+    const id = btn.getAttribute('data-edit-meal');
+    const m = (data.summary.meals || []).find((x) => x.id === id);
+    if (!m) return;
+    editing = m;
+    renderEdit();
+    el.edit.hidden = false;
+  });
+
+  el.editList.addEventListener('change', async (e) => {
+    const inp = e.target.closest('[data-grams]');
+    if (!inp || !editing) return;
+    const i = Number(inp.getAttribute('data-grams'));
+    const g = Number(inp.value);
+    if (!(g > 0)) return;
+    try {
+      await api.dietCommand('updateItem', { mealId: editing.id, index: i, grams: g });
+      await load();
+    } catch (err) {
+      toast(cleanErr(err));
+    }
+  });
+
+  el.editList.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-del-item]');
+    if (!btn || !editing) return;
+    const i = Number(btn.getAttribute('data-del-item'));
+    try {
+      await api.dietCommand('deleteItem', { mealId: editing.id, index: i });
+      await load();
+    } catch (err) {
+      toast(cleanErr(err));
+    }
+  });
+
+  $('[data-add-oil]').addEventListener('click', async () => {
+    if (!editing) return;
+    try {
+      await api.dietCommand('addItem', { mealId: editing.id, name: '烹调油', grams: 10 });
+      await load();
+    } catch (err) {
+      toast(cleanErr(err));
+    }
+  });
+
+  $('[data-del-meal]').addEventListener('click', async () => {
+    if (!editing) return;
+    try {
+      await api.dietCommand('deleteMeal', { id: editing.id });
+      closeEdit();
+      await load();
+    } catch (err) {
+      toast(cleanErr(err));
+    }
+  });
+
+  document.querySelectorAll('[data-water-add]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      try {
+        await api.dietCommand('water', { ml: Number(b.getAttribute('data-water-add')) || 200 });
+        await load();
+      } catch (err) {
+        toast(cleanErr(err));
+      }
+    });
+  });
+
+  $('[data-weight-save]').addEventListener('click', async () => {
+    const kg = Number(el.weight.value);
+    if (!(kg > 0)) return toast('体重填个数字');
+    try {
+      await api.dietCommand('weight', { kg });
+      await load();
+      okToast('记下了');
+    } catch (err) {
+      toast(cleanErr(err));
+    }
+  });
+
+  $('[data-detail]').addEventListener('click', openDetail);
+  $('[data-sheet-close]').addEventListener('click', closeDetail);
+  $('[data-edit-close]').addEventListener('click', closeEdit);
+  el.status.addEventListener('click', openDetail);
+  $('[data-close]').addEventListener('click', () => api.closeDiet());
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!el.edit.hidden) closeEdit();
+      else if (!el.sheet.hidden) closeDetail();
+    }
+  });
+
+  const hd = $('[data-drag]');
+  hd.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    api.dragDietStart();
+  });
+  window.addEventListener('mouseup', () => api.dragDietEnd());
+
+  if (api.onDietState) api.onDietState((next) => {
+    data = next;
+    render();
+    if (!el.sheet.hidden) renderDetail();
+  });
+
+  load();
+})();

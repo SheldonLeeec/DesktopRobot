@@ -1,0 +1,593 @@
+/**
+ * 饮食助手引擎（纯逻辑，不碰 Electron）
+ * ------------------------------------------------------------
+ * 只做四件事：算目标、记账、算两条轨（能量 / 营养）、判空热量。
+ * 所有热量和营养素都由「克数 × 食物库每 100g」乘出来，模型不参与算术。
+ */
+const { lookup } = require('./diet-foods');
+
+const DEF_PROFILE = {
+  sex: 'male',
+  birthYear: 2000,
+  heightCm: 175,
+  weightKg: 70,
+  targetWeightKg: 65,
+  activity: 1.375,
+  deficit: 500,
+  allergies: ''
+};
+
+const DEF_SETTINGS = {
+  remindWater: true,
+  remindFruit: true,
+  remindVeg: true,
+  remindProtein: true,
+  remindLog: true,
+  remindEmptyCalorie: true,
+  remindMicro: true,
+  quietFrom: '22:30',
+  quietTo: '07:30',
+  dailyCap: 12,
+  photoKeep: true,
+  useModel: true
+};
+
+const ACTIVITY = [1.2, 1.375, 1.55, 1.725];
+const SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'];
+const SLOT_CN = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐' };
+const SLOT_ICON = { breakfast: '早', lunch: '午', dinner: '晚', snack: '加' };
+
+/* 每条微量营养素：标签、单位、缺了吃什么 */
+const MICRO = [
+  { key: 'ca', label: '钙', unit: 'mg', fix: '牛奶 300ml / 北豆腐 150g / 小油菜 200g' },
+  { key: 'fe', label: '铁', unit: 'mg', fix: '瘦牛肉 100g / 鸭血 100g / 猪肝 50g，配个橙子更好吸收' },
+  { key: 'zn', label: '锌', unit: 'mg', fix: '牡蛎 / 瘦牛肉 / 南瓜子' },
+  { key: 'va', label: '维A', unit: 'μg', fix: '猪肝 / 胡萝卜 / 菠菜 / 蛋黄' },
+  { key: 'vc', label: '维C', unit: 'mg', fix: '猕猴桃 1 个 / 橙子 1 个 / 彩椒 100g' },
+  { key: 'k', label: '钾', unit: 'mg', fix: '香蕉 / 土豆 / 菠菜 / 豆类' }
+];
+
+const NUTRIENT_META = {
+  protein: { label: '蛋白质', unit: 'g', fix: '鸡蛋 1 个（6g）/ 无糖酸奶 150g（5g）/ 鸡胸 100g（24g）' },
+  fat: { label: '脂肪', unit: 'g', fix: '' },
+  carb: { label: '碳水', unit: 'g', fix: '' },
+  fiber: { label: '膳食纤维', unit: 'g', fix: '燕麦 40g（4g）/ 红豆 50g（4g）/ 西兰花 200g（5g）' },
+  veg: { label: '蔬菜', unit: 'g', fix: '一份绿叶菜 200g，或加个凉拌黄瓜' },
+  fruit: { label: '水果', unit: 'g', fix: '苹果 / 橘子 / 猕猴桃 1 个' },
+  dairy: { label: '奶类', unit: 'g', fix: '一杯牛奶 250ml 或一杯酸奶 150g' },
+  water: { label: '饮水', unit: 'ml', fix: '接杯水，分几次喝完' }
+};
+
+/* 菜里大概有多少克蔬菜（每 100g 菜）。
+   不这样折算的话，「番茄炒蛋」会被算成 0 蔬菜，然后被误报「今天没吃菜」。 */
+const DISH_VEG = {
+  tomatoEgg: 0.65, yuxiang: 0.3, mapo: 0, huangmenji: 0.1, beefNoodle: 0.05,
+  malatang: 0.45, hotpot: 0.35, salad: 0.85, stirVeg: 0.92, braisedFish: 0,
+  steamedFish: 0, sourFish: 0.25, curryChicken: 0.2, diSanXian: 0.65,
+  twiceCookedPork: 0.2, whiteCutChicken: 0, skewer: 0.1, oden: 0.2,
+  liangpi: 0.1, riceNoodleSoup: 0.1, luosifen: 0.1, suantfen: 0.1, zhajiang: 0.1,
+  pasta: 0.1, pizza: 0.1, sandwich: 0.15, burger: 0.08, changfen: 0.05
+};
+
+const round1 = (n) => Math.round(Number(n || 0) * 10) / 10;
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+function dayKey(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/* 一条食物 → 营养。没命中库的条目必须带上自己的数值（模型给的），并标 source */
+function nutrientOf(name, grams, hint) {
+  const g = Math.max(1, Math.round(Number(grams) || 0));
+  // 先按名字查库（带别名）；查不到才用调用方给的数值
+  const direct = hint && hint.food;
+  const hit = direct ? { food: direct } : lookup(name);
+  const food = hit && hit.food;
+  if (food) {
+    const r = g / 100;
+    const vegG = food.grp === '蔬菜' ? g : Math.round(g * (DISH_VEG[food.id] || 0));
+    return {
+      name: food.n,
+      foodId: food.id,
+      grams: g,
+      grp: food.grp,
+      vg: vegG,
+      source: 'db',
+      kcal: Math.round(food.k * r),
+      protein: round1(food.p * r),
+      fat: round1(food.f * r),
+      carb: round1(food.c * r),
+      fiber: round1(food.fi * r),
+      ca: round1(food.ca * r),
+      fe: round1(food.fe * r),
+      zn: round1(food.zn * r),
+      va: round1(food.va * r),
+      vc: round1(food.vc * r),
+      k: round1(food.ka * r)
+    };
+  }
+
+  // 库里没有：用调用方给的数值（模型估的），并标出来
+  const src = hint && hint.nutrients ? hint.nutrients : hint;
+  if (src && Number.isFinite(Number(src.kcal))) {
+    const scale = g / (Number(src.grams) || g);
+    return {
+      name: String(name || '未命名').slice(0, 24),
+      foodId: '',
+      grams: g,
+      grp: '未知',
+      source: 'llm',
+      kcal: Math.round(Number(src.kcal) * scale),
+      protein: round1(Number(src.protein || 0) * scale),
+      fat: round1(Number(src.fat || 0) * scale),
+      carb: round1(Number(src.carb || 0) * scale),
+      fiber: round1(Number(src.fiber || 0) * scale),
+      ca: round1(Number(src.ca || 0) * scale),
+      fe: round1(Number(src.fe || 0) * scale),
+      zn: round1(Number(src.zn || 0) * scale),
+      va: round1(Number(src.va || 0) * scale),
+      vc: round1(Number(src.vc || 0) * scale),
+      k: round1(Number(src.k || 0) * scale)
+    };
+  }
+
+  // 认不出也没数据：给一个保守的占位，标低置信度，不让它装成「查到了」
+  return {
+    name: String(name || '未命名').slice(0, 24),
+    foodId: '',
+    grams: g,
+    grp: '未知',
+    source: 'guess',
+    kcal: Math.round(g * 1.5),
+    protein: round1(g * 0.06),
+    fat: round1(g * 0.05),
+    carb: round1(g * 0.18),
+    fiber: round1(g * 0.01),
+    ca: round1(g * 0.2),
+    fe: round1(g * 0.01),
+    zn: round1(g * 0.01),
+    va: 0,
+    vc: 0,
+    k: round1(g * 0.8)
+  };
+}
+
+function sumItems(items) {
+  const t = { kcal: 0, protein: 0, fat: 0, carb: 0, fiber: 0, ca: 0, fe: 0, zn: 0, va: 0, vc: 0, k: 0 };
+  for (const it of items) for (const k of Object.keys(t)) t[k] += Number(it[k] || 0);
+  t.kcal = Math.round(t.kcal);
+  for (const k of Object.keys(t)) if (k !== 'kcal') t[k] = round1(t[k]);
+  return t;
+}
+
+class DietEngine {
+  constructor(saved = {}, now = () => Date.now()) {
+    this.now = now;
+    this.data = {
+      version: 1,
+      profile: { ...DEF_PROFILE },
+      settings: { ...DEF_SETTINGS },
+      weights: [],
+      meals: [],
+      water: [],
+      sentKeys: [],
+      ...saved
+    };
+    this.data.profile = { ...DEF_PROFILE, ...(saved.profile || {}) };
+    this.data.settings = { ...DEF_SETTINGS, ...(saved.settings || {}) };
+    if (!Array.isArray(this.data.weights)) this.data.weights = [];
+    if (!Array.isArray(this.data.meals)) this.data.meals = [];
+    if (!Array.isArray(this.data.water)) this.data.water = [];
+    if (!Array.isArray(this.data.sentKeys)) this.data.sentKeys = [];
+  }
+
+  /* ---------------- 档案与目标 ---------------- */
+
+  age() {
+    const y = Number(this.data.profile.birthYear) || 2000;
+    return Math.max(1, new Date(this.now()).getFullYear() - y);
+  }
+
+  bmi() {
+    const p = this.data.profile;
+    const h = Number(p.heightCm) / 100;
+    if (!h) return 0;
+    return round1(Number(p.weightKg) / (h * h));
+  }
+
+  /* Mifflin-St Jeor + 活动系数，带安全阀 */
+  targets() {
+    const p = this.data.profile;
+    const male = p.sex !== 'female';
+    const w = clamp(Number(p.weightKg) || 70, 30, 250);
+    const h = clamp(Number(p.heightCm) || 175, 120, 230);
+    const age = clamp(this.age(), 10, 100);
+    const bmr = Math.round(10 * w + 6.25 * h - 5 * age + (male ? 5 : -161));
+
+    const act = ACTIVITY.includes(Number(p.activity)) ? Number(p.activity) : 1.375;
+    const tdee = Math.round(bmr * act);
+
+    const warnings = [];
+    let deficit = clamp(Math.round(Number(p.deficit) || 0), 0, 750);
+    if (Number(p.deficit) > 750) warnings.push('缺口最多 750，已经按 750 算');
+
+    const bmi = this.bmi();
+    if (age < 18) {
+      deficit = 0;
+      warnings.push('未成年人不设热量缺口，按维持量给');
+    }
+    if (bmi && bmi < 18.5) {
+      deficit = 0;
+      warnings.push('BMI 偏低，先按维持体重吃，不建议继续减');
+    }
+
+    const floor = male ? 1500 : 1200;
+    let kcal = tdee - deficit;
+    if (kcal < floor) {
+      kcal = floor;
+      if (deficit > 0) warnings.push(`热量不能低于 ${floor}，缺口已自动收窄`);
+    }
+    kcal = Math.round(kcal);
+
+    // 蛋白按缺口大小取 1.2~1.6：吃得越少，蛋白越要给足
+    const proteinPerKg = deficit >= 400 ? 1.6 : deficit >= 200 ? 1.4 : 1.2;
+    const protein = Math.round(w * proteinPerKg);
+    const fatMin = Math.round(w * 0.6);
+    const fat = Math.max(fatMin, Math.round((kcal * 0.25) / 9));
+    const carb = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
+
+    return {
+      bmr,
+      tdee,
+      kcal,
+      deficit: Math.max(0, tdee - kcal),
+      protein,
+      fat,
+      fatMin,
+      carb,
+      fiber: 28,
+      ca: 800,
+      fe: male ? 12 : 18,
+      zn: male ? 12.5 : 7.5,
+      va: male ? 800 : 700,
+      vc: 100,
+      k: 2000,
+      veg: 300,
+      fruit: 250,
+      dairy: 300,
+      water: male ? 1700 : 1500,
+      variety: 12,
+      bmi,
+      male,
+      warnings
+    };
+  }
+
+  /* ---------------- 记录 ---------------- */
+
+  _normalizeItems(items) {
+    const out = [];
+    for (const raw of items || []) {
+      if (!raw) continue;
+      const name = String(raw.name || raw.food || '').trim();
+      if (!name && !raw.foodId) continue;
+      const grams = Number(raw.grams) || 0;
+      if (!(grams > 0)) continue;
+      out.push(nutrientOf(name, grams, raw));
+    }
+    return out;
+  }
+
+  addMeal({ slot, date, at, source, hint, photo, items, note } = {}) {
+    const list = this._normalizeItems(items);
+    if (!list.length) throw Error('没有识别出任何食物，换个说法或补一句份量');
+    const ts = Number(at) || this.now();
+    const meal = {
+      id: 'm' + ts.toString(36) + Math.random().toString(36).slice(2, 5),
+      date: date || dayKey(ts),
+      at: ts,
+      slot: SLOTS.includes(slot) ? slot : 'lunch',
+      source: source || 'text',
+      hint: String(hint || '').slice(0, 120),
+      photo: photo || null,
+      items: list,
+      totals: sumItems(list),
+      note: String(note || '').slice(0, 60)
+    };
+    this.data.meals.push(meal);
+    this.data.meals.sort((a, b) => a.at - b.at);
+    this.data.meals = this.data.meals.slice(-2000);
+    return meal;
+  }
+
+  updateItem({ mealId, index, grams, name } = {}) {
+    const meal = this.data.meals.find((m) => m.id === mealId);
+    if (!meal) throw Error('这顿记录找不到了');
+    const i = Number(index);
+    const it = meal.items[i];
+    if (!it) throw Error('这条食物找不到了');
+    const g = Number(grams);
+    if (!(g > 0)) throw Error('份量要大于 0');
+    const next = nutrientOf(name || it.name, g, { foodId: it.foodId, food: null, ...it });
+    meal.items[i] = next;
+    meal.totals = sumItems(meal.items);
+    return meal;
+  }
+
+  addItem({ mealId, name, grams } = {}) {
+    const meal = this.data.meals.find((m) => m.id === mealId);
+    if (!meal) throw Error('这顿记录找不到了');
+    const it = nutrientOf(String(name || '').trim() || '烹调油', Number(grams) || 10);
+    meal.items.push(it);
+    meal.totals = sumItems(meal.items);
+    return meal;
+  }
+
+  deleteItem({ mealId, index } = {}) {
+    const meal = this.data.meals.find((m) => m.id === mealId);
+    if (!meal) return null;
+    meal.items.splice(Number(index), 1);
+    if (!meal.items.length) {
+      this.data.meals = this.data.meals.filter((m) => m.id !== mealId);
+      return null;
+    }
+    meal.totals = sumItems(meal.items);
+    return meal;
+  }
+
+  deleteMeal({ id } = {}) {
+    this.data.meals = this.data.meals.filter((m) => m.id !== id);
+    return true;
+  }
+
+  addWater({ ml, date } = {}) {
+    const n = Math.round(Number(ml) || 0);
+    if (!(n > 0)) throw Error('要加多少毫升？');
+    this.data.water.push({ date: date || dayKey(this.now()), at: this.now(), ml: clamp(n, 1, 5000) });
+    this.data.water = this.data.water.slice(-3000);
+    return this.summary(date);
+  }
+
+  resetWater({ date } = {}) {
+    const key = date || dayKey(this.now());
+    this.data.water = this.data.water.filter((w) => w.date !== key);
+    return this.summary(key);
+  }
+
+  addWeight({ kg, date } = {}) {
+    const n = clamp(Number(kg), 25, 300);
+    if (!Number.isFinite(n)) throw Error('体重填个数字');
+    const key = date || dayKey(this.now());
+    this.data.weights = this.data.weights.filter((w) => w.date !== key);
+    this.data.weights.push({ date: key, kg: round1(n) });
+    this.data.weights.sort((a, b) => (a.date < b.date ? -1 : 1));
+    this.data.profile.weightKg = round1(n);
+    return this.data.weights;
+  }
+
+  /* ---------------- 汇总 ---------------- */
+
+  mealsOf(date) {
+    return this.data.meals.filter((m) => m.date === date);
+  }
+
+  summary(date) {
+    const key = date || dayKey(this.now());
+    const meals = this.mealsOf(key);
+    const t = this.targets();
+
+    const intake = sumItems(meals.flatMap((m) => m.items));
+    const water = this.data.water.filter((w) => w.date === key).reduce((n, w) => n + w.ml, 0);
+
+    // 分类克数（蔬菜/水果/奶）——照片和文字都靠食物库的 grp
+    let veg = 0;
+    let fruit = 0;
+    let dairy = 0;
+    const ids = new Set();
+    for (const m of meals) {
+      for (const it of m.items) {
+        if (it.grp === '蔬菜') veg += it.grams;
+        else if (it.grp === '菜') veg += Number(it.vg) || 0;
+        else if (it.grp === '水果') fruit += it.grams;
+        else if (it.grp === '奶') dairy += it.grams;
+        if (it.foodId) ids.add(it.foodId);
+        else ids.add(it.name);
+      }
+    }
+
+    t.veg = 300;
+    t.fruit = 250;
+    const rows = {};
+    const addRow = (k, value, target, meta) => {
+      const pct = target > 0 ? value / target : 0;
+      rows[k] = {
+        key: k,
+        label: meta.label,
+        unit: meta.unit,
+        value: round1(value),
+        target,
+        pct: round1(pct),
+        level: pct >= 0.9 ? 'ok' : pct >= 0.7 ? 'low' : pct >= 0.5 ? 'short' : 'bad'
+      };
+    };
+
+    addRow('protein', intake.protein, t.protein, NUTRIENT_META.protein);
+    addRow('fiber', intake.fiber, t.fiber, NUTRIENT_META.fiber);
+    addRow('veg', veg, t.veg, NUTRIENT_META.veg);
+    addRow('fruit', fruit, t.fruit, NUTRIENT_META.fruit);
+    addRow('dairy', dairy, t.dairy, NUTRIENT_META.dairy);
+    addRow('water', water, t.water, NUTRIENT_META.water);
+    for (const m of MICRO) addRow(m.key, intake[m.key], t[m.key], { label: m.label, unit: m.unit });
+    // 微量里锌不参与评分，但照样显示
+    rows.fat = { key: 'fat', label: '脂肪', unit: 'g', value: intake.fat, target: t.fat, pct: round1(intake.fat / t.fat), level: intake.fat / t.fat >= 0.9 ? 'ok' : 'low' };
+
+    const pctOf = (k) => rows[k].pct;
+    const microKeys = MICRO.map((m) => m.key);
+    const microHit = microKeys.filter((k) => pctOf(k) >= 0.9).length;
+    const variety = ids.size;
+
+    // 分数：蛋白 25 / 蔬果 20 / 微量 25 / 纤维 15 / 多样性 15
+    const producePct = clamp((veg + fruit) / (t.veg + t.fruit), 0, 1);
+    const score = Math.round(
+      Math.min(1, pctOf('protein')) * 25 +
+        Math.min(1, producePct) * 20 +
+        (microHit / microKeys.length) * 25 +
+        Math.min(1, pctOf('fiber')) * 15 +
+        Math.min(1, variety / t.variety) * 15
+    );
+
+    // 空热量：热量吃够 85% 的前提下，再命中任一条
+    const energyOk = intake.kcal >= t.kcal * 0.85;
+    const emptyHits = [];
+    if (pctOf('protein') < 0.8) emptyHits.push('protein');
+    if (pctOf('fiber') < 0.7) emptyHits.push('fiber');
+    if (producePct < 0.6) emptyHits.push('produce');
+    if (microKeys.filter((k) => pctOf(k) < 0.5).length >= 2) emptyHits.push('micro');
+    const emptyCalorie = energyOk && emptyHits.length > 0;
+
+    const missing = ['protein', 'fiber', 'veg', 'fruit', 'ca', 'fe', 'vc', 'k']
+      .filter((k) => rows[k] && rows[k].pct < 0.9)
+      .sort((a, b) => rows[a].pct - rows[b].pct)
+      .slice(0, 2);
+
+    const fatPctEnergy = intake.kcal > 0 ? (intake.fat * 9) / intake.kcal : 0;
+
+    return {
+      date: key,
+      energy: {
+        intake: intake.kcal,
+        target: t.kcal,
+        delta: t.kcal - intake.kcal,
+        pct: round1(intake.kcal / t.kcal),
+        status: intake.kcal >= t.kcal ? 'over' : intake.kcal >= t.kcal * 0.85 ? 'ok' : 'under'
+      },
+      nutrition: {
+        score,
+        emptyCalorie,
+        emptyHits,
+        rows,
+        missing,
+        microHit,
+        microTotal: microKeys.length,
+        variety,
+        veg: Math.round(veg),
+        fruit: Math.round(fruit),
+        water,
+        fatPctEnergy: round1(fatPctEnergy)
+      },
+      totals: intake,
+      meals,
+      target: t
+    };
+  }
+
+  /* 近 N 天的简报，周报用 */
+  range(days = 7) {
+    const out = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(this.now());
+      d.setDate(d.getDate() - i);
+      const key = dayKey(d.getTime());
+      const s = this.summary(key);
+      out.push({ date: key, intake: s.energy.intake, target: s.energy.target, score: s.nutrition.score, water: s.nutrition.water });
+    }
+    return out;
+  }
+
+  /* 体重趋势 + 反推 TDEE（数据够 10 天且体重有变化才给） */
+  trend() {
+    const ws = this.data.weights.slice(-60);
+    if (ws.length < 2) return { days: ws.length, deltaKg: 0, advice: '' };
+    const first = ws[0];
+    const last = ws[ws.length - 1];
+    const days = Math.max(1, Math.round((new Date(last.date) - new Date(first.date)) / 86400000));
+    const deltaKg = round1(last.kg - first.kg);
+    let advice = '';
+    if (days >= 10) {
+      const recent = this.range(Math.min(14, days));
+      const avgIntake = Math.round(recent.reduce((n, r) => n + r.intake, 0) / (recent.length || 1));
+      const implied = Math.round(avgIntake + (-deltaKg * 7700) / days);
+      const t = this.targets();
+      if (Math.abs(implied - t.tdee) > 200) {
+        advice = `按这 ${days} 天的数据反推，你的实际消耗约 ${implied} kcal，公式算的是 ${t.tdee}。以实际为准更稳。`;
+      }
+    }
+    return { days, deltaKg, first: first.kg, last: last.kg, advice };
+  }
+
+  get() {
+    return {
+      date: dayKey(this.now()),
+      profile: this.data.profile,
+      settings: this.data.settings,
+      targets: this.targets(),
+      summary: this.summary(),
+      weights: this.data.weights.slice(-30),
+      trend: this.trend()
+    };
+  }
+
+  command(action, arg = {}) {
+    switch (action) {
+      case 'profile': {
+        const p = { ...this.data.profile };
+        for (const k of ['sex', 'allergies']) if (arg[k] !== undefined) p[k] = String(arg[k]).slice(0, 60);
+        for (const k of ['birthYear', 'heightCm', 'weightKg', 'targetWeightKg', 'activity', 'deficit']) {
+          if (arg[k] === undefined) continue;
+          const n = Number(arg[k]);
+          if (!Number.isFinite(n)) throw Error('请填写有效数字');
+          p[k] = n;
+        }
+        if (p.sex !== 'female') p.sex = 'male';
+        p.heightCm = clamp(p.heightCm, 120, 230);
+        p.weightKg = clamp(p.weightKg, 30, 250);
+        p.targetWeightKg = clamp(p.targetWeightKg, 30, 250);
+        p.birthYear = clamp(Math.round(p.birthYear), 1920, new Date(this.now()).getFullYear() - 6);
+        p.activity = ACTIVITY.includes(Number(p.activity)) ? Number(p.activity) : 1.375;
+        p.deficit = clamp(Math.round(p.deficit), 0, 750);
+        this.data.profile = p;
+        break;
+      }
+      case 'settings':
+        for (const k of Object.keys(DEF_SETTINGS)) {
+          if (arg[k] === undefined) continue;
+          if (typeof DEF_SETTINGS[k] === 'boolean') this.data.settings[k] = !!arg[k];
+          else this.data.settings[k] = arg[k];
+        }
+        break;
+      case 'addMeal':
+        this.addMeal(arg);
+        break;
+      case 'updateItem':
+        this.updateItem(arg);
+        break;
+      case 'addItem':
+        this.addItem(arg);
+        break;
+      case 'deleteItem':
+        this.deleteItem(arg);
+        break;
+      case 'deleteMeal':
+        this.deleteMeal(arg);
+        break;
+      case 'water':
+        this.addWater(arg);
+        break;
+      case 'weight':
+        this.addWeight(arg);
+        break;
+      case 'get':
+        break;
+      default:
+        throw Error('未知操作');
+    }
+    return this.get();
+  }
+
+  snapshot() {
+    return JSON.parse(JSON.stringify(this.data));
+  }
+}
+
+module.exports = { DietEngine, DEF_PROFILE, DEF_SETTINGS, SLOTS, SLOT_CN, SLOT_ICON, NUTRIENT_META, MICRO, dayKey, nutrientOf, sumItems };

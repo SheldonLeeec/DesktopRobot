@@ -46,7 +46,12 @@ app.whenReady().then(async () => {
       scale: document.getElementById('petScale').value,
       shot: document.getElementById('swShot').classList.contains('on'),
       vm: document.getElementById('visionModel').value,
-      h: document.getElementById('swAuto').getAttribute('aria-checked')
+      h: document.getElementById('swAuto').getAttribute('aria-checked'),
+      dSex: document.getElementById('dSex').value,
+      dWeight: document.getElementById('dWeight').value,
+      dActivity: document.getElementById('dActivity').value,
+      dTarget: document.getElementById('dTarget').textContent,
+      dWater: document.getElementById('swDWater').classList.contains('on')
     })`);
     assert.equal(st.auto, true, '默认自动填入应开着');
     assert.equal(st.page, false, '默认自动翻页应关着');
@@ -57,6 +62,11 @@ app.whenReady().then(async () => {
     assert.equal(st.shot, false, '截图答题默认关着');
     assert.equal(st.vm, '', '视觉模型默认为空');
     assert.equal(st.h, 'true');
+    assert.equal(st.dSex, 'male', '饮食档案默认男');
+    assert.equal(st.dWeight, '70');
+    assert.equal(st.dActivity, '1.375');
+    assert.equal(st.dTarget, '1795', '每日目标要按档案算出来');
+    assert.equal(st.dWater, true, '喝水提醒默认开');
     results.push('initial switches');
 
     // 2. 开自动翻页 → 自动填入必须跟着开
@@ -86,6 +96,9 @@ app.whenReady().then(async () => {
       document.getElementById('visionModel').value = 'gpt-4o-mini';
       document.getElementById('visionBaseUrl').value = 'https://api.openai.com/v1';
       document.getElementById('visionApiKey').value = 'sk-vis';
+      document.getElementById('dWeight').value = '68';
+      document.getElementById('dDeficit').value = '300';
+      document.getElementById('swDWater').click();
       document.getElementById('swAutoPage').click();
       document.getElementById('save').click();
     `);
@@ -105,6 +118,16 @@ app.whenReady().then(async () => {
     assert.equal(saved.visionBaseUrl, 'https://api.openai.com/v1');
     assert.equal(saved.visionApiKey, 'sk-vis');
     results.push('save payload');
+
+    const dietSaved = await read(`window.__dietSaved`);
+    const prof = dietSaved.find((x) => x[0] === 'profile');
+    const dset = dietSaved.find((x) => x[0] === 'settings');
+    assert.ok(prof, '饮食档案要一起保存');
+    assert.equal(prof[1].weightKg, 68);
+    assert.equal(prof[1].deficit, 300);
+    assert.ok(dset, '饮食提醒开关要一起保存');
+    assert.equal(dset[1].remindWater, false, '关掉的喝水提醒要传下去');
+    results.push('diet profile payload');
 
     await pause(500);
     const closed = await read(`window.__closed`);

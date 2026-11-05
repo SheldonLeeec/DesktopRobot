@@ -18,10 +18,26 @@ const cfg = {
 
 window.__saved = null;
 window.__closed = 0;
+window.__dietSaved = [];
+
+const diet = {
+  profile: { sex: 'male', birthYear: 2000, heightCm: 175, weightKg: 70, targetWeightKg: 65, activity: 1.375, deficit: 500, allergies: '' },
+  settings: { remindWater: true, remindFruit: true, remindVeg: true, remindProtein: true, remindLog: true, quietFrom: '22:30', quietTo: '07:30' }
+};
 
 window.petAPI = {
   getConfig: async () => Object.assign({}, cfg),
   bridgeStatus: async () => ({ connected: false, page: null }),
+  dietCommand: async (action, arg) => {
+    if (action === 'profile') {
+      Object.assign(diet.profile, arg || {});
+      window.__dietSaved.push(['profile', Object.assign({}, arg)]);
+    } else if (action === 'settings') {
+      Object.assign(diet.settings, arg || {});
+      window.__dietSaved.push(['settings', Object.assign({}, arg)]);
+    }
+    return { profile: diet.profile, settings: diet.settings, targets: { kcal: 1795, warnings: [] }, weights: [], trend: {} };
+  },
   saveConfig: async (next) => {
     window.__saved = next;
     return { ok: true, hotkey: { ok: true, accel: next.answerHotkey }, pushed: true };
