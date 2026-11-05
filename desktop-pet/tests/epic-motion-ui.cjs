@@ -58,11 +58,11 @@ app.whenReady().then(async () => {
     const botScreen = async () => run(pet, `(()=>{const r=__QC.mascot.getEl().getBoundingClientRect();return r.top;})()`);
 
     const ids = await run(pet, 'Object.keys(__QC.motion.actions)');
-    assert.equal(ids.length, 29);
+    assert.equal(ids.length, 34);
     const epics = await run(pet, `Object.entries(__QC.motion.actions).filter(([k,a])=>a.tier==='epic').map(([k,a])=>[k,a.ms])`);
-    assert.equal(epics.length, 7);
+    assert.equal(epics.length, 12);
     for (const [id, ms] of epics) assert.ok(ms >= 6000 && ms <= 9000, id + ' duration ' + ms);
-    checks.push('29 actions, 7 epics between 6 and 9 seconds');
+    checks.push('34 actions, 12 epics between 6 and 9 seconds');
 
     const top0 = await botScreen();
     assert.equal(await run(pet, `__QC.motion.perform('rocket',{quiet:true})`), true);

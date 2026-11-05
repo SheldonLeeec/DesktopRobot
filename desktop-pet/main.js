@@ -417,12 +417,18 @@ function menuTemplate(forTray) {
       { label: '随便来一个', click: () => send({ type: 'perform' }) },
       { type: 'separator' },
       { label: '🚀  火箭升空（飞出屏幕）', click: () => send({ type: 'perform', id: 'rocket' }) },
-      { label: '🌧  暴雨', click: () => send({ type: 'perform', id: 'rain' }) },
-      { label: '⛏  地底探险', click: () => send({ type: 'perform', id: 'dig' }) },
+      { label: '🌧  暴雨', click: () => send({ type: 'perform', id: 'storm' }) },
+      { label: '⛏  地底探险', click: () => send({ type: 'perform', id: 'mine' }) },
       { label: '🌠  流星许愿', click: () => send({ type: 'perform', id: 'meteor' }) },
       { label: '🌊  深海下潜', click: () => send({ type: 'perform', id: 'deepsea' }) },
       { label: '🌌  极光雪原', click: () => send({ type: 'perform', id: 'aurora' }) },
-      { label: '🎆  烟花庆典', click: () => send({ type: 'perform', id: 'fireworks' }) }
+      { label: '🎆  烟花庆典', click: () => send({ type: 'perform', id: 'fireworks' }) },
+      { type: 'separator' },
+      { label: '🌈  雨后彩虹', click: () => send({ type: 'perform', id: 'rainbow' }) },
+      { label: '✈️  纸飞机', click: () => send({ type: 'perform', id: 'paperplane' }) },
+      { label: '🎂  生日蛋糕', click: () => send({ type: 'perform', id: 'birthday' }) },
+      { label: '☕  热可可', click: () => send({ type: 'perform', id: 'cocoa' }) },
+      { label: '🌸  樱花飘落', click: () => send({ type: 'perform', id: 'sakura' }) }
     ] },
     { label: '🎨  衣橱与换装', click: () => send({ type: 'wardrobe' }) },
     { label: '⌖  找回桌宠（移到右下角）', click: recenter }

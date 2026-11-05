@@ -172,13 +172,165 @@
     })
   };
 
-  Q.motion.define({ rocket, storm, mine, meteor, deepsea, aurora, fireworks }, `
+  /* ---------------- 雨后彩虹 ---------------- */
+  const rainbowArc = (() => {
+    const cols = ['#ff9d8a', '#ffbe79', '#ffe08a', '#a9e5a0', '#8fd8e8', '#9fb8f0', '#c8a8e8'];
+    return rep(7, (i) => {
+      const r = 88 - i * 5;
+      return `<path d="M${95 - r} 104A${r} ${r} 0 0 1 ${95 + r} 104" fill="none" stroke="${cols[i]}" stroke-width="5.4" stroke-linecap="round" opacity=".92"/>`;
+    });
+  })();
+
+  const rainbow = {
+    name: '雨后彩虹', tier: 'epic', ms: 6500, fallback: 'light',
+    pose: 'gaze', expression: 'wonder', effect: 'stars',
+    line: '雨停了，抬头看。', sayMs: 1100,
+    stage: { mode: 'max' },
+    scene: () => ({
+      back:
+        '<span class="sky"></span>' +
+        '<span class="sun"></span>' +
+        '<span class="clouds">' + rep(4, (i) =>
+          `<i class="c${i}" style="--i:${i};--x:${[7, 31, 57, 79][i]}%;--y:${[7, -1, 11, 3][i]}%;--s:${[1.15, .85, 1.3, .95][i]};--d:${i * 150}ms"></i>`) + '</span>' +
+        '<span class="drizzle">' + rep(4, (i) =>
+          `<i style="--x:${seed(i, 84, 3) + 6}%;--d:${i * 140}ms"></i>`) + '</span>' +
+        '<span class="bow">' + svg(rainbowArc, '0 0 190 108') + '</span>' +
+        '<span class="puddle"></span>',
+      front:
+        '<span class="glints">' + rep(5, (i) =>
+          `<i style="--x:${[26, 42, 55, 68, 82][i]}%;--y:${[56, 34, 24, 34, 56][i]}%;--d:${3400 + i * 110}ms;--s:${2 + (i % 3)}px"></i>`) + '</span>' +
+        '<span class="drips">' + rep(3, (i) =>
+          `<i style="--x:${[20, 54, 76][i]}%;--d:${260 + i * 380}ms"></i>`) + '</span>'
+    })
+  };
+
+  /* ---------------- 纸飞机 ---------------- */
+  const paperplane = {
+    name: '纸飞机', tier: 'epic', ms: 6000, fallback: 'scout',
+    pose: 'throw', expression: 'happy', effect: 'stars',
+    line: '折好了——飞吧！', sayMs: 900,
+    stage: { mode: 'fit', want: 240 },
+    scene: () => ({
+      back:
+        '<span class="sky"></span>' +
+        '<span class="clouds">' + rep(2, (i) =>
+          `<i style="--x:${[16, 73][i]}%;--y:${[24, 15][i]}%;--s:${[1, .72][i]}"></i>`) + '</span>' +
+        '<span class="breeze">' + rep(3, (i) =>
+          `<i style="--i:${i};--y:${[32, 50, 66][i]}%"></i>`) + '</span>' +
+        '<span class="swirls"><i class="w0"></i><i class="w1"></i></span>' +
+        '<span class="puffs">' + rep(6, (i) =>
+          `<i style="--x:${[50, 61, 68, 60, 48, 41][i]}%;--y:${[64, 48, 30, 17, 27, 42][i]}%;--d:${1000 + i * 260}ms"></i>`) + '</span>' +
+        '<span class="birds">' + rep(3, (i) =>
+          `<i style="--i:${i};--y:${[26, 35, 45][i]}%"></i>`) + '</span>' +
+        '<span class="hill"></span>',
+      front:
+        '<span class="plane">' + svg('<path d="M2 12 30 2 18 22 13 15Z" fill="#f7fbff" stroke="#b9cfe6" stroke-width="1"/><path d="M30 2 13 15 12 24 17 20Z" fill="#dfeaf7"/><path d="M30 2 13 15" stroke="#9fbad6" stroke-width=".8"/>', '0 0 32 26') + '</span>' +
+        '<span class="specks">' + rep(4, (i) =>
+          `<i style="--x:${[36, 64, 72, 44][i]}%;--y:${[50, 26, 54, 70][i]}%;--d:${1500 + i * 520}ms"></i>`) + '</span>'
+    })
+  };
+
+  /* ---------------- 生日蛋糕 ---------------- */
+  const CAKE = '<ellipse cx="48" cy="80" rx="40" ry="6" fill="#c08fb0" opacity=".45"/>' +
+    '<path d="M14 78V48q0-6 6-6h56q6 0 6 6v30Z" fill="#eec2a4"/>' +
+    '<path d="M14 52q6 5 12 0 6-5 12 0 6 5 12 0 6-5 12 0 6 5 12 0 6-5 12 0v-6q0-6-6-6H20q-6 0-6 6Z" fill="#fff6ec"/>' +
+    '<path d="M24 46V26q0-5 5-5h38q5 0 5 5v20Z" fill="#e8a98f"/>' +
+    '<path d="M24 28q5 5 10 0 5-5 10 0 5 5 10 0 5-5 10 0 5 5 10 0v-4q0-5-5-5H29q-5 0-5 5Z" fill="#ffe6d6"/>' +
+    '<g fill="#e58fa2"><circle cx="30" cy="62" r="1.6"/><circle cx="48" cy="68" r="1.6"/><circle cx="66" cy="60" r="1.6"/><circle cx="40" cy="58" r="1.3"/><circle cx="58" cy="64" r="1.3"/></g>' +
+    '<g fill="#a9dcc4"><circle cx="38" cy="70" r="1.4"/><circle cx="56" cy="58" r="1.4"/><circle cx="72" cy="68" r="1.2"/></g>' +
+    '<g fill="#ffd98a"><rect x="34" y="12" width="4" height="14" rx="1.6"/><rect x="46" y="9" width="4" height="17" rx="1.6"/><rect x="58" y="13" width="4" height="13" rx="1.6"/></g>' +
+    '<g stroke="#7b5a4e" stroke-width="1"><path d="M36 12v-3M48 9V6M60 13v-3"/></g>';
+
+  const birthday = {
+    name: '生日蛋糕', tier: 'epic', ms: 7500, fallback: 'sweet',
+    pose: 'blow', expression: 'happy', effect: 'glint',
+    line: '今天也值得庆祝一下。', sayMs: 1100,
+    stage: { mode: 'fit', want: 210 },
+    scene: () => ({
+      back:
+        '<span class="warm"></span>' +
+        '<span class="table"></span>',
+      front:
+        '<span class="cake">' + svg(CAKE, '0 0 96 86') + '</span>' +
+        '<span class="flames"><i class="f0"></i><i class="f1"></i><i class="f2"></i></span>' +
+        '<span class="smoke">' + rep(3, (i) => `<i class="m${i}"></i>`) + '</span>' +
+        '<span class="confetti">' + rep(12, (i) =>
+          `<i style="--a:${i * 30}deg;--r:${26 + (i % 4) * 10}px;--s:${2 + (i % 3)}px;--d:${(i % 4) * 90}ms"></i>`) + '</span>' +
+        '<span class="sparks">' + rep(4, (i) =>
+          `<i style="--x:${[27, 41, 60, 74][i]}%;--y:${[58, 40, 38, 56][i]}%;--d:${2800 + i * 760}ms"></i>`) + '</span>'
+    })
+  };
+
+  /* ---------------- 热可可 ---------------- */
+  const CUP = '<ellipse cx="27" cy="42" rx="24" ry="4" fill="#4a2f2255"/>' +
+    '<path d="M6 14h36v14a18 18 0 0 1-36 0Z" fill="#f4e3cf"/>' +
+    '<path d="M6 14h36v5H6Z" fill="#fff8ef"/>' +
+    '<path d="M42 18h6a7 7 0 0 1 0 14h-6" fill="none" stroke="#f4e3cf" stroke-width="4"/>' +
+    '<ellipse cx="24" cy="15" rx="16" ry="4" fill="#7a4a33"/>' +
+    '<g fill="#fff6ea"><rect x="15" y="12" width="6" height="4" rx="1.4"/><rect x="25" y="14" width="5" height="3.4" rx="1.2"/></g>' +
+    '<path d="M14 26h20" stroke="#e8d2bb" stroke-width="2" stroke-linecap="round"/>';
+
+  const cocoa = {
+    name: '热可可', tier: 'epic', ms: 7000, fallback: 'read',
+    pose: 'sip', expression: 'smile', effect: 'fireflies',
+    line: '先喝口热的，再继续。', sayMs: 1100,
+    stage: { mode: 'fit', want: 190 },
+    scene: () => ({
+      back:
+        '<span class="warm"></span>' +
+        '<span class="lamp"></span>' +
+        '<span class="table"></span>',
+      front:
+        '<span class="cup">' + svg(CUP, '0 0 54 46') + '</span>' +
+        '<span class="steam">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '<span class="hearts">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>'
+    })
+  };
+
+  /* ---------------- 樱花飘落 ---------------- */
+  const blossom = (x, y) => rep(5, (k) => {
+    const a = k * Math.PI * 2 / 5;
+    return `<circle cx="${(x + Math.cos(a) * 4.4).toFixed(1)}" cy="${(y + Math.sin(a) * 4.4).toFixed(1)}" r="3.4" fill="#ffd7e4"/>`;
+  }) + `<circle cx="${x}" cy="${y}" r="1.8" fill="#ffb6cb"/>`;
+
+  const BRANCH = '<path d="M-4 6C18 10 34 22 58 24S96 18 122 30" fill="none" stroke="#c79c86" stroke-width="5" stroke-linecap="round"/>' +
+    '<path d="M30 16C34 32 44 40 60 46M78 22C82 36 92 42 106 46" fill="none" stroke="#c79c86" stroke-width="3" stroke-linecap="round"/>' +
+    blossom(28, 16) + blossom(58, 24) + blossom(98, 32) + blossom(46, 46);
+
+  const sakura = {
+    name: '樱花飘落', tier: 'epic', ms: 7500, fallback: 'bloom',
+    pose: 'catch', expression: 'smile', effect: 'petals',
+    line: '春天落在手心里了。', sayMs: 1100,
+    stage: { mode: 'max' },
+    scene: () => ({
+      back:
+        '<span class="sky"></span>' +
+        '<span class="hill"></span>' +
+        '<span class="branch">' + svg(BRANCH, '0 0 120 100') + '</span>' +
+        '<span class="petals">' + rep(20, (i) =>
+          `<i style="--x:${(i * 53) % 90 + 5}%;--s:${5 + (i % 3)}px;--d:${i * 430}ms;--dur:${5.2 + (i % 4) * .7}s"></i>`) + '</span>',
+      front:
+        '<span class="near">' + rep(7, (i) =>
+          `<i style="--x:${(i * 41) % 88 + 8}%;--s:${7 + (i % 2) * 2}px;--d:${900 + i * 1100}ms;--dur:${6 + (i % 3)}s"></i>`) + '</span>' +
+        '<span class="ground-petals">' + rep(4, (i) =>
+          `<i style="--x:${[26, 40, 62, 78][i]}%;--s:${4 + (i % 2)}px"></i>`) + '</span>' +
+        '<span class="one">' + svg('<path d="M7 1C11 4 11 9 7 13 3 9 3 4 7 1Z" fill="#ffc6d9"/><path d="M7 3v8" stroke="#ff9fbb" stroke-width=".7"/>', '0 0 14 14') + '</span>' +
+        '<span class="puff">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
+        '<span class="specks">' + rep(3, (i) =>
+          `<i style="--x:${[30, 62, 76][i]}%;--y:${[38, 28, 52][i]}%;--d:${2400 + i * 900}ms"></i>`) + '</span>'
+    })
+  };
+
+  Q.motion.define({ rocket, storm, mine, meteor, deepsea, aurora, fireworks, rainbow, paperplane, birthday, cocoa, sakura }, `
     /* All scenes share the robot's ground plane (y=52) and centre (x=25).
        Scene dimensions stay in character units, independent of native window size. */
     .qc-bot[data-tier="epic"]{--scene-w:min(232px,calc(50px + 2 * min(var(--stage-l,90px),var(--stage-r,90px))));--scene-h:min(380px,calc(var(--stage-h,210px) + 52px));--flight:max(12px,calc(var(--scene-h) - 148px));}
     .qc-epic[data-id]{left:calc(25px - var(--scene-w) / 2);top:auto;bottom:-8px;width:var(--scene-w);height:calc(var(--scene-h) + 8px);overflow:hidden;font-size:0;line-height:0;animation:ep-envelope var(--act-ms) linear both;}
     .qc-epic span{position:absolute;}
-    .qc-epic .stars,.qc-epic .clouds,.qc-epic .count,.qc-epic .dust,.qc-epic .rain,.qc-epic .leaves,.qc-epic .crack,.qc-epic .clods,.qc-epic .showers,.qc-epic .bubbles,.qc-epic .beams,.qc-epic .caustics,.qc-epic .fish,.qc-epic .flakes{inset:0;}
+    .qc-epic .stars,.qc-epic .clouds,.qc-epic .count,.qc-epic .dust,.qc-epic .rain,.qc-epic .leaves,.qc-epic .crack,.qc-epic .clods,.qc-epic .showers,.qc-epic .bubbles,.qc-epic .beams,.qc-epic .caustics,.qc-epic .fish,.qc-epic .flakes,
+    .qc-epic .flames,.qc-epic .smoke,.qc-epic .confetti,.qc-epic .sparks,.qc-epic .steam,.qc-epic .hearts,
+    .qc-epic .petals,.qc-epic .near,.qc-epic .ground-petals,.qc-epic .drizzle,.qc-epic .glints,.qc-epic .drips,
+    .qc-epic .breeze,.qc-epic .swirls,.qc-epic .birds,.qc-epic .puffs{inset:0;}
     .qc-bot[data-tier="epic"] .qc-bot-head,.qc-bot[data-tier="epic"] .qc-bot-prop{animation:none;}
     .qc-bot[data-tier="epic"] .qc-bot-body{transition:none;}
     .qc-bot[data-preparing] *, .qc-bot[data-preparing] *::before,.qc-bot[data-preparing] *::after{animation-play-state:paused!important;}
@@ -322,5 +474,284 @@
     @keyframes ep-heart{0%,78%{opacity:0;transform:scale(.4)}86%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.2)}}
     .qc-bot[data-pose="cheer"] .qc-bot-body{animation:ep-cheer var(--act-ms) ease-in-out both;}
     @keyframes ep-cheer{0%,100%{transform:none}16%{transform:scale(1.04,.94)}22%{transform:translateY(-8px) rotate(-5deg)}29%{transform:scale(1.04,.94)}43%{transform:rotate(5deg)}56%{transform:translateY(-5px) rotate(-5deg)}65%{transform:none}84%{transform:translateY(-5px)}91%{transform:scale(1.04,.94)}}
+
+    /* ---- 雨后彩虹：云先散开，太阳露头，弧线从左边长出来 ---- */
+    .qc-epic[data-id="rainbow"] .sky{inset:0;background:
+      radial-gradient(ellipse at 50% 84%,#ffe6ae4d,transparent 58%),
+      radial-gradient(ellipse at 50% 16%,#a8c8f01f,transparent 64%);}
+    .qc-epic[data-id="rainbow"] .sun{left:15%;top:15%;width:20px;height:20px;border-radius:50%;
+      background:radial-gradient(circle,#fff8dd 28%,#ffd98a 60%,#ffbe6b00 74%);
+      box-shadow:0 0 16px 5px #ffd98a4d;animation:ep-rb-sun var(--act-ms) ease-out both;}
+    .qc-epic[data-id="rainbow"] .sun::before{content:"";position:absolute;inset:-9px;border-radius:50%;
+      background:conic-gradient(from 0deg,#ffe3a12b 0 5deg,transparent 5deg 45deg);animation:ep-rb-rays 12s linear infinite;}
+    @keyframes ep-rb-sun{0%{opacity:0;transform:scale(.4)}16%,88%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.15)}}
+    @keyframes ep-rb-rays{to{transform:rotate(360deg)}}
+    .qc-epic[data-id="rainbow"] .clouds i{left:var(--x);top:var(--y);width:46px;height:22px;border-radius:50%;
+      background:#8496b4;filter:blur(2.5px);opacity:0;transform:scale(var(--s));
+      animation:ep-rb-cloud var(--act-ms) ease-in-out var(--d) both;}
+    .qc-epic[data-id="rainbow"] .clouds i::before{content:"";position:absolute;left:9px;top:-8px;width:26px;height:20px;border-radius:50%;background:inherit;}
+    @keyframes ep-rb-cloud{
+      0%{opacity:0;transform:translateY(4px) scale(var(--s))}
+      12%{opacity:.9}
+      38%{opacity:.6;transform:translate(calc((var(--i) - 1.5) * 13px),0) scale(var(--s))}
+      68%{opacity:.2;transform:translate(calc((var(--i) - 1.5) * 30px),-4px) scale(calc(var(--s) * 1.06))}
+      84%,100%{opacity:0;transform:translate(calc((var(--i) - 1.5) * 38px),-6px) scale(calc(var(--s) * 1.06))}}
+    .qc-epic[data-id="rainbow"] .drizzle i{left:var(--x);top:16%;width:1px;height:9px;border-radius:1px;
+      background:linear-gradient(transparent,#c3ddff);opacity:0;animation:ep-rb-drizzle 1.1s linear var(--d) 3 both;}
+    @keyframes ep-rb-drizzle{0%{opacity:0;transform:translateY(-8px)}25%{opacity:.6}100%{opacity:0;transform:translateY(70px)}}
+    .qc-epic[data-id="rainbow"] .bow{left:3%;right:3%;bottom:12px;height:104px;
+      filter:drop-shadow(0 0 6px #ffffff2b);animation:ep-rb-bow var(--act-ms) ease-out both;
+      -webkit-mask-image:linear-gradient(90deg,#000 0 38%,transparent 72%);
+      mask-image:linear-gradient(90deg,#000 0 38%,transparent 72%);
+      -webkit-mask-size:250% 100%;mask-size:250% 100%;
+      -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;}
+    @keyframes ep-rb-bow{
+      0%,22%{opacity:0;-webkit-mask-position:100% 0;mask-position:100% 0;transform:translateY(5px)}
+      28%{opacity:.9}
+      62%,88%{opacity:.95;-webkit-mask-position:0 0;mask-position:0 0;transform:none}
+      100%{opacity:0;-webkit-mask-position:0 0;mask-position:0 0;transform:translateY(-4px)}}
+    .qc-epic[data-id="rainbow"] .puddle{left:16%;right:16%;bottom:4px;height:12px;border-radius:50%;
+      background:radial-gradient(ellipse,#9ed3ef44,#7fb0d02b 46%,transparent 74%);
+      box-shadow:inset 0 0 8px #cfeaff1f;animation:ep-rb-puddle var(--act-ms) ease-in-out both;}
+    @keyframes ep-rb-puddle{0%,16%{opacity:0;transform:scaleX(.6)}42%,92%{opacity:1;transform:scaleX(1)}100%{opacity:0}}
+    .qc-epic[data-id="rainbow"] .glints i{left:var(--x);top:var(--y);width:var(--s);height:var(--s);border-radius:50%;
+      background:#fff7d4;box-shadow:0 0 7px #ffe9a3;opacity:0;animation:ep-rb-glint 1.8s ease-in-out var(--d) infinite;}
+    @keyframes ep-rb-glint{0%,100%{opacity:0;transform:scale(.4)}45%{opacity:.9;transform:scale(1.15)}}
+    .qc-epic[data-id="rainbow"] .drips i{left:var(--x);top:8%;width:1.5px;height:7px;border-radius:2px;
+      background:linear-gradient(transparent,#d7ebff);opacity:0;animation:ep-rb-drip 1.9s linear var(--d) 3;}
+    @keyframes ep-rb-drip{0%{opacity:0;transform:translateY(-8px)}18%{opacity:.7}100%{opacity:0;transform:translateY(130px)}}
+    .qc-bot[data-pose="gaze"] .qc-bot-body{animation:ep-rb-gaze var(--act-ms) ease-in-out both;}
+    @keyframes ep-rb-gaze{0%,100%{transform:none}
+      9%{transform:translateY(2px) scale(1.02,.97)}
+      20%{transform:translateY(-3px) rotate(-5deg)}
+      34%{transform:translateY(-4px) rotate(-2deg)}
+      48%{transform:translateY(-3px) rotate(4deg)}
+      62%{transform:translateY(-4px) rotate(1deg)}
+      74%{transform:translateY(-7px) rotate(-4deg)}
+      80%{transform:translateY(1px) scale(1.05,.93)}
+      86%{transform:translateY(-2px) scale(.98,1.03)}
+      93%{transform:translateY(1px)}}
+
+    /* ---- 纸飞机：折好就扔，绕一圈再落回头顶 ---- */
+    .qc-epic[data-id="paperplane"] .sky{inset:0;background:
+      radial-gradient(ellipse 62% 46% at 50% 34%,#8fb8e08a,transparent 78%),
+      radial-gradient(ellipse at 50% 80%,#cbe4ff4d,transparent 64%);}
+    .qc-epic[data-id="paperplane"] .clouds i{left:var(--x);top:var(--y);width:56px;height:18px;border-radius:50%;
+      background:#ffffff9e;filter:blur(3.5px);transform:scale(var(--s));}
+    .qc-epic[data-id="paperplane"] .clouds i::before{content:"";position:absolute;left:12px;top:-9px;width:28px;height:16px;border-radius:50%;background:inherit;}
+    .qc-epic[data-id="paperplane"] .swirls i{width:104px;height:34px;border-top:1.5px solid #b9d2eab8;
+      border-radius:50%;left:-10%;animation:ep-pp-swirl 7s linear infinite;}
+    .qc-epic[data-id="paperplane"] .swirls .w0{top:38%;transform:rotate(-7deg);}
+    .qc-epic[data-id="paperplane"] .swirls .w1{top:52%;width:78px;animation-delay:-3.4s;transform:rotate(5deg);}
+    @keyframes ep-pp-swirl{0%{opacity:0;translate:-20px 0}18%{opacity:.55}80%{opacity:.4}100%{opacity:0;translate:250px 0}}
+    .qc-epic[data-id="paperplane"] .birds i{left:-12%;top:var(--y);width:18px;height:9px;opacity:0;
+      background:no-repeat center/100% 100% url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 7'%3E%3Cpath d='M1 6q3-5 6 0 3-5 6 0' fill='none' stroke='%2395b4d2' stroke-width='1.2' stroke-linecap='round'/%3E%3C/svg%3E");
+      animation:ep-pp-bird 7s linear calc(var(--i) * 1.6s) infinite;}
+    @keyframes ep-pp-bird{0%{opacity:0;transform:translateX(0)}16%,82%{opacity:.6}100%{opacity:0;transform:translateX(330px)}}
+    .qc-epic[data-id="paperplane"] .breeze i{left:-24%;top:var(--y);width:62%;height:1.5px;
+      background:linear-gradient(90deg,transparent,#b9d2ea99,transparent);
+      animation:ep-pp-breeze 3.8s linear calc(var(--i) * 900ms) infinite;}
+    @keyframes ep-pp-breeze{0%{opacity:0;transform:translateX(-20px)}22%{opacity:.75}100%{opacity:0;transform:translateX(230px)}}
+    .qc-epic[data-id="paperplane"] .hill{left:8%;right:8%;bottom:4px;height:14px;border-radius:50%;
+      background:radial-gradient(ellipse,#8fb0c84d,transparent 72%);}
+    .qc-epic[data-id="paperplane"] .puffs i{left:var(--x);top:var(--y);width:4px;height:4px;border-radius:50%;
+      background:#ffffff;box-shadow:0 0 6px #cfe4ffcc;opacity:0;animation:ep-pp-puff 1.1s ease-out var(--d) both;}
+    @keyframes ep-pp-puff{0%{opacity:0;transform:scale(.4)}20%{opacity:.55}100%{opacity:0;transform:translate(-6px,-8px) scale(1.4)}}
+    .qc-epic[data-id="paperplane"] .plane{left:calc(50% - 21px);bottom:54px;width:42px;height:34px;
+      transform-origin:50% 60%;opacity:0;filter:drop-shadow(0 2px 4px #2c3f5e44);
+      animation:ep-pp-plane var(--act-ms) linear both;}
+    @keyframes ep-pp-plane{
+      0%,7%{opacity:0;transform:translate(0,10px) rotate(-24deg) scale(.35)}
+      11%{opacity:1;transform:translate(2px,4px) rotate(-10deg) scale(.9)}
+      16%{opacity:1;transform:translate(6px,-4px) rotate(16deg) scale(1)}
+      34%{transform:translate(58px,-76px) rotate(26deg)}
+      50%{transform:translate(30px,-96px) rotate(-14deg)}
+      66%{transform:translate(-42px,-72px) rotate(-30deg)}
+      79%{transform:translate(-28px,-26px) rotate(14deg)}
+      88%{transform:translate(-4px,0) rotate(0deg)}
+      92%{opacity:1;transform:translate(-4px,-4px) rotate(-5deg)}
+      97%{opacity:1;transform:translate(-4px,0) rotate(0deg)}
+      100%{opacity:0;transform:translate(-4px,0) rotate(0deg)}}
+    .qc-epic[data-id="paperplane"] .specks i{left:var(--x);top:var(--y);width:2px;height:2px;border-radius:50%;
+      background:#ffffff;box-shadow:0 0 6px #cfe6ff;opacity:0;animation:ep-rb-glint 2.2s ease-in-out var(--d) infinite;}
+    .qc-bot[data-pose="throw"] .qc-bot-body{animation:ep-pp-throw var(--act-ms) ease-in-out both;}
+    @keyframes ep-pp-throw{0%,100%{transform:none}
+      6%{transform:translateY(2px) scale(1.03,.96)}
+      11%{transform:translate(-2px,-1px) rotate(-9deg)}
+      16%{transform:translateY(-2px) rotate(11deg) scale(.98,1.02)}
+      22%{transform:translateY(-1px) rotate(5deg)}
+      36%{transform:rotate(6deg)}
+      52%{transform:translateY(-2px) rotate(-5deg)}
+      68%{transform:rotate(-7deg)}
+      80%{transform:rotate(4deg)}
+      86%{transform:translateY(2px) scale(1.04,.95)}
+      91%{transform:translateY(-3px) scale(.99,1.02)}
+      96%{transform:translateY(1px)}}
+
+    /* ---- 生日蛋糕：蛋糕升起、蜡烛逐支吹灭、彩纸炸开 ---- */
+    .qc-epic[data-id="birthday"] .warm{inset:0;background:radial-gradient(ellipse at 72% 80%,#ffbf7a52,transparent 64%);}
+    .qc-epic[data-id="birthday"] .table{left:5%;right:5%;bottom:5px;height:10px;border-radius:50%;
+      background:radial-gradient(ellipse,#c79a7a44,transparent 74%);}
+    .qc-epic[data-id="birthday"] .cake{left:calc(73% - 38px);bottom:10px;width:76px;height:68px;
+      filter:drop-shadow(0 6px 8px #2a1a2a33);animation:ep-bd-cake var(--act-ms) cubic-bezier(.2,.9,.3,1.2) both;}
+    @keyframes ep-bd-cake{0%,4%{opacity:0;transform:translateY(46px) scale(.9)}
+      14%{opacity:1;transform:translateY(0) scale(1)}
+      20%{transform:translateY(-3px)}
+      26%,92%{opacity:1;transform:none}
+      100%{opacity:0;transform:translateY(-6px) scale(.96)}}
+    .qc-epic[data-id="birthday"] .flames i{width:5px;height:12px;border-radius:50% 50% 42% 42% / 62% 62% 38% 38%;
+      background:radial-gradient(ellipse 70% 78% at 50% 74%,#fffbe4 10%,#ffd06a 44%,#ff8a4f 66%,transparent 74%);
+      filter:drop-shadow(0 0 3px #ffbe6b59);opacity:0;
+      animation:ep-bd-flame var(--act-ms) ease-in-out both;}
+    .qc-epic[data-id="birthday"] .flames .f0{left:calc(73% - 13px);bottom:67px;}
+    .qc-epic[data-id="birthday"] .flames .f1{left:calc(73% - 3px);bottom:70px;animation-delay:.16s;}
+    .qc-epic[data-id="birthday"] .flames .f2{left:calc(73% + 7px);bottom:66px;animation-delay:.32s;}
+    @keyframes ep-bd-flame{
+      0%,8%{opacity:0;transform:translateY(2px) scale(.3)}
+      13%{opacity:1;transform:translateY(0) scale(1)}
+      24%{transform:translateY(-1px) scale(.9,1.12)}
+      30%{transform:translateY(0) scale(1.05,.92)}
+      36%,42%{opacity:1;transform:translateY(0) scale(1)}
+      46%{opacity:.7;transform:scale(.4,1.5)}
+      49%,100%{opacity:0;transform:translateY(-3px) scale(.15)}}
+    .qc-epic[data-id="birthday"] .smoke i{width:3px;height:3px;border-radius:50%;
+      background:radial-gradient(#e8e3ee80,transparent 72%);opacity:0;
+      animation:ep-bd-smoke 2.4s ease-out both;}
+    .qc-epic[data-id="birthday"] .smoke .m0{left:calc(73% - 12px);bottom:68px;animation-delay:3.1s;}
+    .qc-epic[data-id="birthday"] .smoke .m1{left:calc(73% - 2px);bottom:71px;animation-delay:3.26s;}
+    .qc-epic[data-id="birthday"] .smoke .m2{left:calc(73% + 8px);bottom:67px;animation-delay:3.42s;}
+    @keyframes ep-bd-smoke{0%{opacity:0;transform:translateY(0) scale(.6)}
+      22%{opacity:.6}100%{opacity:0;transform:translate(6px,-54px) scale(2.6)}}
+    .qc-epic[data-id="birthday"] .confetti i{left:73%;bottom:56px;width:var(--s);height:calc(var(--s) * 1.6);
+      border-radius:1px;background:#ffd0a8;opacity:0;
+      animation:ep-bd-confetti 1.6s ease-out calc(4400ms + var(--d)) both;}
+    .qc-epic[data-id="birthday"] .confetti i:nth-child(3n){background:#ffb8d4;}
+    .qc-epic[data-id="birthday"] .confetti i:nth-child(3n+1){background:#a9e8d2;}
+    .qc-epic[data-id="birthday"] .confetti i:nth-child(4n){background:#cbb6ff;}
+    @keyframes ep-bd-confetti{
+      0%{opacity:0;transform:rotate(var(--a)) translateY(-4px) scale(.4)}
+      14%{opacity:1}
+      100%{opacity:0;transform:rotate(var(--a)) translateY(calc(-1 * var(--r) * 2.5)) scale(.9)}}
+    .qc-epic[data-id="birthday"] .sparks i{left:var(--x);top:var(--y);width:2px;height:2px;border-radius:50%;
+      background:#ffe9a3;box-shadow:0 0 6px #ffd98a;opacity:0;animation:ep-rb-glint 2.4s ease-in-out var(--d) infinite;}
+    .qc-bot[data-pose="blow"] .qc-bot-body{animation:ep-bd-blow var(--act-ms) ease-in-out both;}
+    @keyframes ep-bd-blow{0%,100%{transform:none}
+      8%{transform:translateY(2px) scale(1.03,.96)}
+      16%{transform:translateY(-1px) scale(.97,1.05)}
+      28%{transform:translateY(1px) rotate(6deg) scale(1.03,.97)}
+      34%{transform:translateY(2px) rotate(8deg)}
+      40%{transform:translateX(-1px) rotate(7deg)}
+      48%{transform:translateY(1px) rotate(5deg)}
+      56%{transform:translateY(-8px) rotate(-4deg) scale(.98,1.04)}
+      62%{transform:translateY(-10px) rotate(3deg)}
+      70%{transform:translateY(2px) scale(1.06,.92)}
+      76%{transform:translateY(-4px) scale(.99,1.02)}
+      84%{transform:translateY(1px)}
+      92%{transform:translateY(-1px) rotate(-2deg)}}
+
+    /* ---- 热可可：杯子推近、热气打圈、喝一口再靠回去 ---- */
+    .qc-epic[data-id="cocoa"] .warm{inset:0;background:
+      radial-gradient(ellipse at 50% 80%,#ffc98a42,transparent 62%),
+      radial-gradient(ellipse at 24% 40%,#ffe3b51f,transparent 60%);}
+    .qc-epic[data-id="cocoa"] .lamp{left:-8%;top:2%;width:78%;height:64%;
+      background:radial-gradient(ellipse 46% 40% at 26% 10%,#ffe2ad4a,transparent 74%);
+      animation:ep-cc-fade var(--act-ms) ease-out both;}
+    @keyframes ep-cc-fade{0%{opacity:0;transform:translateY(-4px)}18%,86%{opacity:1;transform:none}100%{opacity:0}}
+    .qc-epic[data-id="cocoa"] .table{left:4%;right:4%;bottom:5px;height:12px;border-radius:50%;
+      background:radial-gradient(ellipse,#a97e5e4d,transparent 74%);}
+    .qc-epic[data-id="cocoa"] .cup{left:calc(67% - 22px);bottom:8px;width:44px;height:38px;
+      filter:drop-shadow(0 4px 6px #2a1a1233);animation:ep-cc-cup var(--act-ms) cubic-bezier(.2,.9,.3,1.1) both;}
+    @keyframes ep-cc-cup{0%,4%{opacity:0;transform:translateY(26px) scale(.92)}
+      16%{opacity:1;transform:translateY(0) scale(1)}
+      22%{transform:translateY(-2px)}
+      28%,92%{opacity:1;transform:none}
+      100%{opacity:0;transform:translateY(4px) scale(.98)}}
+    .qc-epic[data-id="cocoa"] .steam i{left:calc(67% - 6px + (var(--i) - 1) * 8px);bottom:44px;width:12px;height:12px;
+      border-radius:50%;background:radial-gradient(circle,#d9e6f2e6,transparent 72%);filter:blur(1.8px);opacity:0;
+      animation:ep-cc-steam 3s ease-in-out calc(600ms + var(--i) * 520ms) infinite;}
+    @keyframes ep-cc-steam{
+      0%{opacity:0;transform:translateY(4px) scale(.5)}
+      24%{opacity:.8}
+      100%{opacity:0;transform:translate(5px,-48px) scale(1.9)}}
+    .qc-epic[data-id="cocoa"] .hearts i{left:calc(67% - 3px);bottom:48px;width:6px;height:6px;background:#ffb8c8;
+      transform:rotate(45deg);opacity:0;animation:ep-cc-heart 2.2s ease-out calc(3000ms + var(--i) * 520ms) both;}
+    .qc-epic[data-id="cocoa"] .hearts i::before,.qc-epic[data-id="cocoa"] .hearts i::after{content:"";position:absolute;
+      width:6px;height:6px;border-radius:50%;background:inherit;}
+    .qc-epic[data-id="cocoa"] .hearts i::before{left:-3px;}
+    .qc-epic[data-id="cocoa"] .hearts i::after{top:-3px;}
+    @keyframes ep-cc-heart{0%{opacity:0;transform:translateY(0) rotate(45deg) scale(.5)}
+      20%{opacity:.85}100%{opacity:0;transform:translate(9px,-48px) rotate(45deg) scale(1.05)}}
+    .qc-bot[data-pose="sip"] .qc-bot-body{animation:ep-cc-sip var(--act-ms) ease-in-out both;}
+    @keyframes ep-cc-sip{0%,100%{transform:none}
+      6%{transform:translateY(2px) scale(1.03,.96)}
+      14%{transform:translateY(-1px) scale(.98,1.02)}
+      24%{transform:translateY(1px) rotate(6deg)}
+      32%{transform:translateY(3px) rotate(5deg) scale(1.02,.97)}
+      38%{transform:translateY(1px) rotate(6deg)}
+      46%{transform:translateY(-2px) rotate(-3deg)}
+      60%{transform:rotate(2deg)}
+      74%{transform:translateY(-1px) rotate(-2deg)}
+      84%{transform:translateY(2px) scale(1.04,.95)}
+      91%{transform:translateY(-1px)}}
+
+    /* ---- 樱花：整棵树探进来，花瓣飘一路，一片落在手边 ---- */
+    .qc-epic[data-id="sakura"] .sky{inset:0;background:
+      radial-gradient(ellipse 74% 50% at 44% 26%,#ffe6efc4,#ffd3e266 52%,transparent 80%),
+      radial-gradient(ellipse at 50% 86%,#ffd9e04d,transparent 62%);}
+    .qc-epic[data-id="sakura"] .hill{left:4%;right:4%;bottom:3px;height:16px;border-radius:50%;
+      background:radial-gradient(ellipse,#8fb08a44,transparent 72%);}
+    .qc-epic[data-id="sakura"] .branch{left:-6%;top:-4%;width:78%;height:58%;transform-origin:0 0;
+      filter:drop-shadow(0 0 4px #ffd7e43d) drop-shadow(0 3px 4px #3a24331f);
+      animation:ep-sk-branch var(--act-ms) cubic-bezier(.2,.8,.3,1) both;}
+    @keyframes ep-sk-branch{0%{opacity:0;transform:rotate(-6deg) translate(-10px,-8px)}
+      16%{opacity:1;transform:rotate(1deg) translate(0,0)}
+      24%{transform:rotate(-1deg)}
+      30%,88%{opacity:1;transform:none}
+      100%{opacity:0;transform:rotate(1deg) translateY(-4px)}}
+    .qc-epic[data-id="sakura"] .ground-petals i{left:var(--x);bottom:5px;width:var(--s);height:calc(var(--s) * .8);
+      border-radius:60% 0 60% 0;background:#ffc6d9aa;transform:rotate(24deg);opacity:0;
+      animation:ep-sk-rest var(--act-ms) ease-out both;}
+    @keyframes ep-sk-rest{0%,46%{opacity:0;transform:translateY(-8px) rotate(24deg)}66%,92%{opacity:.75;transform:none}100%{opacity:0}}
+    .qc-epic[data-id="sakura"] .petals i,.qc-epic[data-id="sakura"] .near i{
+      left:var(--x);top:-8%;width:var(--s);height:calc(var(--s) * 1.3);
+      border-radius:60% 0 60% 0;background:linear-gradient(120deg,#ffd8e6,#ff9fbe);
+      opacity:0;animation:ep-sk-fall var(--dur) linear var(--d) infinite;}
+    .qc-epic[data-id="sakura"] .near i{filter:blur(.3px);opacity:0;}
+    @keyframes ep-sk-fall{
+      0%{opacity:0;transform:translate(0,0) rotate(0) scale(.8)}
+      12%{opacity:.95;transform:translate(-6px,calc(var(--scene-h) * .12)) rotate(70deg) scale(1)}
+      70%{opacity:.9;transform:translate(-22px,calc(var(--scene-h) * .72)) rotate(240deg) scale(1)}
+      100%{opacity:0;transform:translate(-30px,calc(var(--scene-h) * .96)) rotate(330deg) scale(.9)}}
+    .qc-epic[data-id="sakura"] .one{left:calc(50% + 9px);bottom:56px;width:13px;height:13px;opacity:0;
+      filter:drop-shadow(0 1px 2px #b56a8555);animation:ep-sk-catch var(--act-ms) ease-in-out both;}
+    @keyframes ep-sk-catch{
+      0%,24%{opacity:0;transform:translate(46px,-104px) rotate(-40deg)}
+      32%{opacity:1;transform:translate(16px,-66px) rotate(40deg)}
+      50%{transform:translate(2px,-16px) rotate(96deg)}
+      60%{transform:translate(0,0) rotate(112deg)}
+      64%{transform:translate(-1px,2px) rotate(104deg)}
+      72%{transform:translate(0,0) rotate(112deg)}
+      78%{opacity:1;transform:translate(10px,-14px) rotate(190deg)}
+      86%,100%{opacity:0;transform:translate(44px,-46px) rotate(320deg)}}
+    .qc-epic[data-id="sakura"] .puff i{left:calc(50% + 6px);bottom:56px;width:6px;height:8px;
+      border-radius:60% 0 60% 0;background:#ffc6d9;opacity:0;
+      animation:ep-sk-puff 1.1s ease-out calc(5850ms + var(--i) * 90ms) both;}
+    @keyframes ep-sk-puff{0%{opacity:0;transform:translate(0,0) rotate(0)}
+      22%{opacity:.9}
+      100%{opacity:0;transform:translate(calc((var(--i) - 1) * 26px),-30px) rotate(160deg)}}
+    .qc-epic[data-id="sakura"] .specks i{left:var(--x);top:var(--y);width:2px;height:2px;border-radius:50%;
+      background:#fff2f7;box-shadow:0 0 6px #ffc6d9;opacity:0;animation:ep-rb-glint 2.6s ease-in-out var(--d) infinite;}
+    .qc-bot[data-pose="catch"] .qc-bot-body{animation:ep-sk-catch-body var(--act-ms) ease-in-out both;}
+    @keyframes ep-sk-catch-body{0%,100%{transform:none}
+      7%{transform:translateY(2px) scale(1.03,.96)}
+      16%{transform:translateY(-2px) rotate(-4deg)}
+      30%{transform:translate(2px,-1px) rotate(6deg)}
+      44%{transform:translate(1px,1px) rotate(5deg) scale(1.02,.97)}
+      54%{transform:translate(1px,0) rotate(4deg)}
+      62%{transform:translateY(-1px) rotate(2deg)}
+      72%{transform:translateY(-2px) rotate(-2deg) scale(.97,1.04)}
+      78%{transform:translateY(1px) rotate(5deg) scale(1.06,.92)}
+      84%{transform:translateY(-3px) rotate(-3deg) scale(.99,1.02)}
+      90%{transform:translateY(1px) rotate(2deg)}}
   `);
 })();
