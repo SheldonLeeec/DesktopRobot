@@ -148,3 +148,43 @@ test('同一天体重覆盖而不是累加', () => {
   assert.equal(e.data.weights.length, 1);
   assert.equal(e.data.profile.weightKg, 69.8);
 });
+
+const at = (s) => new Date(s).getTime();
+
+test('上午没喝水会提醒，90 分钟内不重复', () => {
+  const e = mk({});
+  const first = e.dueDietReminders(at('2026-11-05T10:00:00'));
+  assert.ok(first.some((r) => r.kind.startsWith('water')), JSON.stringify(first));
+  const again = e.dueDietReminders(at('2026-11-05T10:30:00'));
+  assert.equal(again.filter((r) => r.kind.startsWith('water')).length, 0);
+});
+
+test('静默时段不打扰', () => {
+  const e = mk({});
+  assert.deepEqual(e.dueDietReminders(at('2026-11-05T23:30:00')), []);
+});
+
+test('下午提醒水果；营养类一天只发一条', () => {
+  const e = mk({});
+  const d = e.dueDietReminders(at('2026-11-05T16:30:00'));
+  assert.ok(d.some((r) => r.kind === 'fruit'), JSON.stringify(d));
+  const later = e.dueDietReminders(at('2026-11-05T19:00:00'));
+  const kinds = later.map((r) => r.kind);
+  assert.equal(kinds.filter((k) => ['fruit', 'veg', 'protein', 'empty', 'daily', 'micro'].includes(k)).length, 0);
+});
+
+test('晚上热量够但营养空：先报空热量，不再报蛋白', () => {
+  const e = mk({});
+  e.addMeal({ slot: 'snack', items: [{ name: '奶茶', grams: 500 }, { name: '面包', grams: 140 }, { name: '方便面', grams: 200 }] });
+  const d = e.dueDietReminders(at('2026-11-05T19:00:00'));
+  const kinds = d.map((r) => r.kind);
+  assert.ok(kinds.includes('empty'), kinds.join(','));
+  assert.ok(!kinds.includes('protein'));
+});
+
+test('当天提醒条数到上限就不再发', () => {
+  const e = mk({});
+  e.data.settings.dailyCap = 1;
+  e.data.sentKeys = ['2026-11-05|log-breakfast'];
+  assert.deepEqual(e.dueDietReminders(at('2026-11-05T19:00:00')), []);
+});

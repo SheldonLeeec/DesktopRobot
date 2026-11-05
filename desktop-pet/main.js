@@ -932,6 +932,30 @@ function initDiet() {
     saved = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'diet-state.json'), 'utf8'));
   } catch (_) {}
   dietEngine = new DietEngine(saved);
+
+  let ready = false;
+  setTimeout(() => { ready = true; }, 4000);   // 等窗口加载好，别一启动就弹
+  setInterval(() => {
+    if (!ready || !dietEngine) return;
+    let due = [];
+    try {
+      due = dietEngine.dueDietReminders();
+    } catch (e) {
+      return;
+    }
+    if (!due.length) return;
+    saveDiet();
+    // 复用现有提醒通道：系统通知 + 桌宠走过来留便签
+    due.forEach((r) =>
+      fireReminder({
+        id: 'diet-' + Date.now() + '-' + r.kind,
+        title: r.title,
+        line: r.title,          // 便签上显示这句话，不是「到点啦」
+        dueAt: Date.now(),
+        missed: false
+      })
+    );
+  }, 60000);
 }
 
 function openDiet() {

@@ -77,6 +77,13 @@ function dayKey(ts) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/* 'HH:MM' → 分钟数 */
+function hhmm(s, fallback) {
+  const m = String(s || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
 /* 一条食物 → 营养。没命中库的条目必须带上自己的数值（模型给的），并标 source */
 function nutrientOf(name, grams, hint) {
   const g = Math.max(1, Math.round(Number(grams) || 0));
@@ -172,6 +179,7 @@ class DietEngine {
       meals: [],
       water: [],
       sentKeys: [],
+      sentAt: {},
       ...saved
     };
     this.data.profile = { ...DEF_PROFILE, ...(saved.profile || {}) };
@@ -180,6 +188,7 @@ class DietEngine {
     if (!Array.isArray(this.data.meals)) this.data.meals = [];
     if (!Array.isArray(this.data.water)) this.data.water = [];
     if (!Array.isArray(this.data.sentKeys)) this.data.sentKeys = [];
+    if (!this.data.sentAt || typeof this.data.sentAt !== 'object') this.data.sentAt = {};
   }
 
   /* ---------------- 档案与目标 ---------------- */
@@ -514,6 +523,110 @@ class DietEngine {
       }
     }
     return { days, deltaKg, first: first.kg, last: last.kg, advice };
+  }
+
+  /* ---------------- 提醒 ---------------- */
+
+  /* 到点该发哪些提醒。纯计算：只改 sentKeys/sentAt，发不发由调用方决定。
+     返回 [{kind,title,key}]，同一条一天只出一次（喝水按次记，最多 8 次）。 */
+  dueDietReminders(now = this.now()) {
+    const s = this.summary(dayKey(now));
+    const st = this.data.settings;
+    const date = s.date;
+    const d = new Date(now);
+    const hm = d.getHours() * 60 + d.getMinutes();
+    const from = hhmm(st.quietFrom, 22 * 60 + 30);
+    const to = hhmm(st.quietTo, 7 * 60 + 30);
+    const quiet = from <= to ? hm >= from && hm < to : hm >= from || hm < to;
+    if (quiet) return [];
+
+    const today = this.data.sentKeys.filter((k) => String(k).startsWith(date + '|'));
+    if (today.length >= (Number(st.dailyCap) || 12)) return [];
+
+    const sent = new Set(this.data.sentKeys);
+    const out = [];
+    const push = (kind, title) => {
+      const key = `${date}|${kind}`;
+      if (sent.has(key)) return false;
+      sent.add(key);
+      this.data.sentKeys.push(key);
+      out.push({ kind, title, key });
+      return true;
+    };
+
+    const n = s.nutrition;
+    const t = s.target;
+
+    // 每次最多发一条「吃的」提醒 + 一条喝水，按优先级取第一条还没发过的
+    const food = [];
+    // 营养类一天最多一条：水果/蔬菜/蛋白/空热量/日报/微量互斥，谁先到点谁发
+    const nutritionSent = ['fruit', 'veg', 'protein', 'empty', 'daily', 'micro'].some((k) =>
+      sent.has(`${date}|${k}`)
+    );
+
+    // 1) 哪个饭点还没记（过了 40 分钟才提醒，最多等 2 小时）
+    const slots = [['breakfast', 9 * 60 + 30], ['lunch', 13 * 60 + 30], ['dinner', 20 * 60]];
+    for (const [slot, at] of slots) {
+      if (hm < at || hm > at + 120) continue;
+      if (s.meals.some((m) => m.slot === slot)) continue;
+      food.push(['log-' + slot, `${SLOT_CN[slot]}还没记，说一句或者拍张照就行`]);
+    }
+
+    // 2) 空热量：热量够了但营养空，晚上还有机会补
+    if (!nutritionSent) {
+      if (st.remindEmptyCalorie && n.emptyCalorie && hm >= 18 * 60 + 30) {
+        const miss = n.missing[0] ? n.rows[n.missing[0]] : null;
+        const gap = miss ? `${miss.label}差 ${Math.round(miss.target - miss.value)}${miss.unit}` : '营养不够';
+        food.push(['empty', `热量够了，但${gap}——晚上别再吃主食，补点蛋白和菜`]);
+      }
+
+      // 3) 蛋白：过了 18:00，还不到目标 60%
+      if (st.remindProtein && hm >= 18 * 60 && n.rows.protein.pct < 0.6) {
+        food.push(['protein', `蛋白还差 ${Math.round(t.protein - n.rows.protein.value)}g，加个鸡蛋或一杯酸奶`]);
+      }
+
+      // 4) 蔬菜：过了 17:30，今天还不到 200g
+      if (st.remindVeg && hm >= 17 * 60 + 30 && n.veg < 200) {
+        food.push(['veg', `今天菜太少（${n.veg}/300g），晚饭加个青菜吧`]);
+      }
+
+      // 5) 水果：下午 2-5 点，今天还不到 100g
+      if (st.remindFruit && hm >= 14 * 60 && hm < 17 * 60 && n.fruit < 100) {
+        food.push(['fruit', '下午了，来个苹果或橘子？今天水果还没吃']);
+      }
+
+      // 6) 营养日报 / 微量：晚上兜底，只挑一条最要紧的
+      const first = n.missing[0] ? n.rows[n.missing[0]] : null;
+      if (hm >= 20 * 60 + 30 && n.score < 80 && first) {
+        food.push(['daily', `今天营养 ${n.score} 分，${first.label}差 ${Math.round(first.target - first.value)}${first.unit}。明天早餐就能补上`]);
+      }
+      if (st.remindMicro && hm >= 21 * 60) {
+        const low = MICRO.filter((m) => n.rows[m.key] && n.rows[m.key].pct < 0.5)
+          .sort((a, b) => n.rows[a.key].pct - n.rows[b.key].pct)
+          .slice(0, 2);
+        if (low.length) {
+          const text = low.map((m) => `${m.label}只到 ${Math.round(n.rows[m.key].pct * 100)}%`).join('，');
+          food.push(['micro', `${text}。${low[0].fix}`]);
+        }
+      }
+    }
+
+    for (const [kind, title] of food) {
+      if (push(kind, title)) break;
+    }
+
+    // 7) 喝水：距上次提醒 90 分钟、距上次喝水 60 分钟，且今天没喝够
+    if (st.remindWater && hm >= 8 * 60 && hm < 21 * 60 + 30 && n.water < t.water) {
+      const lastPrompt = Number(this.data.sentAt.water) || 0;
+      const lastDrink = this.data.water.length ? this.data.water[this.data.water.length - 1].at : 0;
+      const count = today.filter((k) => String(k).includes('|water-')).length;
+      if (now - lastPrompt >= 90 * 60000 && now - lastDrink >= 60 * 60000 && count < 8) {
+        this.data.sentAt.water = now;
+        push('water-' + (count + 1), `喝口水，今天还差 ${t.water - n.water}ml`);
+      }
+    }
+
+    return out;
   }
 
   get() {
