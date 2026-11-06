@@ -2097,6 +2097,7 @@ if (!gotLock) {
           dietEngine.addMeal({ slot: 'lunch', items: [{ name: '米饭', grams: 200 }, { name: '番茄炒蛋', grams: 250 }, { name: '鸡腿', grams: 100 }] });
           dietEngine.addWater({ ml: 600 });
           const kd = (n) => { const x = new Date(); x.setDate(x.getDate() - n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+          dietEngine.addWeight({ kg: 70.9, date: kd(7) });
           dietEngine.addWeight({ kg: 70.4, date: kd(3) });
           dietEngine.addWeight({ kg: 69.7, date: kd(0) });
         } catch (e) {}
@@ -2121,6 +2122,11 @@ if (!gotLock) {
               await w.webContents.executeJavaScript("document.querySelector('[data-detail]').click()");
               await new Promise((r) => setTimeout(r, 320));
               fs.writeFileSync(base.replace(/\.png$/, '-detail.png'), (await w.capturePage()).toPNG());
+
+              // 滚到底，截体重折线
+              await w.webContents.executeJavaScript("var b=document.querySelector('.sheet-body');b.scrollTop=b.scrollHeight");
+              await new Promise((r) => setTimeout(r, 260));
+              fs.writeFileSync(base.replace(/\.png$/, '-weight.png'), (await w.capturePage()).toPNG());
 
               await w.webContents.executeJavaScript("document.querySelector('[data-sheet-close]').click();document.querySelector('[data-edit-meal]').click()");
               await new Promise((r) => setTimeout(r, 320));

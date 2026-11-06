@@ -127,6 +127,11 @@ app.whenReady().then(async () => {
     assert.equal(await exec("document.querySelector('[data-imgbar]').hidden"), true);
     results.push('photo entry present, drop shows preview');
 
+    // 先放三次体重，详情里要能画出折线
+    engine.addWeight({ kg: 77.4, date: '2026-11-01' });
+    engine.addWeight({ kg: 77.0, date: '2026-11-03' });
+    engine.addWeight({ kg: 76.9, date: '2026-11-05' });
+
     // 改份量：米饭 200 → 100
     await exec("document.querySelector('[data-edit-meal]').click()");
     await pause(200);
@@ -152,7 +157,10 @@ app.whenReady().then(async () => {
     assert.ok(rows >= 13, 'rows=' + rows);
     assert.equal(await exec("document.querySelectorAll('.wk-b').length"), 7);
     assert.match(await exec("document.querySelector('[data-week-nums]').textContent"), /平均|还没记录/);
-    results.push('detail shows nutrients and 7-day bars');
+    assert.equal(await exec("!!document.querySelector('[data-wt-chart] svg')"), true);
+    assert.ok((await exec("document.querySelectorAll('.wt-row').length")) >= 3);
+    assert.match(await exec("document.querySelector('[data-wt-sub]').textContent"), /11-01.*76.9|→/);
+    results.push('detail shows nutrients, 7-day bars and weight chart');
     await shot('diet-detail.png');
 
     // 空热量：把一天塞成奶茶 + 方便面（先关掉详情，截主界面）

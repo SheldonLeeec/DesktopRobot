@@ -183,6 +183,63 @@
     if (adv) adv.textContent = w.advice || (w.weight && w.weight.advice) || '';
   }
 
+  function renderWeight() {
+    if (!data) return;
+    const ws = (data.weights || []).slice(-30);
+    const chart = $('[data-wt-chart]');
+    const list = $('[data-wt-list]');
+    const sub = $('[data-wt-sub]');
+    if (!chart) return;
+
+    if (ws.length >= 2) {
+      const vals = ws.map((w) => w.kg);
+      const min = Math.min(...vals);
+      const max = Math.max(...vals);
+      const span = Math.max(0.6, max - min);
+      const W = 300;
+      const H = 78;
+      const P = 12;
+      const X = (i) => P + (i / (ws.length - 1)) * (W - P * 2);
+      const Y = (v) => H - P - ((v - min) / span) * (H - P * 2);
+      const pts = ws.map((w, i) => `${X(i).toFixed(1)},${Y(w.kg).toFixed(1)}`).join(' ');
+      chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        <polygon points="${P},${H - P} ${pts} ${W - P},${H - P}" fill="rgba(107,141,244,.10)"></polygon>
+        <polyline points="${pts}" fill="none" stroke="#6b8df4" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+        ${ws
+          .map(
+            (w, i) =>
+              `<circle cx="${X(i).toFixed(1)}" cy="${Y(w.kg).toFixed(1)}" r="${i === ws.length - 1 ? 3.4 : 2.2}" fill="${i === ws.length - 1 ? '#9fbcff' : '#6b8df4'}"></circle>`
+          )
+          .join('')}
+      </svg>`;
+      const d = ws[ws.length - 1].kg - ws[0].kg;
+      sub.textContent = `${ws[0].date.slice(5)} → ${ws[ws.length - 1].date.slice(5)} · ${d > 0 ? '+' : ''}${d.toFixed(1)} kg`;
+    } else if (ws.length === 1) {
+      chart.innerHTML = `<div class="wt-one"><b>${ws[0].kg}</b>kg<span>${ws[0].date.slice(5)} 记的，再记两天就能画出趋势</span></div>`;
+      sub.textContent = '每天同一时间称一次';
+    } else {
+      chart.innerHTML = '<div class="wt-one"><span>还没有体重记录，下面填一个</span></div>';
+      sub.textContent = '每天同一时间称一次';
+    }
+
+    // 最近 5 条，带和上一条的差
+    const rows = [];
+    for (let i = ws.length - 1; i >= Math.max(0, ws.length - 5); i--) {
+      const cur = ws[i];
+      const prev = ws[i - 1];
+      const d = prev ? cur.kg - prev.kg : null;
+      rows.push(
+        `<div class="wt-row"><span>${cur.date.slice(5)}</span><b>${cur.kg.toFixed(1)} kg</b><i class="${d == null ? '' : d > 0 ? 'up' : 'down'}">${
+          d == null ? '首次' : (d > 0 ? '+' : '') + d.toFixed(1)
+        }</i></div>`
+      );
+    }
+    list.innerHTML = rows.join('');
+
+    const tr = data.trend || {};
+    el.trend.textContent = tr.advice || '每天同一时间称，看一周趋势比看单天数字有用。';
+  }
+
   function renderDetail() {
     if (!data) return;
     const s = data.summary;
@@ -201,11 +258,7 @@
     const w = data.profile.weightKg;
     if (!el.weight.value) el.weight.value = String(w || '');
     renderWeekly();
-    const tr = data.trend || {};
-    const bits = [];
-    if (tr.days >= 2) bits.push(`体重 ${tr.first} → ${tr.last} kg（${tr.days} 天 ${tr.deltaKg > 0 ? '+' : ''}${tr.deltaKg}）`);
-    if (tr.advice) bits.push(tr.advice);
-    el.trend.textContent = bits.join(' ') || '每天同一时间称，看一周趋势比看单天数字有用。';
+    renderWeight();
   }
 
   function renderEdit() {

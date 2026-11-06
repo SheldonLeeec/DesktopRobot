@@ -231,7 +231,19 @@
   .wk-nums b { color: #dae2f2; font-weight: 600; }
   .wk-advice { margin: 6px 0 0; font-size: 10.5px; color: #8fa3c6; line-height: 1.6; }
 
-  .wt { border-top: 1px dashed rgba(113,134,181,.18); padding-top: 10px; }  .wt .line { display: flex; align-items: center; gap: 7px; }
+  .wt { border-top: 1px dashed rgba(113,134,181,.18); padding-top: 10px; }
+  .wt-chart { margin: 2px 0 8px; }
+  .wt-chart svg { display: block; width: 100%; height: 78px; }
+  .wt-one { display: flex; align-items: baseline; gap: 6px; padding: 12px 4px; color: var(--dim); font-size: 11px; }
+  .wt-one b { font-size: 22px; color: var(--txt); font-weight: 700; }
+  .wt-one span { display: block; font-size: 10.5px; color: var(--dim); }
+  .wt-list { margin-bottom: 8px; }
+  .wt-row { display: flex; align-items: center; gap: 8px; padding: 3px 2px; font-size: 11px; }
+  .wt-row span { flex: 0 0 46px; color: var(--dim); font-size: 10.5px; }
+  .wt-row b { flex: 1 1 auto; font-weight: 600; color: #dae2f2; }
+  .wt-row i { font-style: normal; font-size: 10.5px; color: var(--dim); }
+  .wt-row i.up { color: #fbbf24; }
+  .wt-row i.down { color: #34d399; }  .wt .line { display: flex; align-items: center; gap: 7px; }
   .wt label { font-size: 11.5px; color: var(--sub); flex: 0 0 auto; }
   .wt input {
     flex: 1 1 auto; height: 30px; padding: 0 9px; min-width: 0;
@@ -358,8 +370,11 @@
           <p class="wk-advice" data-week-advice></p>
         </div>
         <div class="wt">
+          <div class="wk-hd"><b>体重</b><span data-wt-sub>每天同一时间称一次</span></div>
+          <div class="wt-chart" data-wt-chart></div>
+          <div class="wt-list" data-wt-list></div>
           <div class="line">
-            <label>体重</label>
+            <label>今天</label>
             <input type="number" step="0.1" min="25" max="300" data-weight placeholder="70.0" />
             <button data-weight-save>记录</button>
           </div>
