@@ -980,6 +980,11 @@ ipcMain.on('peer:drag', (e, on) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   overlayDragging = on === true;
   if (overlayDragging) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
+  else {
+    /* 松手后让下一次轮询重新判定一次，避免缓存与实际状态脱节 */
+    const ov = peerHub && peerHub.overlay;
+    if (ov && !ov.isDestroyed()) ov._qcIgnore = null;
+  }
 });
 
 ipcMain.on('peer:mouse', (e, active) => {
@@ -1015,10 +1020,11 @@ function startOverlayHitPoll() {
       now: now
     });
     setOverlayIgnore(!take);
-    /* 每秒无条件重发一次同值，矫正「窗口重建后系统状态与缓存不一致」 */
+    /* 只写诊断，不再重发 setIgnoreMouseEvents：
+       这个调用会让 Windows 重建分层窗口并打断指针捕获，
+       按住拖动时每秒重发一次 = 每秒把拖动打断一次，表现出来就是「怎么都拖不动」。 */
     if (now - overlayForceAt > 1000) {
       overlayForceAt = now;
-      try { overlay.setIgnoreMouseEvents(!take, { forward: true }); } catch (e) {}
       try {
         const r0 = overlayRects[0];
         fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
@@ -1202,7 +1208,8 @@ ipcMain.handle('peer:say-local', (e, arg) => {
 });
 
 ipcMain.on('peer:log', (e, line) => {
-  if (!process.env.PEER_DIAG) return;
+  const _txt = String(line || '');
+  if (!process.env.PEER_DIAG && !_txt.startsWith('[drag]') && !_txt.startsWith('[overlay]')) return;
   const okSender = !!(win && !win.isDestroyed() && e.sender === win.webContents) ||
     !!(peerHub && peerHub.overlayWin() === e.sender);
   if (!okSender) return;
