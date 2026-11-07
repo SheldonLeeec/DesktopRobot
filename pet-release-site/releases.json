@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.22.6",
+    "tag_name": "pet-v0.22.7",
     "draft": false,
     "prerelease": false,
-    "body": "多人拖动命中修复、设置开关即时保存、恶作剧频率默认放开、穿透状态自愈",
+    "body": "拖动命中盒/滞回/去抖 + 主进程光标轮询；回执开关实时生效；C02 验签后入表、C08 两人房容量、C21 不抢焦点",
     "assets": [
       {
-        "name": "desktop-pet-0.22.6.zip",
-        "browser_download_url": "desktop-pet-0.22.6.zip",
-        "size": 324731
+        "name": "desktop-pet-0.22.7.zip",
+        "browser_download_url": "desktop-pet-0.22.7.zip",
+        "size": 325974
       },
       {
-        "name": "desktop-pet-0.22.6.json",
-        "browser_download_url": "desktop-pet-0.22.6.json",
-        "size": 9288
+        "name": "desktop-pet-0.22.7.json",
+        "browser_download_url": "desktop-pet-0.22.7.json",
+        "size": 9283
       },
       {
-        "name": "desktop-pet-0.22.6.sig",
-        "browser_download_url": "desktop-pet-0.22.6.sig",
+        "name": "desktop-pet-0.22.7.sig",
+        "browser_download_url": "desktop-pet-0.22.7.sig",
         "size": 86
       }
     ]
