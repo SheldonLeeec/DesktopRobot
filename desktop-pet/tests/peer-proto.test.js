@@ -239,3 +239,15 @@ test('TURN 不认 http 和空行', () => {
   assert.equal(r.length, 1);
   assert.equal(r[0].urls, 'turn:t.example:3478');
 });
+
+/* C08：2 人房（含自己）只应允许 1 个远端。以前 PeerTable 把 max 最小钳到 2，
+   设置「2 人」实际能进 2 个远端、共 3 人。 */
+test('两人房只允许一个远端成员', () => {
+  const t = new P.PeerTable({ max: 1 });
+  assert.equal(t.max, 1);
+  assert.equal(t.add('p1', 0), true);
+  assert.equal(t.add('p2', 0), false, '第二个人必须被拒');
+  assert.equal(t.size, 1);
+  t.setMax(1);
+  assert.equal(t.max, 1);
+});

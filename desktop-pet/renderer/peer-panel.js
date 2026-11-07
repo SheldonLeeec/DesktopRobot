@@ -120,7 +120,6 @@
     const pending = rows.filter(f=>f.state==='incoming');
     $('friendBadge').textContent = requests.length+pending.length || '';
     const ids = [...requests.map(q=>q.id), ...pending.map(f=>'friend:'+f.fp)];
-    if (ids.some(id=>!seenRequests.has(id))) showTab('friends');
     seenRequests = new Set(ids);
     const row = (name,sub,buttons,attrs='') => '<div class="friend-row" '+attrs+'><div class="friend-info"><b>'+esc(name)+'</b><small>'+esc(sub)+'</small></div>'+buttons+'</div>';
     $('friendRequests').innerHTML = (requests.length || pending.length ? '<h3>待处理申请</h3>' : '') + requests.map(q=>row(q.nick,'申请加入你的房间 · 同意后发送邀请',

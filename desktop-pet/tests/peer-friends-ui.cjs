@@ -16,7 +16,8 @@ app.whenReady().then(async()=>{
  let w;try{
  w=new BrowserWindow({width:700,height:780,show:false,webPreferences:{offscreen:true,preload:path.resolve(__dirname,'../preload.js')}});
  await w.loadFile(path.resolve(__dirname,'../renderer/peer-panel.html'));await wait(1200);
- assert.equal(await w.webContents.executeJavaScript(`document.getElementById('tab-friends').hidden`),false,'incoming request reveals friends tab');
+ assert.equal(await w.webContents.executeJavaScript(`document.getElementById('tab-friends').hidden`),true,'收到申请不应抢走当前页');
+ assert.notEqual(await w.webContents.executeJavaScript(`document.getElementById('friendBadge').textContent`),'','徽标要提示待处理申请');
  assert.equal(await w.webContents.executeJavaScript(`document.querySelector('[data-friend-action="join"][data-id="offline"]').disabled`),true);
  await w.webContents.executeJavaScript(`document.querySelector('[data-friend-action="allow"]').click()`);await wait(100);
  assert.ok(calls.some(c=>c.a==='friends-answer'&&c.q.accept===true&&c.q.id==='req1'));

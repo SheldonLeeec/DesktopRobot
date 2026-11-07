@@ -391,6 +391,8 @@
         S.peerFp.set(peerId, fp);
         S.peerIds.set(fp, peerId);
         S.verified.add(peerId);
+        /* 验签通过，这时才把 hello 的内容折进成员表 */
+        S.table.apply(peerId, env, performance.now());
         /* 他是不是「我来之前就在房里」的人？
            比两边的进房时刻，而不是比「我启动了几秒」。
            时钟都走 NTP 时误差在 1 秒内，8 秒容差够用；
@@ -436,7 +438,8 @@
     if (!S.table.has(peerId)) return;
 
     if (env.type === 'hello') {
-      S.table.apply(peerId, env, performance.now());
+      /* 验签通过前不写成员表：未认证连接不能改昵称、外观、caps 或状态。
+         以前先 apply 再验签，未认证身份会有几秒的生效窗口。 */
       verifyHello(env, peerId);
       return;
     }
@@ -727,6 +730,8 @@
       return {ok};
     }
     if (action === 'connect') return connect(cmd);
+    /* 设置页改完开关，主进程把新值推过来，当前会话立刻生效，不用重连。 */
+    if (action === 'flags') { S.hideReceipts = !!cmd.hideReceipts; return { ok: true }; }
     if (action === 'leave') return leave();
     if (action === 'status') {
       return {

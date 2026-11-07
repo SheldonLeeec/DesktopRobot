@@ -786,7 +786,7 @@ function getFriends() {
         return peerSend(cmd);
       },
       join: joinRoom,
-      notify: text => { send({type:'say',text,ms:6000}); openPeerPanel(); },
+      notify: text => { send({type:'say',text,ms:6000}); },   /* 只冒泡，不抢焦点 */
       room: () => {
         const cfg = loadConfig();
         const status = peerHub && peerHub.status();
@@ -1035,6 +1035,9 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     const cfg = Object.assign({}, loadConfig(), vr.value);
     saveConfig(cfg);
     if (peerHub) peerHub.setSnapshot(peerHub.lastSnap || { peers: [] });
+    /* 开关类设置改完要立刻作用在当前会话上，不能等下次重连。
+       以前 hideReceipts 只在 connect 时读取，用户打开开关仍会继续看到回执提示。 */
+    peerSend({ action: 'flags', hideReceipts: !!cfg.peerHideReceipts });
     return { ok: true, cfg: publicSnapshot(cfg) };
   }
   if (a === 'overlay-ready') { if (peerHub) peerHub.setReady(); return { ok: true }; }
