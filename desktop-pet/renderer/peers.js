@@ -616,7 +616,11 @@
     mouseInput(!!hitPet(e.clientX, e.clientY));
   });
   window.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || drag) return;
+    if (e.button !== 0) return;
+    /* 上一轮 pointerup 可能根本没到（浏览器抢焦点、窗口被压到下层、
+       系统弹窗）。不先收尾的话 drag 会一直挂着，之后每次按下都会被拒，
+       整只宠物就永远拖不动了。 */
+    if (drag) endDrag();
     const n = hitPet(e.clientX,e.clientY);
     if (!n) {
       /* 点到空白处也记一笔：日志里有没有 [drag] 能直接区分
@@ -633,7 +637,8 @@
        否则节点会一直以 animating 状态被排到互动之外。 */
     try { if (n.cancelContact) n.cancelContact(); } catch (err) {}
     n.animating = false;
-    drag = {n, dx:e.clientX-n.x, dy:e.clientY-n.y, id:e.pointerId};
+    drag = {n, dx:e.clientX-n.x, dy:e.clientY-n.y, id:e.pointerId, at:Date.now()};
+    try { if (api.peerDrag) api.peerDrag(true); } catch (err) {}
     n.dragging = true;
     n.root.dataset.dragging = '1';
     document.body.setPointerCapture(e.pointerId);
@@ -641,6 +646,7 @@
   window.addEventListener('pointermove', e => {
     if (!drag || !lastVp) return;
     const n = drag.n;
+    drag.at = Date.now();
     const p = layout.clampPoint({x:e.clientX-drag.dx,y:e.clientY-drag.dy},lastVp,petScale);
     n.x = n.tx = p.x; n.y = n.ty = p.y;
     place(n,p.x,p.y);
@@ -656,6 +662,7 @@
       if (lastVp) remember(n.fp,{x:n.x,y:n.y});
       pumpHitRects(true);
       try { document.body.releasePointerCapture(id); } catch (_) {}
+      try { if (api.peerDrag) api.peerDrag(false); } catch (e2) {}
       if (nodes.get(n.fp) === n && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         n.bot.animate([{translate:'0 -3px'},{translate:'0 1px',offset:.65},{translate:'0 0'}],
           {duration:240,easing:'ease-out'});
@@ -669,6 +676,15 @@
   window.addEventListener('beforeunload',endDrag);
   document.body.addEventListener('lostpointercapture',endDrag);
   window.addEventListener('mouseleave',() => { if (!drag) mouseInput(false); });
+
+  /* 看门狗：pointerup 丢失时（浏览器抢焦点、窗口被压到下层），
+     8 秒没有任何 pointermove 就强制收尾，避免 drag 永远挂着把这只锁死。 */
+  setInterval(function () {
+    if (drag && Date.now() - (drag.at || 0) > 8000) {
+      diag('watchdog-release');
+      endDrag();
+    }
+  }, 2000);
 
   function onData(data) {
     if (!data || !Array.isArray(data.peers)) return;

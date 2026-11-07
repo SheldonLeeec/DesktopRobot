@@ -156,7 +156,10 @@ class PeerHub extends EventEmitter {
     }
     if (!win.isVisible()) win.showInactive();
 
-    // Windows 上 setAlwaysOnTop(level) 的 level 无效，层级只能靠 raise 顺序
+    // Windows 上 setAlwaysOnTop(level) 的 level 无效，层级只能靠 raise 顺序。
+    // 覆盖层自己也要抬：只抬主窗时，打开浏览器后覆盖层会被压到后面，
+    // 表现为「三个人还在浏览器上、自己却被盖住」，关掉浏览器后又拖不动。
+    try { win.moveTop(); } catch (e) {}
     win.setAlwaysOnTop(true);
     const pw = this.getPetWin();
     if (pw && !pw.isDestroyed()) pw.moveTop();

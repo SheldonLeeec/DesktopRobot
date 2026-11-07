@@ -1497,3 +1497,32 @@ A STUCK、B/C MOVED。
 
 新增 `tests/peer-hover-ui.cjs`：边界 ±3px 来回 40 次，断言翻转 0 次；
 移开后恢复穿透。全量 200 单测、八个真窗口回归全 PASS。
+
+---
+
+## 2026-11-07 19:19–19:35 · 0.22.8 拖动卡死的真正根因
+
+用户补充关键现象：① 必须非常慢地拖，一快就卡；② 打开浏览器时自己被盖住、
+三个远端在浏览器上；③ 关掉浏览器再打开后，**彻底拖不动**。
+
+前两版修的是命中选人和光标闪烁，都不是这个。真正链路：
+
+1. 主进程每 120ms 用系统光标做命中判断，命中盒由渲染层上报，
+   受 `pumpHitRects` 200ms 节流影响，最多滞后 200ms；
+2. 快速拖动时光标已甩出旧盒子 → 判定未命中 → `setIgnoreMouseEvents(true)`；
+3. Windows 一旦恢复穿透，**后续 pointermove / pointerup 不再发给页面**；
+4. `pointerup` 丢失 → 渲染层 `drag` 残留 → 之后 `pointerdown` 被
+   `if (drag) return` 拒绝 → 这只宠物永久锁死。
+
+### 修复
+- 新增 `overlay-hit.js`：`shouldTakeOver()` 纯函数，三条不变量
+  （拖动中永远接管 / 接管后 1.5s 保护期 / 其余按命中盒外扩 6px）。
+- `peer:drag` IPC：渲染层 pointerdown/endDrag 上报拖动状态，
+  主进程拖动期间强制接管。
+- 渲染层 pointerdown 先 `endDrag()` 清理残留；8 秒无 pointermove 的看门狗兜底。
+- `peer-hub._show` 对覆盖层也 `moveTop()`，修「自己被浏览器盖住」的分层错位。
+
+### 测试
+- `tests/overlay-hit.test.js`：5 条真值表（含「拖动中光标甩出盒子」）。
+- `tests/peer-drag-stuck.cjs`：pointerup 丢失后再次拖动必须生效。
+- 全量 **205 条全绿**，九个真窗口回归全 PASS。

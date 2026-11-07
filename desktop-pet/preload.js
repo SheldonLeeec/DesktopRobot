@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   peerMouse: (active) => ipcRenderer.send('peer:mouse', active === true),
   /* 访客命中盒（窗口内 CSS 坐标），主进程据此轮询系统光标 */
   peerHitRects: (rects) => ipcRenderer.send('peer:hit-rects', rects),
+  peerDrag: (on) => ipcRenderer.send('peer:drag', on === true),
   onPeerData: (cb) => ipcRenderer.on('peer:data', (_e, d) => cb(d)),
   onPeerCmd: (cb) => ipcRenderer.on('peer:cmd', (_e, c) => cb(c)),
   onAnchor: (cb) => ipcRenderer.on('pet:anchor', (_e, a) => cb(a)),

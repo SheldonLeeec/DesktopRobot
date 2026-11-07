@@ -8,6 +8,7 @@
  * 业务逻辑一律不写在这里。
  * ============================================================ */
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage } = require('electron');
+const { shouldTakeOver } = require('./overlay-hit');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');   // 只给 PEER_SHAKE_SELFTEST 用
@@ -965,11 +966,23 @@ ipcMain.on('peer:hit-rects', (e, rects) => {
   overlayRects = out;
 });
 
+/* 拖动状态：拖动期间绝不释放鼠标。
+   Windows 上一旦 setIgnoreMouseEvents(true)，后续 pointermove/pointerup
+   就再也到不了页面，拖动会断在半路，而且可能留下「按住中」的残影。 */
+let overlayDragging = false;
+let overlayTakeoverAt = 0;
+
+ipcMain.on('peer:drag', (e, on) => {
+  if (!peerHub || peerHub.overlayWin() !== e.sender) return;
+  overlayDragging = on === true;
+  if (overlayDragging) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
+});
+
 ipcMain.on('peer:mouse', (e, active) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   /* 只接受「立即接管」。释放交给下面的光标轮询判断：
      两边都能释放的话，命中边界上会来回抖，光标就在箭头和 grab 之间闪。 */
-  if (active === true) setOverlayIgnore(false);
+  if (active === true) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
 });
 
 /* 主进程按系统光标轮询：窗口失焦后 mousemove 转发可能失效，
@@ -980,15 +993,17 @@ function startOverlayHitPoll() {
   overlayHitTimer = setInterval(() => {
     const overlay = peerHub && peerHub.overlay;
     if (!overlay || overlay.isDestroyed() || !overlay.isVisible()) return;
-    if (!overlayRects.length) { setOverlayIgnore(true); return; }
     let b;
     try { b = overlay.getBounds(); } catch (e) { return; }
     const p = screen.getCursorScreenPoint();
-    const x = p.x - b.x;
-    const y = p.y - b.y;
-    const hit = overlayRects.some((r) =>
-      x >= r.x - 6 && x <= r.x + r.w + 6 && y >= r.y - 6 && y <= r.y + r.h + 6);
-    setOverlayIgnore(!hit);
+    const take = shouldTakeOver({
+      cursor: { x: p.x - b.x, y: p.y - b.y },
+      rects: overlayRects,
+      dragging: overlayDragging,
+      lastTakeoverAt: overlayTakeoverAt,
+      now: Date.now()
+    });
+    setOverlayIgnore(!take);
   }, 120);
 }
 
