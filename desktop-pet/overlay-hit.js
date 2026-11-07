@@ -29,4 +29,14 @@ function shouldTakeOver(state) {
   return false;
 }
 
-module.exports = { shouldTakeOver };
+/* 抬升窗口（setAlwaysOnTop/moveTop）要不要执行。
+   全屏透明窗口每次抬升都会让 Windows 重建分层窗口，快照 10–20Hz 时
+   远端就会「一闪一闪」，所以只在刚显示或间隔超过 3 秒时才抬。 */
+function shouldRaise(wasVisible, lastRaisedAt, now, gapMs) {
+  if (!wasVisible) return true;
+  const last = Number(lastRaisedAt) || 0;
+  const gap = gapMs == null ? 3000 : Number(gapMs);
+  return now - last > gap;
+}
+
+module.exports = { shouldTakeOver, shouldRaise };

@@ -31,3 +31,12 @@ test('没有命中盒或坐标非法时保持穿透', () => {
   assert.equal(shouldTakeOver({ cursor: null, rects: R, now: 1e6 }), false);
   assert.equal(shouldTakeOver({}), false);
 });
+
+/* 抬升节流：全屏透明窗口每次抬升都会重建分层窗口，快照高频时会闪 */
+test('抬升只在刚显示或超过 3 秒时执行', () => {
+  const { shouldRaise } = require('../overlay-hit');
+  assert.equal(shouldRaise(false, 0, 1e6), true, '刚显示必须抬');
+  assert.equal(shouldRaise(true, 1e6, 1e6 + 1000), false, '1 秒内不重复抬');
+  assert.equal(shouldRaise(true, 1e6, 1e6 + 3100), true, '超过 3 秒可以再抬');
+  assert.equal(shouldRaise(true, 0, 1e6), true, '从未抬过则抬');
+});

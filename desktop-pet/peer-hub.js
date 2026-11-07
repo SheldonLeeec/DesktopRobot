@@ -12,6 +12,7 @@
 
 const { BrowserWindow, screen } = require('electron');
 const path = require('path');
+const { shouldRaise } = require('./overlay-hit');
 const { EventEmitter } = require('events');
 const proto = require('./peer-proto');
 
@@ -154,8 +155,17 @@ class PeerHub extends EventEmitter {
     if (this.ready) {
       try { win.webContents.send('peer:data', payload); } catch (e) {}
     }
-    if (!win.isVisible()) win.showInactive();
 
+    /* 抬升必须节流。全屏透明窗口每次 setAlwaysOnTop/moveTop 都会让 Windows
+       重建分层窗口；快照最高 10–20Hz，每次都抬就会看到远端「一闪一闪」。
+       只在刚显示、或距离上次抬升超过 3 秒时才动层级。 */
+    const wasVisible = win.isVisible();
+    const now = Date.now();
+    const needRaise = shouldRaise(wasVisible, this._raisedAt, now);
+    if (!wasVisible) win.showInactive();
+    if (!needRaise) return;
+
+    this._raisedAt = now;
     // Windows 上 setAlwaysOnTop(level) 的 level 无效，层级只能靠 raise 顺序。
     // 覆盖层自己也要抬：只抬主窗时，打开浏览器后覆盖层会被压到后面，
     // 表现为「三个人还在浏览器上、自己却被盖住」，关掉浏览器后又拖不动。
@@ -163,6 +173,19 @@ class PeerHub extends EventEmitter {
     win.setAlwaysOnTop(true);
     const pw = this.getPetWin();
     if (pw && !pw.isDestroyed()) pw.moveTop();
+  }
+
+  /* 焦点/层级变化时强制抬一次（不受节流限制），
+     比每 3 秒轮询更精准，也不会在快照高频时反复重建分层窗口。 */
+  raise() {
+    const win = this.overlay;
+    if (!win || win.isDestroyed() || !win.isVisible()) return false;
+    this._raisedAt = Date.now();
+    try { win.moveTop(); } catch (e) {}
+    win.setAlwaysOnTop(true);
+    const pw = this.getPetWin();
+    if (pw && !pw.isDestroyed()) pw.moveTop();
+    return true;
   }
 
   _hide() {

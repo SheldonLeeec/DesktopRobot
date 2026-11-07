@@ -2547,6 +2547,10 @@ if (!gotLock) {
     initDiet();
     /* 覆盖层鼠标接管的兜底：不依赖渲染层 mousemove 是否还收得到 */
     startOverlayHitPoll();
+    /* 有窗口重新获得焦点时抬一次层级；快照高频时不再反复抬，避免远端闪烁 */
+    app.on('browser-window-focus', () => {
+      try { if (peerHub) peerHub.raise(); } catch (e) {}
+    });
 
     // 先按存下来的大小算好机器人边界，再建窗口，首帧就不会按错尺寸贴边
     const bootCfg = loadConfig();

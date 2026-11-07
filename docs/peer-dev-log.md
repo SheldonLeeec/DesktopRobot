@@ -1526,3 +1526,19 @@ A STUCK、B/C MOVED。
 - `tests/overlay-hit.test.js`：5 条真值表（含「拖动中光标甩出盒子」）。
 - `tests/peer-drag-stuck.cjs`：pointerup 丢失后再次拖动必须生效。
 - 全量 **205 条全绿**，九个真窗口回归全 PASS。
+
+### 19:25 追加：远端「一闪一闪」（并入 0.22.8）
+
+用户描述：自己的桌宠稳定在上方，三个远端在 WorkBuddy 界面上反复闪。
+
+根因：`peer-hub._show()` 每次快照都执行 `setAlwaysOnTop(true) + moveTop()`。
+快照最高 10–20Hz，而全屏透明窗口每次置顶都会让 Windows 重建分层窗口，
+表现为远端闪烁；主窗不透明、面积小，所以「自己稳、别人闪」。
+
+修复：
+- 抬升改为 `shouldRaise()` 节流：刚显示、或距上次超过 3 秒才抬；
+- `peerHub.raise()` 供焦点变化时强制抬一次；
+- `app.on('browser-window-focus')` 调用 raise，比定时轮询精准且低频；
+- 新增 4 条 `shouldRaise` 真值表测试。
+
+全量 **209 条单测全绿**，六个拖动/面板回归全 PASS。产物重新打包。
