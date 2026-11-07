@@ -1017,6 +1017,15 @@ function startOverlayHitPoll() {
     if (now - overlayForceAt > 1000) {
       overlayForceAt = now;
       try { overlay.setIgnoreMouseEvents(!take, { forward: true }); } catch (e) {}
+      try {
+        const r0 = overlayRects[0];
+        fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
+          new Date().toISOString() + ' [overlay] take=' + (take ? 1 : 0) +
+          ' cursor=' + Math.round(x) + ',' + Math.round(y) +
+          ' rects=' + overlayRects.length +
+          (r0 ? ' r0=' + Math.round(r0.x) + ',' + Math.round(r0.y) + ',' + Math.round(r0.w) + 'x' + Math.round(r0.h) : '') +
+          ' drag=' + (overlayDragging ? 1 : 0) + '\n');
+      } catch (e) {}
     }
   }, 120);
 }

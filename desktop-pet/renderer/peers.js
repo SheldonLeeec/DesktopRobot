@@ -677,6 +677,12 @@
   document.body.addEventListener('lostpointercapture',endDrag);
   window.addEventListener('mouseleave',() => { if (!drag) mouseInput(false); });
 
+  /* 兜底上报：不依赖 place 是否被调用，保证主进程始终有最新的命中盒 */
+  setInterval(function () { pumpHitRects(true); }, 800);
+
+  /* 兜底上报：不依赖 place 是否被调用，保证主进程始终有最新的命中盒 */
+  setInterval(function () { pumpHitRects(true); }, 800);
+
   /* 看门狗：pointerup 丢失时（浏览器抢焦点、窗口被压到下层），
      8 秒没有任何 pointermove 就强制收尾，避免 drag 永远挂着把这只锁死。 */
   setInterval(function () {
