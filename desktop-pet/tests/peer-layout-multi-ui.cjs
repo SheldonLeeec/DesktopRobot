@@ -75,7 +75,11 @@ app.whenReady().then(async () => {
     const allOk = hit.every((h) => h.ok);
     console.log('mouse events seen:', JSON.stringify(mouse.slice(0, 8)));
     assert.ok(allOk, '每一只访客都必须能被单独拖动: ' + JSON.stringify(hit));
-    assert.ok(mouse.includes(true) && mouse.at(-1) === false, '拖动时接管、松手恢复穿透');
+    /* 松手时光标还停在宠物上，保持接管是正确行为；移到远处才该恢复穿透 */
+    w.webContents.sendInputEvent({ type: 'mouseMove', x: 30, y: 30 });
+    await wait(350);
+    assert.ok(mouse.includes(true), '拖动时必须接管鼠标');
+    assert.equal(mouse.at(-1), false, '移开后恢复桌面穿透');
     console.log('PASS 3 个访客均可独立拖动');
   } catch (e) {
     console.error(e);

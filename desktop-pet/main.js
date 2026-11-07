@@ -938,18 +938,59 @@ const OVERLAY_ALLOWED = new Set([
 ]);
 
 // Only the visitor overlay may temporarily request mouse input over a pet.
-ipcMain.on('peer:mouse', (e, active) => {
-  if (!peerHub || peerHub.overlayWin() !== e.sender) return;
-  const overlay = peerHub.overlay;
+/* 覆盖层穿透统一由这里控制，避免多处调用互相打架。
+   状态挂在窗口对象上：窗口重建后自动失效，不会出现「新窗口穿透着、
+   缓存却以为已经接管」这种死锁。 */
+function setOverlayIgnore(ignore) {
+  const overlay = peerHub && peerHub.overlay;
   if (!overlay || overlay.isDestroyed()) return;
-  /* 只在真的变化时调用：反复 setIgnoreMouseEvents 会让 Windows 重建分层窗口，
-     指针捕获被打断，拖到一半就断。状态挂在窗口对象上，窗口重建后自动失效，
-     不会出现「新窗口是穿透的、而缓存以为已经接管」这种死锁。 */
-  const ignore = active !== true;
   if (overlay._qcIgnore === ignore) return;
   overlay._qcIgnore = ignore;
-  overlay.setIgnoreMouseEvents(ignore, { forward: true });
+  try { overlay.setIgnoreMouseEvents(ignore, { forward: true }); } catch (e) {}
+}
+
+/* 渲染层上报的访客命中盒（覆盖层窗口内 CSS 坐标） */
+let overlayRects = [];
+ipcMain.on('peer:hit-rects', (e, rects) => {
+  if (!peerHub || peerHub.overlayWin() !== e.sender) return;
+  if (!Array.isArray(rects) || rects.length > 16) return;
+  const out = [];
+  for (const r of rects) {
+    if (!r) continue;
+    const x = Number(r.x), y = Number(r.y), w = Number(r.w), h = Number(r.h);
+    if (![x, y, w, h].every(Number.isFinite)) continue;
+    if (w <= 0 || h <= 0 || w > 4000 || h > 4000) continue;
+    out.push({ x, y, w, h });
+  }
+  overlayRects = out;
 });
+
+ipcMain.on('peer:mouse', (e, active) => {
+  if (!peerHub || peerHub.overlayWin() !== e.sender) return;
+  /* 只接受「立即接管」。释放交给下面的光标轮询判断：
+     两边都能释放的话，命中边界上会来回抖，光标就在箭头和 grab 之间闪。 */
+  if (active === true) setOverlayIgnore(false);
+});
+
+/* 主进程按系统光标轮询：窗口失焦后 mousemove 转发可能失效，
+   这时不能再依赖渲染层的 mousemove 来决定要不要接管鼠标。 */
+let overlayHitTimer = 0;
+function startOverlayHitPoll() {
+  if (overlayHitTimer) return;
+  overlayHitTimer = setInterval(() => {
+    const overlay = peerHub && peerHub.overlay;
+    if (!overlay || overlay.isDestroyed() || !overlay.isVisible()) return;
+    if (!overlayRects.length) { setOverlayIgnore(true); return; }
+    let b;
+    try { b = overlay.getBounds(); } catch (e) { return; }
+    const p = screen.getCursorScreenPoint();
+    const x = p.x - b.x;
+    const y = p.y - b.y;
+    const hit = overlayRects.some((r) =>
+      x >= r.x - 6 && x <= r.x + r.w + 6 && y >= r.y - 6 && y <= r.y + r.h + 6);
+    setOverlayIgnore(!hit);
+  }, 120);
+}
 
 ipcMain.handle('peer:command', async (e, action, arg) => {
   const a = String(action || '');
@@ -2489,6 +2530,8 @@ if (!gotLock) {
 
     initFocus();
     initDiet();
+    /* 覆盖层鼠标接管的兜底：不依赖渲染层 mousemove 是否还收得到 */
+    startOverlayHitPoll();
 
     // 先按存下来的大小算好机器人边界，再建窗口，首帧就不会按错尺寸贴边
     const bootCfg = loadConfig();

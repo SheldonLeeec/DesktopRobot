@@ -102,6 +102,7 @@
 
   function place(n, x, y) {
     n.root.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
+    pumpHitRects();
   }
 
   function ctxFor(n) {
@@ -533,18 +534,32 @@
   let drag = null;
   let mouseActive = false;
   let mouseSentAt = 0;
+  let offTimer = 0;
+  let lastCursor = null;
   function diag(line) {
     try { api.sendPeerLog && api.sendPeerLog('[drag] ' + line); } catch (e) {}
   }
+  /* 进入立刻接管，离开延迟 140ms 并再用「外扩一圈」的盒子确认一次。
+     不做滞回的话，鼠标停在判定边界上会让穿透/非穿透几赫兹地来回切，
+     光标就在桌面箭头和 grab 之间不停闪。 */
   function mouseInput(active) {
     const now = performance.now();
-    /* 状态没变也每 700ms 重发一次。覆盖层窗口重连/隐藏后可能被重建或重置成
-       穿透，而渲染层还记着「已经接管」，就再也不发 IPC —— 表现正是鼠标移到
-       宠物上却完全点不动。重发让主进程有机会纠正。 */
-    if (active === mouseActive && now - mouseSentAt < 700) return;
-    mouseActive = active;
-    mouseSentAt = now;
-    try { if (api.peerMouse) api.peerMouse(active); } catch (e) {}
+    if (active) {
+      if (offTimer) { clearTimeout(offTimer); offTimer = 0; }
+      if (mouseActive && now - mouseSentAt < 700) return;
+      mouseActive = true;
+      mouseSentAt = now;
+      try { if (api.peerMouse) api.peerMouse(true); } catch (e) {}
+      return;
+    }
+    if (!mouseActive || offTimer) return;
+    offTimer = setTimeout(function () {
+      offTimer = 0;
+      if (lastCursor && hitPet(lastCursor.x, lastCursor.y, true)) return;
+      mouseActive = false;
+      mouseSentAt = performance.now();
+      try { if (api.peerMouse) api.peerMouse(false); } catch (e) {}
+    }, 140);
   }
   /* 拖动优先级最高：正在播动画的访客也必须能抓。
      以前这里把 animating 排除掉，多人房里只要有一只卡在动画状态
@@ -554,22 +569,51 @@
      相邻两只的判定框几乎必然重叠。旧实现用 reverse().find() 取「最后插入」的，
      于是总是抓到排在后面的那一只，前面那只永远拖不动（朋友那边顺序不同，所以能拖）。
      现在改成按「离鼠标最近」选，并把半宽收到 30。 */
-  function hitPet(x, y) {
+  /* 命中盒直接取 .qc-bot 的真实矩形（已包含外层 scale），不再用固定像素系数猜。
+     forExit=true 时外扩 10px：离开要跨出更远才算离开，鼠标停在边界上不会来回抖。 */
+  function hitPet(x, y, forExit) {
     let best = null;
     let bestD = Infinity;
+    const pad = forExit ? 10 : 4;
     for (const n of nodes.values()) {
       if (n.dragging || n.root.dataset.queue) continue;
-      const half = 30 * petScale;
-      if (x < n.x - half || x > n.x + half) continue;
-      if (y < n.y - 62 * petScale || y > n.y + 26) continue;
-      const d = Math.hypot(x - n.x, y - (n.y - 30 * petScale));
+      let r;
+      try { r = n.bot.getBoundingClientRect(); } catch (e) { continue; }
+      if (!r || (!r.width && !r.height)) continue;
+      if (x < r.left - pad || x > r.right + pad) continue;
+      if (y < r.top - pad || y > r.bottom + pad) continue;
+      const d = Math.hypot(x - (r.left + r.right) / 2, y - (r.top + r.bottom) / 2);
       if (d < bestD) { bestD = d; best = n; }
     }
     return best;
   }
+  /* 把命中盒上报给主进程。主进程拿它轮询系统光标，即使窗口失焦、
+     mousemove 转发失效，鼠标移到宠物上时也能正常接管。 */
+  let hitRectsAt = 0;
+  let hitKey = '';
+  function pumpHitRects(force) {
+    const now = performance.now();
+    if (!force && now - hitRectsAt < 200) return;
+    hitRectsAt = now;
+    const rects = [];
+    for (const n of nodes.values()) {
+      if (n.root.dataset.queue) continue;
+      let r;
+      try { r = n.bot.getBoundingClientRect(); } catch (e) { continue; }
+      if (!r || (!r.width && !r.height)) continue;
+      rects.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+    }
+    const key = rects.map(q => Math.round(q.x) + ',' + Math.round(q.y) +
+      ',' + Math.round(q.w) + ',' + Math.round(q.h)).join(';');
+    if (key === hitKey) return;
+    hitKey = key;
+    try { if (api.peerHitRects) api.peerHitRects(rects); } catch (e) {}
+  }
+
   window.addEventListener('mousemove', e => {
     if (drag) return;
-    mouseInput(!!hitPet(e.clientX,e.clientY));
+    lastCursor = { x: e.clientX, y: e.clientY };
+    mouseInput(!!hitPet(e.clientX, e.clientY));
   });
   window.addEventListener('pointerdown', e => {
     if (e.button !== 0 || drag) return;
@@ -610,6 +654,7 @@
       n.dragging = false;
       delete n.root.dataset.dragging;
       if (lastVp) remember(n.fp,{x:n.x,y:n.y});
+      pumpHitRects(true);
       try { document.body.releasePointerCapture(id); } catch (_) {}
       if (nodes.get(n.fp) === n && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         n.bot.animate([{translate:'0 -3px'},{translate:'0 1px',offset:.65},{translate:'0 0'}],
