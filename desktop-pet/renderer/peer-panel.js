@@ -123,10 +123,20 @@
     $('friendRequests').innerHTML = (requests.length || pending.length ? '<h3>待处理申请</h3>' : '') + requests.map(q=>row(q.nick,'申请加入你的房间 · 同意后发送邀请',
       friendButton('allow',q.id,'同意加入')+friendButton('deny',q.id,'拒绝'))).join('') + pending.map(f=>row(f.nick,'想添加你为好友',
       friendButton('accept',f.fp,'同意好友')+friendButton('decline',f.fp,'拒绝'))).join('');
-    $('friendList').innerHTML = rows.filter(f=>f.state!=='incoming').map(f=>row(f.nick,
+    /* 好友列表按「在线 / 离线」分组，带状态点和统计。
+       以前和设置页一样一长条糊下来，看不出谁在线、谁是待确认。 */
+    const accepted = rows.filter(f=>f.state!=='incoming');
+    const onlineRows = accepted.filter(f=>f.online && f.state!=='outgoing');
+    const offlineRows = accepted.filter(f=>!f.online || f.state==='outgoing');
+    const rowOf = (f) => row(f.nick,
       f.state==='outgoing'?'等待对方同意好友申请':f.pending?'入房申请已发送，等待同意':f.online?'在线 · 可申请加入':'离线 · 等对方打开桌宠',
       (f.state==='accepted'?friendButton('join',f.fp,f.pending?'等待同意':'申请加入',!f.online||f.pending):'')+friendButton('remove',f.fp,f.state==='outgoing'?'取消申请':'移除'),
-      'data-friend-fp="'+esc(f.fp)+'" tabindex="0"')).join('') || '<p class="friend-help">还没有好友。先和朋友进入同一个房间，再在下面添加。</p>';
+      'data-friend-fp="'+esc(f.fp)+'" data-online="'+(f.online?'1':'0')+'" tabindex="0"');
+    $('friendList').innerHTML = accepted.length ? (
+      '<div class="friend-stat"><b>'+accepted.length+'</b> 位好友 <span>·</span> <b>'+onlineRows.length+'</b> 人在线</div>' +
+      (onlineRows.length ? '<div class="friend-group">在线</div>' + onlineRows.map(rowOf).join('') : '') +
+      (offlineRows.length ? '<div class="friend-group">离线</div>' + offlineRows.map(rowOf).join('') : '')
+    ) : '<div class="friend-empty">还没有好友<br><span style="font-size:12px">先和朋友进入同一个房间，再在下面点「添加好友」</span></div>';
     $('friendCandidates').innerHTML = peers.filter(p=>!rows.some(f=>f.fp===p.fp)).map(p=>row(p.nick||'朋友','当前房间成员',friendButton('add',p.fp,'添加好友'))).join('') || '<p class="friend-help">暂无可添加的成员</p>';
   }
   document.addEventListener('click', async e => {
@@ -528,6 +538,7 @@
     setSw($('swGreet'), cfg.peerGreet !== false);
     setSw($('swContact'), cfg.peerDuoContact !== false);
     setSw($('swPat'), cfg.peerAllowPat !== false);
+    setSw($('swHideReceipts'), cfg.peerHideReceipts === true);
     setSw($('swNotice'), cfg.peerShareNotice !== false);
     setSw($('swNoCap'), cfg.peerNoCapture !== false);
     setSw($('swIdle'), cfg.peerIdleHide !== false);
@@ -545,7 +556,7 @@
     if (r && r.ok && r.cfg) fillCfg(r.cfg);
   }
 
-  for (const id of ['swShowName', 'swGreet', 'swContact', 'swPat', 'swNotice', 'swNoCap', 'swIdle']) {
+  for (const id of ['swShowName', 'swGreet', 'swContact', 'swPat', 'swNotice', 'swNoCap', 'swIdle', 'swHideReceipts']) {
     $(id).addEventListener('click', () => setSw($(id), !swOn($(id))));
   }
 
@@ -566,7 +577,8 @@
       peerAllowPat: swOn($('swPat')),
       peerShareNotice: swOn($('swNotice')),
       peerNoCapture: swOn($('swNoCap')),
-      peerIdleHide: swOn($('swIdle'))
+      peerIdleHide: swOn($('swIdle')),
+      peerHideReceipts: swOn($('swHideReceipts'))
     };
     const r = await cmd('set', patch);
     if (r && r.ok) {

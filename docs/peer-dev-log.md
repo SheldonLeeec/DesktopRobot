@@ -1231,3 +1231,65 @@ STAGED 22 个顶层条目   HAS_MAIN true   HAS_PEER true
   `tests/peer-feedback.test.js` 新增 4 条用例（双端转发、旧版分流+节流、
   0.22.3 兼容、超时文案），全量单测 **196 条全绿**。
 - 产物重新签名发布到同一公开站点，`pet-v0.22.4`。
+
+### 发布与验证（已完成）
+- 用户确认后重新发布到**同一链接**
+  `https://quizcopilot-pet-release.app.workbuddy.host/?sharecode=IDQWVPXGVE`
+  （sharecode 未变，内置 `DEFAULT_SOURCE` 无需改动）。
+- 线上实测：页面 200；索引 `pet-v0.22.4`；三件套 200 且字节数与本地一致
+  （319608 / 9314 / 86）；整包 200 且 `163551510` B 与本地完全相同。
+  托管端旧的 0.22.3 资产文件仍在（索引已不指向），无害。
+- 端到端：Electron 里模拟 `getVersion()=0.22.3` 的客户端对公开站点跑
+  `check({force:true, stage:true})` → `{ok:true, state:'staged', version:'0.22.4'}`，
+  即「检查 → Ed25519 验签 → 下载 → 逐文件 SHA-256」全 PASS。
+- 本地提交 `147b009`（9 个文件），**未 push**（GitHub 账号仍 suspended）。
+- 用户选择「自己重启」本机桌宠，所以当前进程仍是 17:23 启动的 0.22.3；
+  磁盘代码已是 0.22.4，重启后生效。
+
+---
+
+## 2026-11-07 17:45–18:20 · 0.22.5 多人房间缺陷集中修复
+
+用户一次性报了 6 个问题，都出现在 3 人以上房间。逐条定位：
+
+1. **重启后好友归零 + 出现「两个我」**（数据层，最严重）
+   - 只读诊断发现 `peer-identity.json` 能读、格式正确、`canCrypt=true`，
+     但 `decryptStringAsync` 返回 `{shouldReEncrypt, result}` 对象而不是字符串，
+     `JSON.parse(object)` 必然抛错 → `_read()` 返回 false → `_create()` 重建身份并覆盖文件
+     → `friends-v1.json` 的 `owner` 与当前 `fp` 不一致 → 整张好友表不加载。
+   - 身份密文本体没坏：同步 `decryptString` 能解出 JWK，
+     `fingerprintOf(pub)` = `friends.owner` = `xoqaEKfh5qjAo8X0gfAiQY`。
+   - 修复 `peer-identity.js`：新增 `_decrypt` / `_encrypt` 收口三种返回形状
+     （string / Uint8Array / `{result}`）；加密统一转 Buffer 再 base64；
+     身份文件改 tmp+rename 原子写；已存在时先尝试采用已有身份；
+     解不开的旧文件保留 `.broken-<ts>` 备份，绝不静默销毁。
+   - 真机只读验证：`identity read: true fp: xoqaE…`，`friends loaded: 2`
+     （Zacky / Lim）—— 好友没有丢，修复后能读回。
+2. **3 人以上拖不动访客**：`hitPet()` 排除了 `animating` 节点，
+   多人房里只要有一只卡在动画状态就抓不住。改为拖动优先：
+   放宽命中区到 38×98，允许抓正在动画的访客，并在 pointerdown 里
+   `cancelContact()` + 清 `animating`。
+3. **传球和击掌一样、没有球**：`duo_passball` 只有缩放关键帧。
+   在 `contactDuo()` 里补了一颗球，去程 620ms、回程 700ms，带光晕，
+   cleanup 里统一清理；`peers.css` 新增 `.qc-peer-ball`。
+4. **探头和抢鼠标一样**：`steal` / `shake` 在场景表里没有同名项，
+   拼 `prank_` 后找不到就静默不播；本地事件还把 `level>1` 统一画成 `peek`。
+   访客层加 `KIND_SCENE = {steal:'fakecursor', shake:'runby'}`，
+   `peer-net.js` 本地事件改用真实 kind。
+5. **回执刷屏**：新增 `peerHideReceipts` 配置 + 设置开关；
+   `peer-net.js` 加 `receiptNote()`，互动类提示受开关控制，
+   发送失败等真错误仍走 `feedback`。
+6. **回到最新按钮挡视线**：改成右下角 34px 圆形箭头（`.chat-latest`）。
+
+### 好友界面
+按在线/离线分组、顶部统计「N 位好友 · M 人在线」、
+行首头像状态点（在线绿/离线灰）、离线行降透明度、空列表改卡片引导。
+
+### 验证
+- 全量单测 **198 条全绿**（身份新增 2 条：Electron 45 `{result}` 形状、多开不覆盖）。
+- 五个真窗口回归全 PASS。
+- 真机只读：身份与 2 个好友都能加载。
+
+### 状态
+版本 `0.22.4 → 0.22.5`；产物已生成本地包。**尚未发布到公开站点**——
+发布需要用户确认（本轮用户只报 bug，未要求发布）。

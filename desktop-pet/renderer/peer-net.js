@@ -60,6 +60,7 @@
     verified: new Set(),
     ackSeen: new Set(),     // 实际回过 ack 的 fp（兼容不声明能力但会回执的版本）
     hintAt: 0,              // 「对方不回执」提示的节流时间
+    hideReceipts: false,    // 设置里的「隐藏互动回执提示」
     entering: new Map(),
     helloAt: new Map(),
     lastPose: null,
@@ -152,13 +153,19 @@
     pushChat({ sys: true, text: text });
     flushFrame();
   }
+  /* 互动回执（已提交 / 已接收 / 未收到）属于过程提示，不是聊天内容。
+     设置里打开「隐藏互动回执提示」就全部静音；发送失败这类真错误仍走 feedback。 */
+  function receiptNote(text) {
+    if (S.hideReceipts) return;
+    feedback(text);
+  }
   /* 旧版本 / 掉线是持续状态，每点一次互动就刷一条「结果未知」太吵。
      同一类提示一分钟内最多出一次，正常回执结果不受影响。 */
   function hintOnce(text) {
     const now = Date.now();
     if (now - S.hintAt < 60000) return;
     S.hintAt = now;
-    feedback(text);
+    receiptNote(text);
   }
 
   function interactive(type, payload, to, localEvent) {
@@ -191,7 +198,7 @@
 
     const row = { targets: new Set(ackers), timer: null };
     pendingReceipts.set(id, row);
-    if (ackers.length === peers.length) feedback('互动已提交，等待对方回执…');
+    if (ackers.length === peers.length) receiptNote('互动已提交，等待对方回执…');
     row.timer = setTimeout(() => {
       if (pendingReceipts.delete(id)) {
         hintOnce('未收到 ' + row.targets.size + ' 位朋友的回执：对方可能刚断线或窗口正忙，' +
@@ -498,7 +505,7 @@
         if (!row || !row.targets.delete(fp)) break;
         if (!row.targets.size) { clearTimeout(row.timer); pendingReceipts.delete(r.ref); }
         const name = String(snap.nick || '朋友').slice(0, 24);
-        feedback(name + '：' + (!r.ok ? (resultLabels[r.why] || '执行失败，请稍后重试')
+        receiptNote(name + '：' + (!r.ok ? (resultLabels[r.why] || '执行失败，请稍后重试')
           : r.kind === 'prank' && r.level > 1 ? '已执行系统互动'
           : '已接收，动画已交给播放队列'));
         break;
@@ -607,6 +614,7 @@
     S.roomEpoch = String(cfg.roomEpoch || '');
     S.nick = String(cfg.nick || '');
     S.maxPeople = P.clampNum(cfg.maxPeople, 2, 8, 4);
+    S.hideReceipts = !!cfg.hideReceipts;
     S.sessionId = String(cfg.sessionId || eid());
     S.sessionStart = performance.now();
     S.joinedAt = Date.now();
@@ -776,7 +784,9 @@
       if (!/^(fakecursor|giant|runby|peek|shake|steal)$/.test(kind)) {
         return { ok: false, reason: 'bad-kind' };
       }
-      return { ok: interactive('prank', { kind: kind, level: level }, cmd.to, { k: 'prank', kind: level > 1 ? 'peek' : kind }) };
+      /* 本地事件也用真实 kind：以前 level>1 一律当 peek，
+         于是「抢鼠标」在自己屏幕上永远长得像探头。 */
+      return { ok: interactive('prank', { kind: kind, level: level }, cmd.to, { k: 'prank', kind: kind }) };
     }
 
     /* 远端到场：本地桌宠回应一下，不回传（origin=remote 由 pet.js 负责） */

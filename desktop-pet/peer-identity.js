@@ -172,6 +172,52 @@ class PeerIdentity {
     this.fp = fingerprintOf(jwk.x);
   }
 
+  /* Electron 45 的 decryptStringAsync 返回的是 { shouldReEncrypt, result }，
+     不是字符串；旧版/其他平台可能返回 string 或 Buffer。
+     以前直接把返回值丢给 JSON.parse，对象会变成 "[object Object]"，
+     于是每次启动都判定「解不开」→ 重建身份 → 好友表 owner 对不上全部作废。
+     这里统一收口，三种形状都认；同步接口作为兜底（实测在这版仍可用）。 */
+  async _decrypt(buf) {
+    const s = this.safeStorage;
+    if (!s) return null;
+    const asText = (v) => {
+      if (typeof v === 'string') return v;
+      if (Buffer.isBuffer(v) || v instanceof Uint8Array) return Buffer.from(v).toString('utf8');
+      if (v && typeof v.result === 'string') return v.result;
+      if (v && (Buffer.isBuffer(v.result) || v.result instanceof Uint8Array)) {
+        return Buffer.from(v.result).toString('utf8');
+      }
+      return null;
+    };
+    if (typeof s.decryptStringAsync === 'function') {
+      try {
+        const t = asText(await s.decryptStringAsync(buf));
+        if (t) return t;
+      } catch (e) {}
+    }
+    try { return asText(s.decryptString(buf)); } catch (e) { return null; }
+  }
+
+  /* 加密侧同理：异步接口可能回 Uint8Array 或 { result }，
+     直接 .toString('base64') 会得到逗号串，写进去就再也解不开了。 */
+  async _encrypt(text) {
+    const s = this.safeStorage;
+    if (!s) return null;
+    const asBuf = (v) => {
+      if (Buffer.isBuffer(v)) return v;
+      if (v instanceof Uint8Array) return Buffer.from(v);
+      if (v && (Buffer.isBuffer(v.result) || v.result instanceof Uint8Array)) return Buffer.from(v.result);
+      return null;
+    };
+    if (typeof s.encryptStringAsync === 'function') {
+      try {
+        const b = asBuf(await s.encryptStringAsync(text));
+        if (b) return b;
+      } catch (e) {}
+    }
+    try { return asBuf(s.encryptString(text)); } catch (e) { return null; }
+  }
+
   /* 读不到、解不开、格式不对，一律当「没有」，重新生成 */
   async _read() {
     let raw;
@@ -181,9 +227,8 @@ class PeerIdentity {
       if (!o || o.v !== 1 || !o.enc || typeof o.priv !== 'string') return false;
       if (!(await this._canCrypt())) return false;     // 换机/换账户后解不开，当新安装
       const buf = Buffer.from(o.priv, 'base64');
-      const json = typeof this.safeStorage.decryptStringAsync === 'function'
-        ? await this.safeStorage.decryptStringAsync(buf)
-        : this.safeStorage.decryptString(buf);
+      const json = await this._decrypt(buf);
+      if (!json) return false;
       const jwk = JSON.parse(json);
       this._adopt(jwk);
       this.persistent = true;
@@ -203,15 +248,33 @@ class PeerIdentity {
 
     if (await this._canCrypt()) {
       try {
-        const json = JSON.stringify(jwk);
-        const enc = typeof this.safeStorage.encryptStringAsync === 'function'
-          ? await this.safeStorage.encryptStringAsync(json)
-          : this.safeStorage.encryptString(json);
+        const enc = await this._encrypt(JSON.stringify(jwk));
+        if (!enc) throw new Error('encrypt-failed');
         fs.mkdirSync(this.dir, { recursive: true });
         const body = JSON.stringify({
           v: 1, enc: true, priv: enc.toString('base64'), pub: this.pub, createdAt: this.createdAt
         }, null, 2);
-        fs.writeFileSync(this.file, body, 'utf8');
+
+        /* 原子写 + 不覆盖已有身份：多开时两个实例同时启动，
+           后写的不能把先写的私钥踩掉，否则下次启动就换身份、好友全部失效。
+           文件存在但解不开时先留一份 .broken-*，绝不静默销毁。 */
+        const tmp = this.file + '.' + process.pid + '.tmp';
+        fs.writeFileSync(tmp, body, 'utf8');
+        if (fs.existsSync(this.file)) {
+          let adopted = false;
+          try { adopted = await this._read(); } catch (e) { adopted = false; }
+          if (adopted) {
+            try { fs.unlinkSync(tmp); } catch (e) {}
+            return this;      // 用另一个实例已经写好的身份，而不是覆盖
+          }
+          try { fs.copyFileSync(this.file, this.file + '.broken-' + Date.now()); } catch (e) {}
+        }
+        try {
+          fs.renameSync(tmp, this.file);
+        } catch (e) {
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          throw e;
+        }
         this.persistent = true;
       } catch (e) {
         // 写不进去就只保留内存身份；绝不退回明文

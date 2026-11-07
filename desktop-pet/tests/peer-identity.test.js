@@ -161,3 +161,36 @@ test('邀请码：多复制字符不会被静默截断', async () => {
   });
   assert.equal(parseInvite(code + 'x').ok, false);
 });
+
+/* Electron 45 的 decryptStringAsync 返回 { shouldReEncrypt, result }，
+   旧代码直接 JSON.parse(object) 会失败 → 每次启动重建身份 → 好友全部作废。 */
+test('异步解密返回 {shouldReEncrypt,result} 时仍能读回原身份', async () => {
+  const dir = tmpDir();
+  const a = await new PeerIdentity({ dir, safeStorage: fakeSafe }).loadOrCreate();
+  const before = a.fp;
+  assert.equal(a.persistent, true);
+
+  const electron45 = {
+    isAsyncEncryptionAvailable: async () => true,
+    isEncryptionAvailable: () => true,
+    encryptStringAsync: async (s) => fakeSafe.encryptString(s),
+    encryptString: fakeSafe.encryptString,
+    decryptStringAsync: async (b) => ({ shouldReEncrypt: false, result: fakeSafe.decryptString(b) }),
+    decryptString: fakeSafe.decryptString
+  };
+  const b = new PeerIdentity({ dir, safeStorage: electron45 });
+  assert.equal(await b._read(), true);
+  assert.equal(b.fp, before);
+  assert.equal(b.persistent, true);
+});
+
+/* 多开时两个实例同时启动：后启动的不能把先写好的私钥覆盖掉 */
+test('身份文件已存在时 _create 采用已有身份而不是覆盖', async () => {
+  const dir = tmpDir();
+  const a = await new PeerIdentity({ dir, safeStorage: fakeSafe }).loadOrCreate();
+  const fp = a.fp;
+  const b = new PeerIdentity({ dir, safeStorage: fakeSafe });
+  await b._create();
+  assert.equal(b.fp, fp, '必须沿用已有身份的指纹');
+  assert.equal(b.persistent, true);
+});

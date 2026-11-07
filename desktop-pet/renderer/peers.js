@@ -296,6 +296,8 @@
     let animB = null;
     let guard = 0;
     let burstTimer = 0;
+    let ballTimer = 0;
+    let ball = null;
     let cleaned = false;
 
     /* 只清一次。原来用 contactBusy 当「已清过」的标记，
@@ -307,6 +309,9 @@
       contactBusy = false;
       if (guard) clearTimeout(guard);
       if (burstTimer) clearTimeout(burstTimer);
+      if (ballTimer) clearTimeout(ballTimer);
+      try { ball && ball.remove(); } catch (e) {}
+      ball = null;
       /* fill:'forwards' 的动画结束后仍然压着 style.transform，
          不 cancel 的话这只桌宠从此再也动不了。 */
       try { animA && animA.cancel(); } catch (e) {}
@@ -363,6 +368,36 @@
         const opt = { duration: DUR, easing: 'linear', fill: 'forwards' };
         animA = selfNode.root.animate(keys(p1, a1), opt);
         animB = n.root.animate(keys(p2, a2), opt);
+
+        /* 传球必须有球：以前 duo_passball 和击掌共用同一套关键帧，
+           只有 hop 高 8px，看起来完全一样。这里补一颗真的在两人之间往返的球。 */
+        if (id === 'duo_passball') {
+          ballTimer = setTimeout(function () {
+            if (cleaned || nodes.get(n.fp) !== n) return;
+            const b = document.createElement('div');
+            b.className = 'qc-peer-ball';
+            b.style.left = p1.x + 'px';
+            b.style.top = (p1.y - 40 * s) + 'px';
+            layer.appendChild(b);
+            ball = b;
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            const fly = b.animate([
+              { transform: 'translate3d(0,0,0) scale(.7)', offset: 0 },
+              { transform: 'translate3d(' + (dx * .5).toFixed(1) + 'px,' + (dy * .5 - 44 * s).toFixed(1) + 'px,0) scale(1.12)', offset: .5 },
+              { transform: 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(.7)', offset: 1 }
+            ], { duration: 620, easing: 'cubic-bezier(.35,.6,.35,1)', fill: 'forwards' });
+            fly.onfinish = function () {
+              if (cleaned || !ball) return;
+              const back = ball.animate([
+                { transform: 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(.7)', offset: 0 },
+                { transform: 'translate3d(' + (dx * .45).toFixed(1) + 'px,' + (dy * .45 - 52 * s).toFixed(1) + 'px,0) scale(1.15)', offset: .5 },
+                { transform: 'translate3d(0,0,0) scale(.7)', offset: 1 }
+              ], { duration: 700, easing: 'cubic-bezier(.35,.6,.35,1)', fill: 'forwards' });
+              back.onfinish = function () { try { ball && ball.remove(); } catch (e) {} ball = null; };
+            };
+          }, Math.round(DUR * 0.24));
+        }
 
         /* 相遇的瞬间炸一圈星，为的是让「碰到」读得出来 */
         burstTimer = setTimeout(function () {
@@ -434,10 +469,16 @@
         fallbackDuo(n, id);
       }
     } else if (ev.k === 'prank') {
-      // 视觉级恶作剧：只在这个节点上播，不碰系统
-      const name = 'prank_' + String(ev.kind || 'peek');
+      /* 主进程的 kind 里有 steal / shake，场景表里没有同名动画。
+         以前直接拼 'prank_' + kind，找不到就静默什么都不播，
+         看起来就变成「抢鼠标和探头一模一样」。这里显式各自映射。 */
+      const KIND_SCENE = { steal: 'fakecursor', shake: 'runby' };
+      const kind = String(ev.kind || 'peek');
+      const name = 'prank_' + (KIND_SCENE[kind] || kind);
       if (Q.sceneRegistry && Q.sceneRegistry[name]) {
         Q.director.play(n.fp, name, ctxFor(n));
+      } else {
+        Q.director.play(n.fp, 'prank_peek', ctxFor(n));
       }
     }
   }
@@ -496,9 +537,12 @@
     mouseActive = active;
     if (api.peerMouse) api.peerMouse(active);
   }
+  /* 拖动优先级最高：正在播动画的访客也必须能抓。
+     以前这里把 animating 排除掉，多人房里只要有一只卡在动画状态
+     （接触动画被顶掉、场景超时没清干净），玩家就完全拖不动它。 */
   function hitPet(x, y) {
-    return [...nodes.values()].reverse().find(n => !n.animating && !n.root.dataset.queue &&
-      Math.abs(x-n.x)<34*petScale && y>=n.y-65*petScale && y<=n.y+24);
+    return [...nodes.values()].reverse().find(n => !n.dragging && !n.root.dataset.queue &&
+      Math.abs(x-n.x)<38*petScale && y>=n.y-70*petScale && y<=n.y+28);
   }
   window.addEventListener('mousemove', e => {
     if (drag) return;
@@ -510,6 +554,10 @@
     if (!n) return;
     e.preventDefault();
     Q.director.cancel(n.fp, 'local-drag');
+    /* 抓住就接管：把可能残留的接触动画 / 动画标记一并清掉，
+       否则节点会一直以 animating 状态被排到互动之外。 */
+    try { if (n.cancelContact) n.cancelContact(); } catch (err) {}
+    n.animating = false;
     drag = {n, dx:e.clientX-n.x, dy:e.clientY-n.y, id:e.pointerId};
     n.dragging = true;
     n.root.dataset.dragging = '1';

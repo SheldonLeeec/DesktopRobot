@@ -27,6 +27,9 @@
     peerEntrance:   { type: 'enum',   values: ['random', 'portal', 'door', 'edge', 'comet', 'beam', 'bloom'], def: 'random' },
     peerGreet:      { type: 'bool',   def: true },
     peerShowName:   { type: 'bool',   def: true },
+    /* 互动回执是「已提交/已接收/未收到」这类系统消息，不是聊天内容。
+       人多时每发一次动作都刷一条，太吵；给一个总开关。 */
+    peerHideReceipts:{ type: 'bool',  def: false },
     peerAllowPat:   { type: 'bool',   def: true },
     /* 提醒响的时候给朋友一个铃铛（不带标题） */
     peerShareNotice:{ type: 'bool',   def: true },

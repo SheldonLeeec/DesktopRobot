@@ -814,7 +814,8 @@ function peerConnectArgs(cfg, room) {
     nick: cfg.peerNick || ('小蓝-' + String(peerIdentity ? peerIdentity.fp : '').slice(0, 2)),
     maxPeople: cfg.peerMaxPeople,
     turn: cfg.peerTurn || '',
-    relayUrls: cfg.peerRelayUrls || ''
+    relayUrls: cfg.peerRelayUrls || '',
+    hideReceipts: !!cfg.peerHideReceipts
   };
 }
 
