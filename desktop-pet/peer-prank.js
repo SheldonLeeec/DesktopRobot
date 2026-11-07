@@ -125,6 +125,9 @@ if ($name -match '${BLOCK_PS}') { exit 2 }
 
 $orig = [System.Windows.Forms.Cursor]::Position
 $taken = $false
+$bounds = [System.Windows.Forms.Screen]::FromPoint($orig).Bounds
+if ($orig.X + $Dx -ge $bounds.Right) { $Dx = -[Math]::Abs($Dx) }
+if ($orig.Y + $Dy -lt $bounds.Top) { $Dy = [Math]::Abs($Dy) }
 try {
   for ($i = 1; $i -le 20; $i++) {
     $k = $i / 20.0
@@ -195,7 +198,8 @@ class PrankRunner extends EventEmitter {
     if (max < 1) return { ok: false, level: 0, why: 'off' };
 
     const want = Math.max(1, Math.min(3, Number(level) || 1));
-    const eff = Math.min(want, max);
+    if (want > max) return { ok: false, level: 0, why: 'degraded' };
+    const eff = want;
 
     const fp = String(fromFp || '');
     const arr = (this.rate.get(fp) || []).filter((x) => t - x < 3600000);
@@ -269,6 +273,7 @@ class PrankRunner extends EventEmitter {
       const m = this._map(r, { 2: 'blocked', 3: 'no-window', 4: 'maximized', 5: 'rect-fail' });
       result = { ok: m.ok, level: level, why: m.why };
       /* 脚本自己回读过窗口位置，restored=False 说明没能归位，别报成功 */
+      if (result.ok && /moved=0(?:\s|$)/i.test(r.out || '')) result = { ok: false, level: level, why: 'not-moved' };
       if (result.ok && /restored=False/i.test(r.out || '')) {
         result = { ok: false, level: level, why: 'restore-failed' };
       }

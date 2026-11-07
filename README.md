@@ -193,12 +193,39 @@ Key 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请�
 
 ## 自动更新
 
-- 默认「只提示」：每 60 分钟查一次 GitHub Release（标签形如 `pet-v0.20.0`）
-- 设置 → 联机 底部可以改成「自动下载，退出时安装」或关闭；
-  频率可选 15 分钟 / 1 小时 / 3 小时 / 每天
+- 默认「只提示」：每 60 分钟查一次公开更新源上的 `releases.json`（兼容 GitHub Release 的格式）
+- 更新源默认是公开的下载页镜像；GitHub 账号被停用期间不再依赖 `api.github.com`
+- 「好友与联机 → 设置 → 自动更新」里可以改成「自动下载，退出时安装」或关闭；
+  频率可选 15 分钟 / 1 小时 / 3 小时 / 每天；「更新源」可填自定义 https 地址，留空用内置
 - 只下载程序文件（约 280 KB），保留 Electron 本体；退出时备份 → 替换 → 重启
 - manifest 用 Ed25519 验签，每个文件再校验 sha256；任何一步失败都会倒回备份
 - 发布方换签名密钥后，旧版本会拒绝新包 —— 这种情况要发一次完整安装包
+
+## 发布新版本（维护者）
+
+公开下载页和自动更新用的是**同一个站点**、同一条分享链接，不需要 GitHub。
+已经装好桌宠的人，从 `pet-v0.22.2` 起都会来这里查更新：
+
+1. 改 `desktop-pet/package.json` 里的 `version`（必须比线上索引里的版本大，
+   同版本号重打包会被客户端当成「已是最新版本」）
+2. `cd desktop-pet && node tools/release-pet.js "本次更新说明"`
+   → 生成 `dist/desktop-pet-<版本>.zip/.json/.sig`，manifest 自动 Ed25519 签名
+3. `node tools/pack-dist.js` → 生成 `dist/quizcopilot-pet-<版本>-win-x64.zip` 整包
+4. 把这两组产物复制进 `pet-release-site/`，重新生成 `releases.json`
+   （`tag_name` 必须是 `pet-v<版本>`，`assets` 写三件套的相对文件名）和无扩展名的 `releases` 副本
+5. 重新发布 `pet-release-site/` 目录，**保持同一个分享链接**。
+   下载页会从索引自动读取最新版本，不用每次改 HTML
+6. 客户端按设置频率自动检查，或在「设置 → 自动更新」点「立即检查」
+
+注意：
+
+- 分享链接**必须带完整的 `?sharecode=...`**，站点对每个请求都校验它；
+  程序内置的 `DEFAULT_SOURCE`（`peer-update.js`）就是完整地址，所以自动更新不受影响
+- 换域名或换分享码时，旧整包里写死的默认源会失效：要改 `DEFAULT_SOURCE`
+  并让用户重新下载整包，或者让用户在设置页的「更新源」里填新地址
+- 签名私钥 `desktop-pet/tools/release-key.local.json` 绝不进整包、绝不提交；
+  换密钥后旧客户端会拒绝新包，只能重新发一次完整安装包
+- 文档：`docs/peer-dev-log.md` 记每次开发与排障，`CHANGELOG.md` 记每个版本改动
 
 ## 项目结构
 

@@ -129,12 +129,47 @@
     const v = P.validateEnvelope(env);
     if (!v.ok) { log('drop-out:' + v.reason); return false; }
     try {
-      S.net.send(env, target);
+      Promise.resolve(S.net.send(env, target)).catch(() => {
+        log('send-fail:' + type);
+        if (o.eventId) feedback('发送失败，请检查连接后重试');
+      });
       return true;
     } catch (e) {
       log('send-fail');
       return false;
     }
+  }
+
+  const pendingReceipts = new Map();
+  const resultLabels = { off: '未开启互动权限', deny: '拒绝接收互动', panic: '已开启紧急停止',
+    cooldown: '互动冷却中，请两分钟后再试', hour: '已达到每小时互动上限', blocked: '当前窗口受保护',
+    'no-window': '没有可操作的前台窗口', maximized: '前台窗口已最大化或最小化，请先还原窗口',
+    'rect-fail': '无法读取窗口位置', 'restore-failed': '窗口未能归位', 'not-moved': '系统未允许移动窗口',
+    taken: '鼠标被用户接管，已停止', degraded: '权限不足，未执行系统操作' };
+  function feedback(text) {
+    pushChat({ sys: true, text: text });
+    flushFrame();
+  }
+  function interactive(type, payload, to, localEvent) {
+    const targets = Array.from(S.peerIds.keys()).filter(fp => (!to || fp === to) && S.verified.has(S.peerIds.get(fp)));
+    if (!targets.length) { feedback('未发送：房间里还没有已连接的朋友'); return false; }
+    const id = eid();
+    const row = { targets: new Set(targets), timer: null };
+    pendingReceipts.set(id, row);
+    if (!send(type, payload, { to: to || '', eventId: id })) {
+      pendingReceipts.delete(id); feedback('发送失败，请重新连接'); return false;
+    }
+    if (localEvent) for (const fp of targets) S.events.push(Object.assign({ fp }, localEvent));
+    feedback('互动已提交，等待对方回执…');
+    row.timer = setTimeout(() => {
+      if (pendingReceipts.delete(id)) feedback('未收到 ' + row.targets.size + ' 位朋友的回执：可能断线或使用旧版本，执行结果未知');
+    }, 12000);
+    return true;
+  }
+  function receipt(env, fp, result) {
+    if (!env.eventId) return;
+    send('ack', { ref: env.eventId, ok: !!result.ok, why: String(result.why || '').slice(0, 32),
+      level: result.level || 0, kind: env.type }, { to: fp });
   }
 
   function readLook() {
@@ -214,7 +249,7 @@
       self: !!entry.self,
       sys: !!entry.sys
     });
-    if (S.chatLog.length > 80) S.chatLog.splice(0, S.chatLog.length - 80);
+    if (S.chatLog.length > 500) S.chatLog.splice(0, S.chatLog.length - 500);
   }
 
   function flushFrame() {
@@ -247,7 +282,7 @@
       try {
         api.sendPeerFrame({
           peers: peers, events: events, room: S.roomLabel, relays: S.relays,
-          joined: !!S.on, self: selfLook(), chat: S.chatLog.slice(-60)
+          joined: !!S.on, self: selfLook(), chat: S.chatLog.slice(-500)
         });
       } catch (e) {}
     }, 60);
@@ -309,6 +344,7 @@
           onLeave(peerId);
           return;
         }
+        api.peerCommand('friends-met', {fp:fp,pub:pub,nick:P.sanitizeText(q.nick,24)}).catch(()=>{});
         S.peerFp.set(peerId, fp);
         S.peerIds.set(fp, peerId);
         S.verified.add(peerId);
@@ -369,6 +405,9 @@
     const fp = snap.fp || S.peerFp.get(peerId) || '';
 
     switch (env.type) {
+      case 'friend':
+        api.peerCommand('friends-offer-in', {fp:fp,secret:env.payload.secret}).catch(()=>{});
+        break;
       case 'chat':
         S.events.push({
           k: 'chat',
@@ -391,29 +430,42 @@
         break;
 
       case 'effect':
-        if (env.payload.k === 'pat') S.events.push({ k: 'pat', fp: fp });
+        if (env.payload.k === 'pat') { S.events.push({ k: 'pat', fp: fp }); receipt(env, fp, { ok: true }); }
         /* 「他那边有提醒」：只有信号，没有文字 */
         else if (env.payload.k === 'notice') S.events.push({ k: 'notice', fp: fp });
         break;
 
       case 'duo':
         S.events.push({ k: 'duo', fp: fp, id: String(env.payload.id || 'duo_wave').slice(0, 24) });
+        receipt(env, fp, { ok: true });
         break;
 
       case 'prank':
         /* 恶作剧不在渲染层做授权：一律交给主进程判断，
            它掌握配置、频控和系统执行器。 */
         try {
-          api.peerCommand('prank-in', {
+          Promise.resolve(api.peerCommand('prank-in', {
             fromFp: fp,
             fromNick: snap.nick || '',
             kind: String(env.payload.kind || '').slice(0, 24),
             level: P.clampNum(env.payload.level, 1, 3, 1),
             msgId: env.eventId || ''
-          });
+          })).then(r => receipt(env, fp, r || { ok: false, why: 'error' }))
+            .catch(() => receipt(env, fp, { ok: false, why: 'error' }));
         } catch (e) {}
         break;
 
+      case 'ack': {
+        const r = env.payload;
+        const row = pendingReceipts.get(r.ref);
+        if (!row || !row.targets.delete(fp)) break;
+        if (!row.targets.size) { clearTimeout(row.timer); pendingReceipts.delete(r.ref); }
+        const name = String(snap.nick || '朋友').slice(0, 24);
+        feedback(name + '：' + (!r.ok ? (resultLabels[r.why] || '执行失败，请稍后重试')
+          : r.kind === 'prank' && r.level > 1 ? '已执行系统互动'
+          : '已接收，动画已交给播放队列'));
+        break;
+      }
       case 'bye':
         onLeave(peerId);
         return;
@@ -490,8 +542,26 @@
 
   /* ---------------- 命令 ---------------- */
 
+  /* 主进程的 joinRoom 只是把连接指令发过来，它并不知道这边是否真的连上了。
+     把结果报回去，面板才不会在「指令发出去了」和「房间连上了」之间装傻。 */
+  function reportConnect(ok, reason) {
+    try {
+      if (api.sendPeerConnectResult) {
+        api.sendPeerConnectResult({
+          ok: !!ok,
+          reason: String(reason || '').slice(0, 80),
+          room: S.roomLabel,
+          at: Date.now()
+        });
+      }
+    } catch (e) {}
+  }
+
   function connect(cfg) {
-    if (!cfg || !cfg.roomId) return { ok: false, reason: 'no-room' };
+    if (!cfg || !cfg.roomId) {
+      reportConnect(false, 'no-room');
+      return { ok: false, reason: 'no-room' };
+    }
     if (S.on) leave();
 
     S.roomId = String(cfg.roomId);
@@ -515,6 +585,8 @@
     S.entering.clear();
     S.helloAt.clear();
     S.events.length = 0;
+    for (const row of pendingReceipts.values()) clearTimeout(row.timer);
+    pendingReceipts.clear();
     S.chatLog.length = 0;
     S.lastPose = null;
     S.lastPoseAt = 0;
@@ -526,7 +598,9 @@
       );
     } catch (e) {
       S.net = null;
-      return { ok: false, reason: String((e && e.message) || e) };
+      const why = String((e && e.message) || e);
+      reportConnect(false, why);
+      return { ok: false, reason: why };
     }
 
     S.on = true;
@@ -557,6 +631,7 @@
        而不是房里每个人的「X 加入了房间」（那对我是反的）。 */
     pushChat({ sys: true, text: '你加入了房间' });
 
+    reportConnect(true, '');
     flushFrame();
     return { ok: true, sessionId: S.sessionId };
   }
@@ -576,19 +651,32 @@
     S.entering.clear();
     S.events.length = 0;
     S.lastPose = null;
+    for (const row of pendingReceipts.values()) clearTimeout(row.timer);
+    pendingReceipts.clear();
     S.chatLog.length = 0;
     try { api.sendPeerFrame({ peers: [], events: [], chat: [], joined: false, room: '', relays: S.relays }); } catch (e) {}
     return { ok: true };
   }
 
   function onError(e) {
-    log('join-error:' + String((e && (e.error || e.reason)) || 'unknown').slice(0, 80));
+    const why = String((e && (e.error || e.reason)) || 'unknown').slice(0, 80);
+    log('join-error:' + why);
+    /* 房间对象是本地建的，S.on 已经 true，界面会显示「已进房」；
+       但密码不对 / 中继全挂 / 对端握手失败时其实谁都连不上。
+       单独把这条失败报出去，别让人对着「等朋友」干等。 */
+    reportConnect(false, 'relay:' + why);
   }
 
   function command(cmd) {
     if (!cmd) return;
     const action = String(cmd.action || '');
 
+    if (window.__friendTransport && window.__friendTransport(cmd)) return {ok:true};
+    if (action === 'friend-offer') {
+      const ok=send('friend',{secret:cmd.secret},{to:cmd.to,eventId:eid()});
+      if (!ok) api.peerCommand('friends-error',{text:'好友申请未能发出：对方已离开房间，请取消申请后重试'}).catch(()=>{});
+      return {ok};
+    }
     if (action === 'connect') return connect(cmd);
     if (action === 'leave') return leave();
     if (action === 'status') {
@@ -630,7 +718,7 @@
     }
 
     if (action === 'pat') {
-      return { ok: send('effect', { k: 'pat' }, { to: cmd.to || '', eventId: eid() }) };
+      return { ok: interactive('effect', { k: 'pat' }, cmd.to, { k: 'pat' }) };
     }
 
     if (action === 'duo') {
@@ -638,7 +726,7 @@
       // 主窗没有 scene-registry（那是访客层的），所以只校验命名规则，
       // 具体场景是否存在由访客层自己兜底。
       if (!/^duo_[a-z]{2,16}$/.test(id)) return { ok: false, reason: 'bad-duo' };
-      return { ok: send('duo', { id: id }, { to: cmd.to || '', eventId: eid() }) };
+      return { ok: interactive('duo', { id: id }, cmd.to, { k: 'duo', id: id }) };
     }
 
     if (action === 'prank') {
@@ -647,7 +735,7 @@
       if (!/^(fakecursor|giant|runby|peek|shake|steal)$/.test(kind)) {
         return { ok: false, reason: 'bad-kind' };
       }
-      return { ok: send('prank', { kind: kind, level: level }, { to: cmd.to || '', eventId: eid() }) };
+      return { ok: interactive('prank', { kind: kind, level: level }, cmd.to, { k: 'prank', kind: level > 1 ? 'peek' : kind }) };
     }
 
     /* 远端到场：本地桌宠回应一下，不回传（origin=remote 由 pet.js 负责） */

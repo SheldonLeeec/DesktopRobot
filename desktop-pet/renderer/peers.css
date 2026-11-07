@@ -354,3 +354,9 @@
 @keyframes peer-symbol{0%{opacity:0;transform:translateY(20px) scale(.3)}35%{opacity:1;transform:translateY(0) scale(1.1)}65%{opacity:1;transform:translateY(-5px) scale(1)}100%{opacity:0;transform:translateY(-16px) scale(.8)}}
 @keyframes peer-mote{0%,25%{opacity:0;transform:rotate(var(--a)) translateY(-8px)}45%{opacity:1}100%{opacity:0;transform:rotate(var(--a)) translateY(-65px) scale(.3)}}
 @media(prefers-reduced-motion:reduce){.qc-peer-spectacle{display:none}}
+
+/* Only a pet's visible hit region accepts input; the rest of the desktop stays pass-through. */
+.qc-peer .qc-bot { pointer-events: auto; cursor: grab; touch-action: none; }
+.qc-peer[data-dragging="1"] .qc-bot { cursor: grabbing; }
+.qc-peer[data-dragging="1"] { z-index: 10; }
+.qc-peer[data-dragging="1"] .qc-name { opacity: 1; }

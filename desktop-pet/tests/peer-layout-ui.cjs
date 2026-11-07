@@ -1,0 +1,44 @@
+const {app,BrowserWindow,ipcMain}=require('electron');
+const path=require('node:path');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'peer-layout-')));
+ipcMain.handle('peer:command',()=>({ok:true}));
+let input=[];
+ipcMain.on('peer:mouse',(_e,on)=>input.push(on));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+app.whenReady().then(async()=>{
+ let w;
+ try{
+ w=new BrowserWindow({width:1000,height:800,show:false,webPreferences:{offscreen:true,backgroundThrottling:false,preload:path.resolve(__dirname,'../preload.js')}});
+ await w.loadFile(path.resolve(__dirname,'../renderer/peers.html'));
+ const data={peers:[{fp:'friend-test',nick:'朋友',nx:.95,ny:.95,entering:false}],events:[],cfg:{entrance:'off',showName:true},viewport:{area:{x:0,y:0,width:1000,height:800},bounds:{x:0,y:0,width:1000,height:800}}};
+ const read=()=>w.webContents.executeJavaScript(`(()=>{const n=window.__QC.S.shadow.querySelector('.qc-peer');const m=new DOMMatrix(getComputedStyle(n).transform);return {x:m.m41,y:m.m42};})()`);
+ w.webContents.send('peer:data',data);await wait(1000);
+ const before=await read();
+ data.peers[0].nx=.05;data.peers[0].ny=.1;
+ w.webContents.send('peer:data',data);await wait(300);
+ assert.deepEqual(await read(),before,'remote movement must not change local position');
+ w.webContents.sendInputEvent({type:'mouseMove',x:Math.round(before.x),y:Math.round(before.y-35)});await wait(100);
+ w.webContents.sendInputEvent({type:'mouseDown',x:Math.round(before.x),y:Math.round(before.y-35),button:'left',clickCount:1});
+ w.webContents.sendInputEvent({type:'mouseMove',x:300,y:300,movementX:-300,movementY:-300});
+ w.webContents.sendInputEvent({type:'mouseUp',x:300,y:300,button:'left',clickCount:1});await wait(150);
+ const after=await read();assert.ok(Math.abs(after.x-300)<2,'local dragging moves visitor');
+ w.webContents.send('peer:data',data);await wait(300);assert.deepEqual(await read(),after,'snapshot must not undo placement');
+ assert.ok(input.includes(true));assert.equal(input.at(-1),false,'release restores desktop pass-through');
+ await w.reload();await wait(400);w.webContents.send('peer:data',data);await wait(1000);
+ assert.deepEqual(await read(),after,'placement survives reload');
+ data.self={nx:.2,ny:.7,skin:'blue',wear:{}};
+ data.cfg.duoContact=true;
+ data.events=[{k:'duo',fp:'friend-test',id:'duo_highfive'}];
+ w.webContents.send('peer:data',data);await wait(2800);
+ assert.deepEqual(await read(),after,'contact animation restores local arrangement');
+ assert.equal(await w.webContents.executeJavaScript(`window.__QC.S.shadow.querySelectorAll('[data-self="1"]').length`),0,'self stand-in cleaned');
+ w.webContents.send('peer:data',data);await wait(250);
+ data.peers=[];data.events=[];w.webContents.send('peer:data',data);await wait(1500);
+ assert.equal(await w.webContents.executeJavaScript(`window.__QC.S.shadow.querySelectorAll('.qc-peer,[data-self="1"]').length`),0,'leaving during contact cleans all actors');
+ console.log('PASS contact return and departure cancellation');
+ console.log('PASS independent positions, native input drag, snapshot stability, mouse release, persisted layout');
+ }catch(e){console.error(e);process.exitCode=1;}finally{if(w)w.destroy();app.exit(process.exitCode||0);}
+});

@@ -66,7 +66,10 @@ contextBridge.exposeInMainWorld('petAPI', {
   /* 自己发出去的话在本机桌宠头顶冒一次泡（对面由对方那边负责） */
   sayLocal: (text, ms) => ipcRenderer.invoke('peer:say-local', { text: text, ms: ms }),
   sendPeerFrame: (snap) => ipcRenderer.send('peer:frame', snap),
+  /* 渲染层真正 connect 完把结果报回主进程，面板才知道「指令发出去了」≠「连上了」 */
+  sendPeerConnectResult: (r) => ipcRenderer.send('peer:connect-result', r),
   sendPeerLog: (line) => ipcRenderer.send('peer:log', line),
+  peerMouse: (active) => ipcRenderer.send('peer:mouse', active === true),
   onPeerData: (cb) => ipcRenderer.on('peer:data', (_e, d) => cb(d)),
   onPeerCmd: (cb) => ipcRenderer.on('peer:cmd', (_e, c) => cb(c)),
   onAnchor: (cb) => ipcRenderer.on('pet:anchor', (_e, a) => cb(a)),

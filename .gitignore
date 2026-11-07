@@ -21,6 +21,14 @@ _gen*.js
 # 打包产物（dist/*.zip）
 dist/
 
+# 公开下载站点的二进制产物：整包 156MB、更新包与签名每次由 dist 重新生成
+pet-release-site/*.zip
+pet-release-site/*.sig
+pet-release-site/desktop-pet-*.json
+
+# 已发布应用的内部标记文件
+.wbapp_*.genie
+
 # 模拟考场：生成物和临时浏览器配置不提交，只留 build.js / run.js
 lab/.chrome-profile/
 lab/.p*/

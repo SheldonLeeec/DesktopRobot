@@ -101,7 +101,7 @@
   .btn.wide { width: 100%; }
   .btn[disabled] { opacity: .45; cursor: not-allowed; }
 
-  .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .pane { min-height: 0; flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .tabs {
     display: flex; gap: 2px; padding: 8px 10px 0;
     border-bottom: 1px solid rgba(255, 255, 255, .07);
@@ -122,7 +122,9 @@
   .body[hidden] { display: none; }
 
   /* ---------------- 聊天 ---------------- */
-  .log { flex: 1; overflow: auto; padding: 12px 14px 6px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+  .log { min-height: 0; scrollbar-gutter: stable; flex: 1; overflow: auto; padding: 12px 14px 6px; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; }
+  .log > .msg { flex-shrink: 0; }
+  .log > .msg:first-child { margin-top: auto; }
   .msg { max-width: 84%; display: flex; flex-direction: column; gap: 2px; }
   .msg .who { font-size: 10.5px; color: #7f8a9c; padding: 0 2px; }
   .bubble {
@@ -137,7 +139,7 @@
   .msg.sys .bubble { background: transparent; color: #748092; font-size: 11px; padding: 2px 0; }
   .msg.emoji .bubble { font-size: 26px; line-height: 1.2; padding: 4px 8px; background: transparent; }
 
-  .composer { border-top: 1px solid rgba(255, 255, 255, .07); padding: 8px 12px 12px; }
+  .composer { flex-shrink: 0; border-top: 1px solid rgba(255, 255, 255, .07); padding: 8px 12px 12px; }
   .emoji { display: flex; gap: 3px; margin-bottom: 7px; }
   .emoji button {
     flex: 1; height: 26px; border-radius: 7px; cursor: pointer;
@@ -172,6 +174,12 @@
   .or { display: flex; align-items: center; gap: 10px; color: #626d80; font-size: 11px; margin: 16px 0; }
   .or::before, .or::after { content: ""; flex: 1; height: 1px; background: rgba(255, 255, 255, .08); }
   .tip { font-size: 11px; color: #6f7a8c; line-height: 1.6; }
+  /* 进房结果必须显示在引导页里。设置页那个 #saveMsg 此时是 hidden 的，
+     以前所有「加入失败」都写在那儿，用户看到的就是点了按钮毫无反应。 */
+  .obmsg { margin: 10px 0 0; min-height: 16px; font-size: 11.5px; line-height: 1.6; color: #8b95a7; }
+  .obmsg.ok { color: #6fd39a; }
+  .obmsg.bad { color: #e08a8a; }
+  .obmsg.busy { color: #e9c46a; }
 
   /* ---------------- 互动 ---------------- */
   .play { flex: 1; overflow: auto; padding: 14px; }
@@ -283,6 +291,22 @@
   .btn.primary{background:linear-gradient(120deg,#4779df,#7564d6);box-shadow:0 4px 12px #172c6733;}
   button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #b9ceff;outline-offset:3px;}
   @media(prefers-reduced-motion:reduce){.card,.tabs button{transition:none}.card:not(:disabled):hover{transform:none}}
+
+  .friends-page { overflow:auto; padding:18px; min-height:0; }
+  .friends-page h2 { margin:0 0 8px; font-size:20px; }
+  .friends-page h3 { font-size:13px; margin:22px 0 10px; }
+  .friend-help { color:#9ca9bf; font-size:12px; line-height:1.7; }
+  #friendNotice { color:#abd3ff; font-size:12px; line-height:1.6; margin:10px 0; }
+  .friend-row { display:flex; align-items:center; gap:10px; padding:12px; margin:8px 0; border:1px solid #344159; border-radius:12px; background:#202a3b; }
+  .friend-row .friend-info { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .friend-row small { display:block; color:#9ca9bf; margin-top:4px; }
+  .friend-row.request { border-color:#6c94cd; background:#26374e; flex-wrap:wrap; }
+  .friend-row button { flex-shrink:0; }
+  .friend-row button[data-friend-action=allow], .friend-row button[data-friend-action=accept], .friend-row button[data-friend-action=add] { background:#4c61ac; border-color:#7589d4; }
+  .friend-menu { position:fixed; z-index:999; width:185px; padding:6px; border:1px solid #536584; border-radius:10px; background:#202a3b; box-shadow:0 8px 26px #0008; }
+  .friend-menu button { display:block; width:100%; padding:10px; text-align:left; border:0; background:transparent; color:#e7edf7; cursor:pointer; }
+  .friend-menu button:hover { background:#354762; }
+  #friendBadge { color:#9fc9ff; }
 </style>
 </head>
 <body>
@@ -307,6 +331,7 @@
     <section class="pane">
       <nav class="tabs">
         <button data-tab="chat" class="on">聊天</button>
+        <button data-tab="friends">好友 <span id="friendBadge"></span></button>
         <button data-tab="play">互动</button>
         <button data-tab="set">设置</button>
       </nav>
@@ -326,10 +351,12 @@
             <input id="obCode" placeholder="粘贴邀请码 QC2.…" spellcheck="false">
           </div>
           <button class="btn wide" id="obJoin">加入</button>
-          <p class="tip" style="margin-top:14px">房间码就是钥匙，别贴在公开群里。</p>
+          <div class="obmsg" id="obMsg" role="status" aria-live="polite"></div>
+          <p class="tip" style="margin-top:8px">房间码就是钥匙，别贴在公开群里。</p>
         </div>
 
-        <div class="log" id="log" hidden></div>
+        <div class="log" id="log" hidden aria-label="聊天记录，可向上滚动"></div>
+        <button id="chatLatest" hidden style="flex-shrink:0;align-self:center;margin:4px;padding:5px 14px">↓ 回到最新消息</button>
         <div class="composer" id="composer" hidden>
           <div class="emoji" id="emoji"></div>
           <div class="inputrow">
@@ -339,9 +366,22 @@
         </div>
       </div>
 
+      <div class="body" id="tab-friends" hidden>
+        <div class="friends-page">
+          <h2>我的好友</h2>
+          <p class="friend-help">同房间时添加好友，以后不用再复制邀请码。右键好友或点击“申请加入”，对方同意后自动进入；对方没开房时会自动准备房间。</p>
+          <div id="friendNotice" role="status" aria-live="polite"></div>
+          <div id="friendRequests"></div>
+          <div id="friendList"></div>
+          <h3>当前房间 · 添加好友</h3>
+          <div id="friendCandidates"></div>
+          <p class="friend-help">双方需打开支持好友功能的桌宠并联网。好友请求和房间邀请都需要对方同意；入房申请 60 秒后失效。</p>
+        </div>
+      </div>
+      <div id="friendMenu" class="friend-menu" hidden role="menu"></div>
       <!-- 互动 -->
       <div class="body" id="tab-play" hidden>
-        <div class="play"><div class="play-intro"><b>给朋友一个小惊喜</b><p>选择下面的动作发送到房间。系统级效果需要对方单独授权。</p></div>
+        <div class="play"><div class="play-intro"><b>给朋友一个小惊喜</b><p>直接拖动桌面上的朋友，就能安排它的位置；摆放只影响你的电脑，并会自动记住。互动结束后回到原位。系统级效果需要对方单独授权。</p></div>
           <div class="grp-t">一起玩 · 对方屏幕上也会发生</div>
           <div class="grid">
             <button class="card" data-act="duo_highfive"><span class="ico">🤝</span><span><b>击掌</b><span>两只走到一起，炸一圈星</span></span></button>
@@ -389,6 +429,8 @@
               <button class="btn" id="sCopy" style="flex:1">复制邀请码</button>
               <button class="btn ghost" id="sLeave" style="flex:1">离开房间</button>
             </div>
+            <!-- 开机自动进房后引导页是隐藏的，得有个入口能直接换到别人的房间 -->
+            <button class="btn wide" id="sJoinOther" style="margin-top:8px">加入别人的房间</button>
           </div>
 
           <div class="sec">
@@ -473,6 +515,9 @@
                 </select>
               </div>
             </div>
+            <label style="display:block;margin-top:10px">更新源（留空用内置公开地址）</label>
+            <input type="text" id="sUpdBase" maxlength="512" placeholder="https://…" autocomplete="off" spellcheck="false">
+            <p class="tip" style="margin:6px 0 0">只接受 https 地址。换源后先点「保存」，再点「立即检查」。</p>
             <p class="tip" id="updStatus" style="margin:8px 0">当前版本 —</p>
             <div style="display:flex;gap:8px">
               <button class="btn" id="updCheck" style="flex:1">立即检查</button>

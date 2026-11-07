@@ -69,8 +69,21 @@ function makeInvite(parts) {
  * 调用方按 reason 决定提示文案，不要在这里写中文。
  */
 function parseInvite(text) {
-  const t = String(text == null ? '' : text).replace(/\s+/g, '');
+  /* 面板传的是 { invite }，开机自动进房传的是裸字符串；两种都在这里认，
+     免得上游哪条链路忘了拆包就变成 "[object Object]"。 */
+  const raw = (text && typeof text === 'object')
+    ? (text.invite != null ? text.invite : (text.text != null ? text.text : ''))
+    : text;
+  /* 从微信/QQ 复制过来常带零宽空格、智能引号、前后一句说明。
+     先把看不见的字符清掉，再尽量从整段文字里把码摘出来。
+     结尾的 (?![\w-]) 是故意的：多复制一个字符时宁可报错，
+     也不能悄悄截断成一个「看起来合法」的错误房间。 */
+  let t = String(raw == null ? '' : raw)
+    .replace(/[\s\u200B-\u200D\uFEFF\u2060]/g, '')
+    .replace(/[“”‘’"'`]/g, '');
   if (!t) return { ok: false, reason: 'format' };
+  const m = t.match(/QC2\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}(?![A-Za-z0-9_-])/);
+  if (m) t = m[0];
   if (/^QC1[-.]/i.test(t)) return { ok: false, reason: 'legacy' };
 
   const parts = t.split('.');

@@ -20,18 +20,18 @@
      否则会被当成未知类型丢掉 —— 这是故意的，宁可丢也不能放行。 */
   const TYPES = new Set([
     'hello', 'state', 'appearance', 'action', 'chat',
-    'duo', 'effect', 'prank', 'ack', 'ping', 'pong', 'bye'
+    'duo', 'effect', 'prank', 'friend', 'ack', 'ping', 'pong', 'bye'
   ]);
 
   const MAX_BYTES = {
     hello: 8192, state: 1024, appearance: 4096, action: 1024, chat: 2048,
-    duo: 1024, effect: 1024, prank: 1024, ack: 256, ping: 128, pong: 128, bye: 128
+    duo: 1024, effect: 1024, prank: 1024, friend: 1024, ack: 1024, ping: 128, pong: 128, bye: 128
   };
 
   /* 令牌桶消耗：聊天和动作最贵，心跳免费 */
   const COST = {
     state: 1, appearance: 2, action: 4, chat: 8, duo: 6,
-    effect: 8, prank: 8, ack: 1, ping: 0, pong: 0, bye: 1, hello: 4
+    effect: 8, prank: 8, friend: 8, ack: 1, ping: 0, pong: 0, bye: 1, hello: 4
   };
 
   const PEER_STATE = {

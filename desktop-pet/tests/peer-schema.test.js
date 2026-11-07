@@ -71,3 +71,26 @@ test('pickPeerFields 只挑联机字段', () => {
   const p = S.pickPeerFields({ apiKey: 'sk-x', petScale: 1, peerNick: 'a' });
   assert.deepEqual(Object.keys(p), ['peerNick']);
 });
+
+/* 0.22.2 新增：更新源是可由用户填写的 URL，后台 fetch 会直接请求它，
+   所以必须挡住非 https、内嵌账密、空白字符和乱填的字符串。 */
+test('更新源只接受安全的 https 地址', () => {
+  const good = ['', 'https://example.com/releases.json?sharecode=ABC',
+    'https://a.workbuddy.host/?sharecode=IDQWVPXGVE'];
+  for (const v of good) {
+    const r = S.validatePatch({ peerUpdateBase: v });
+    assert.equal(r.ok, true, v);
+    assert.equal(r.value.peerUpdateBase, v.trim());
+  }
+  const bad = ['http://example.com/r.json', 'https://u:p@example.com/r.json',
+    'file:///C:/x.json', 'javascript:alert(1)', 'https://a.com/a b', 'not a url', 123];
+  for (const v of bad) {
+    const r = S.validatePatch({ peerUpdateBase: v });
+    assert.equal(r.ok, false, String(v));
+  }
+});
+
+test('更新源有默认值且会进配置合并', () => {
+  assert.equal(S.DEFAULT_PEER_CONFIG.peerUpdateBase, '');
+  assert.ok(S.KEYS.includes('peerUpdateBase'));
+});

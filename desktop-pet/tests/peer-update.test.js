@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { safeRel, verifyManifest, electronOk, PetUpdater } = require('../peer-update');
+const { safeRel, verifyManifest, electronOk, PetUpdater, sourceUrls, DEFAULT_SOURCE } = require('../peer-update');
 
 test('正常的相对路径放行', () => {
   for (const p of ['main.js', 'renderer/peers.js', 'renderer/vendor/trystero.js', 'a/b/c.css']) {
@@ -119,12 +119,22 @@ test('忽略非 pet-v 的发布和预发布', async () => {
 });
 
 test('GitHub 配额用完时返回 rate', async () => {
-  const u = mkUpdater();
+  const u = mkUpdater({ peerUpdateBase: 'https://api.github.com/repos/a/b/releases?per_page=20' });
   const restore = fakeFetch(null, 403);
   try {
     const r = await u.check({ force: true });
     assert.equal(r.ok, false);
     assert.equal(r.reason, 'rate');
+  } finally { restore(); }
+});
+
+test('公开镜像 403 是「链接不完整」，不能误报成配额用完', async () => {
+  const u = mkUpdater({ peerUpdateBase: 'https://mirror.example/releases.json' });
+  const restore = fakeFetch(null, 403);
+  try {
+    const r = await u.check({ force: true });
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'http-403');
   } finally { restore(); }
 });
 
@@ -162,4 +172,68 @@ test('老版本资产名不一致时退回后缀匹配', () => {
   const u = new PetUpdater({ app: {}, getConfig: () => ({}), dir: os.tmpdir(), appDir: os.tmpdir() });
   const rel = { assets: [{ name: 'pet-update.zip' }] };
   assert.equal(u._asset(rel, '.zip', '0.22.0').name, 'pet-update.zip');
+});
+
+/* 自动更新的按钮在「好友与联机」面板里，曾经只有 status / check 认面板，
+   安装、回滚还只认旧设置窗口 → 点「下载并安装」永远回 bad-sender。
+   main.js 依赖 electron 不能直接 require，这里对源码做结构性回归检查。 */
+test('五个更新 IPC 入口都认联机面板', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  for (const name of ['update:status', 'update:check', 'update:apply', 'update:install', 'update:rollback']) {
+    const start = src.indexOf("ipcMain.handle('" + name + "'");
+    assert.notEqual(start, -1, '找不到 ' + name);
+    const end = src.indexOf('\n});', start);
+    assert.notEqual(end, -1, name + ' 没找到 handler 结尾');
+    const body = src.slice(start, end);
+    assert.match(body, /updateSenderOk\(e\)/, name + ' 没用 updateSenderOk');
+    assert.doesNotMatch(body, /!isSettingsSender\(e\)/, name + ' 又退回只认旧设置窗口');
+  }
+});
+
+/* ---------------- 0.22.2：公开镜像更新源 ---------------- */
+
+test('sourceUrls 保留 sharecode，且目录前缀会补出索引路径', () => {
+  assert.deepEqual(
+    sourceUrls('https://host.example/releases.json?sharecode=ABC'),
+    ['https://host.example/releases.json?sharecode=ABC']
+  );
+  assert.deepEqual(
+    sourceUrls('https://host.example/?sharecode=ABC'),
+    ['https://host.example/releases.json?sharecode=ABC',
+      'https://host.example/releases?sharecode=ABC']
+  );
+  assert.deepEqual(
+    sourceUrls('https://api.github.com/repos/a/b/releases?per_page=20'),
+    ['https://api.github.com/repos/a/b/releases?per_page=20']
+  );
+  assert.deepEqual(sourceUrls('http://plain.example/'), []);
+  assert.deepEqual(sourceUrls('not a url'), []);
+});
+
+test('更新源优先级：设置页 > 环境变量 > 内置默认', () => {
+  const u = new PetUpdater({ app: { getVersion: () => '0.22.2' },
+    getConfig: () => ({}), dir: os.tmpdir(), appDir: os.tmpdir() });
+  const old = process.env.PET_UPDATE_BASE;
+  try {
+    delete process.env.PET_UPDATE_BASE;
+    assert.equal(u._base(), DEFAULT_SOURCE);
+    assert.equal(DEFAULT_SOURCE.slice(0, 8), 'https://');
+    process.env.PET_UPDATE_BASE = 'https://env.example/r.json';
+    assert.equal(u._base(), 'https://env.example/r.json');
+    u.getConfig = () => ({ peerUpdateBase: 'https://cfg.example/r.json' });
+    assert.equal(u._base(), 'https://cfg.example/r.json');
+  } finally {
+    if (old === undefined) delete process.env.PET_UPDATE_BASE;
+    else process.env.PET_UPDATE_BASE = old;
+  }
+});
+
+test('相对资产地址继承索引的 sharecode，跨域绝对地址不受影响', () => {
+  const u = new PetUpdater({ app: { getVersion: () => '0.22.2' },
+    getConfig: () => ({}), dir: os.tmpdir(), appDir: os.tmpdir() });
+  u._sourceUrl = 'https://host.example/releases.json?sharecode=ABC';
+  assert.equal(u._resolveAsset('desktop-pet-0.22.2.zip'),
+    'https://host.example/desktop-pet-0.22.2.zip?sharecode=ABC');
+  assert.equal(u._resolveAsset('https://cdn.other.com/x.zip?a=1'),
+    'https://cdn.other.com/x.zip?a=1');
 });

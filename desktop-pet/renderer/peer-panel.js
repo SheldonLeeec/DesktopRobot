@@ -22,8 +22,20 @@
   let busy = false;
   let polling = false;
   let sending = false;
+  let lastJoined = false;
+  let joinDeadline = 0;      // 点完「加入」后等 joined 帧的截止时间
+  let joinWait = 0;          // 超时提示的 timer
 
   /* ---------------- 小工具 ---------------- */
+
+  /* 引导页专用的状态行。进房成不成功都得让人看见，
+     不能只在设置页那个 hidden 的 savebar 里写字。 */
+  function obState(text, cls) {
+    const el = $('obMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'obmsg' + (cls ? ' ' + cls : '');
+  }
 
   function toast(text, cls) {
     const el = $('saveMsg');
@@ -37,6 +49,8 @@
         el.className = 'msg';
       }, 2600);
     }
+    /* 没进房时引导页才是当前可见页面：同样的提示在这里再说一遍 */
+    if (!lastJoined) obState(text || '', cls);
   }
 
   function setSw(el, on) {
@@ -50,8 +64,25 @@
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
 
-  function cmd(action, arg) {
-    return api.peerCommand(action, arg).catch(() => ({ ok: false }));
+  /* 默认不加超时（普通操作本来就该等主进程）；进房这种关键动作加一道闸，
+     免得某个挂住的 IPC 把 busy 永久锁死，之后每次点击都静默 return。 */
+  function cmd(action, arg, ms) {
+    const p = api.peerCommand(action, arg).catch(() => ({ ok: false, reason: 'ipc' }));
+    if (!ms) return p;
+    return new Promise((resolve) => {
+      let done = false;
+      const t = setTimeout(() => {
+        if (done) return;
+        done = true;
+        resolve({ ok: false, reason: 'timeout' });
+      }, ms);
+      p.then((r) => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        resolve(r);
+      });
+    });
   }
 
   /* ---------------- 页签 ---------------- */
@@ -60,7 +91,7 @@
     for (const b of document.querySelectorAll('.tabs button')) {
       b.classList.toggle('on', b.dataset.tab === name);
     }
-    for (const id of ['chat', 'play', 'set']) {
+    for (const id of ['chat', 'friends', 'play', 'set']) {
       const el = $('tab-' + id);
       if (el) el.hidden = id !== name;
     }
@@ -71,15 +102,75 @@
     b.addEventListener('click', () => showTab(b.dataset.tab));
   }
 
+  let friendError = '', friendErrorUntil = 0;
+  let friendKey = '', friendData = [], seenRequests = new Set();
+  const friendButton = (action, id, text, disabled) => '<button class="btn" data-friend-action="'+action+'" data-id="'+esc(id)+'"'+(disabled?' disabled':'')+'>'+text+'</button>';
+  async function renderFriends(st) {
+    const r = await cmd('friends-status');
+    if (!r || !r.ok) { $('friendNotice').textContent = r && r.reason || '好友列表加载失败'; return; }
+    const rows = r.friends || [], requests = r.requests || [], peers = st && st.peers || [];
+    friendData = rows;
+    const key = JSON.stringify([rows,requests,r.note,peers.map(p=>[p.fp,p.nick])]);
+    if (key === friendKey) return;
+    friendKey = key;
+    $('friendNotice').textContent = Date.now()<friendErrorUntil ? friendError : (r.note || '');
+    const pending = rows.filter(f=>f.state==='incoming');
+    $('friendBadge').textContent = requests.length+pending.length || '';
+    const ids = [...requests.map(q=>q.id), ...pending.map(f=>'friend:'+f.fp)];
+    if (ids.some(id=>!seenRequests.has(id))) showTab('friends');
+    seenRequests = new Set(ids);
+    const row = (name,sub,buttons,attrs='') => '<div class="friend-row" '+attrs+'><div class="friend-info"><b>'+esc(name)+'</b><small>'+esc(sub)+'</small></div>'+buttons+'</div>';
+    $('friendRequests').innerHTML = (requests.length || pending.length ? '<h3>待处理申请</h3>' : '') + requests.map(q=>row(q.nick,'申请加入你的房间 · 同意后发送邀请',
+      friendButton('allow',q.id,'同意加入')+friendButton('deny',q.id,'拒绝'))).join('') + pending.map(f=>row(f.nick,'想添加你为好友',
+      friendButton('accept',f.fp,'同意好友')+friendButton('decline',f.fp,'拒绝'))).join('');
+    $('friendList').innerHTML = rows.filter(f=>f.state!=='incoming').map(f=>row(f.nick,
+      f.state==='outgoing'?'等待对方同意好友申请':f.pending?'入房申请已发送，等待同意':f.online?'在线 · 可申请加入':'离线 · 等对方打开桌宠',
+      (f.state==='accepted'?friendButton('join',f.fp,f.pending?'等待同意':'申请加入',!f.online||f.pending):'')+friendButton('remove',f.fp,f.state==='outgoing'?'取消申请':'移除'),
+      'data-friend-fp="'+esc(f.fp)+'" tabindex="0"')).join('') || '<p class="friend-help">还没有好友。先和朋友进入同一个房间，再在下面添加。</p>';
+    $('friendCandidates').innerHTML = peers.filter(p=>!rows.some(f=>f.fp===p.fp)).map(p=>row(p.nick||'朋友','当前房间成员',friendButton('add',p.fp,'添加好友'))).join('') || '<p class="friend-help">暂无可添加的成员</p>';
+  }
+  document.addEventListener('click', async e => {
+    const b=e.target.closest('[data-friend-action]');
+    if (!b) { $('friendMenu').hidden=true; return; }
+    const action=b.dataset.friendAction, id=b.dataset.id;
+    const map={add:['friends-add',{fp:id}],join:['friends-join',{fp:id}],remove:['friends-remove',{fp:id}],
+      accept:['friends-decide',{fp:id,accept:true}],decline:['friends-decide',{fp:id,accept:false}],
+      allow:['friends-answer',{id,accept:true}],deny:['friends-answer',{id,accept:false}]};
+    if (!map[action]) return;
+    b.disabled=true; $('friendMenu').hidden=true;
+    const r=await cmd(...map[action]);
+    $('friendNotice').textContent = r && r.ok ? (action==='join'?'申请已发送，等待对方同意':'已处理') : (r && r.reason==='room-full'?'房间已满，请先让一位成员离开':r && r.reason || '操作失败，请重试');
+    if (!r || !r.ok) { friendError=$('friendNotice').textContent; friendErrorUntil=Date.now()+10000; }
+    else friendErrorUntil=0;
+    friendKey=''; b.disabled=false;
+  });
+  function openFriendMenu(e) {
+    const row=e.target.closest('[data-friend-fp]'); if(!row)return;
+    const f=friendData.find(f=>f.fp===row.dataset.friendFp);if(!f)return;
+    e.preventDefault();const menu=$('friendMenu');
+    menu.innerHTML=friendButton('join',f.fp,'申请加入他的房间',f.state!=='accepted'||!f.online||f.pending)+friendButton('remove',f.fp,'移除好友');
+    const rect=row.getBoundingClientRect();
+    menu.style.left=Math.max(8,Math.min(e.clientX||rect.left,window.innerWidth-205))+'px';
+    menu.style.top=Math.max(8,Math.min(e.clientY||rect.bottom,window.innerHeight-110))+'px';menu.hidden=false;
+    menu.querySelector('button:not(:disabled)')?.focus();
+  }
+  $('friendList').addEventListener('contextmenu',openFriendMenu);
+  $('friendList').addEventListener('keydown',e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))openFriendMenu(e);});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')$('friendMenu').hidden=true;});
+
   /* ---------------- 状态渲染 ---------------- */
 
   function renderStatus(st) {
     const joined = !!(st && st.joined);
+    lastJoined = joined;
     const count = (st && st.peers ? st.peers.length : 0) + (joined ? 1 : 0);
+    /* 房间对象是本地建的，joined=true 不代表中继通。近一分钟内报过错就直说。 */
+    const conn = st && st.conn;
+    const connBad = !!(conn && conn.ok === false && conn.at && (Date.now() - conn.at < 60000));
     $('pill').classList.toggle('on', joined);
-    $('pillText').textContent = joined
-      ? (count > 1 ? count + ' 人在线' : '已进房，等朋友')
-      : '未连接';
+    $('pillText').textContent = connBad
+      ? '连接异常：' + connText(conn.reason)
+      : (joined ? (count > 1 ? count + ' 人在线' : '已进房，等朋友') : '未连接');
     $('memberCount').textContent = joined ? String(count) : '0';
 
     const hasPeers = !!(st && st.peers && st.peers.length);
@@ -93,9 +184,18 @@
     for (const b of document.querySelectorAll('#tab-play .card, #emoji button')) b.disabled = !hasPeers;
     $('btnInvite').disabled = !joined;
     if (!joined) {
+      /* 传输层 connect 失败会由主进程带在 status.conn 里，立刻说清楚，
+         不用干等 12 秒超时。 */
+      if (joinWait && conn && conn.ok === false && conn.at && (Date.now() - conn.at < 60000)) {
+        clearJoinWait();
+        obState('连不上房间：' + connText(conn.reason), 'bad');
+      } else if (joinWait) {
+        obState('已发出连接请求，正在等中继…', 'busy');
+      }
       if (!cfg) loadCfg();
       return;
     }
+    clearJoinWait();
     $('text').disabled = !hasPeers;
     $('btnSend').disabled = !hasPeers;
     $('text').placeholder = hasPeers ? '说点什么…（回车发送）' : '等朋友进来再说话';
@@ -130,9 +230,15 @@
     list.innerHTML = html;
   }
 
+  $('chatLatest').addEventListener('click', () => { $('log').scrollTop = $('log').scrollHeight; });
+  $('log').addEventListener('scroll', () => {
+    const log = $('log');
+    $('chatLatest').hidden = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  });
+
   function renderChat(st) {
     const joined = !!(st && st.joined);
-    if (!joined) { lastChatKey = ''; return; }
+    if (!joined) { lastChatKey = ''; $('chatLatest').hidden = true; return; }
     const log = $('log');
     const chat = (st && Array.isArray(st.chat)) ? st.chat : [];
     const last = chat[chat.length - 1];
@@ -141,6 +247,7 @@
     lastChatKey = key;
 
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const oldTop = log.scrollTop;
     let html = '';
     for (const m of chat) {
       if (m.sys) {
@@ -159,6 +266,8 @@
     }
     log.innerHTML = html;
     if (nearBottom || chat.length <= 1) log.scrollTop = log.scrollHeight;
+    else log.scrollTop = oldTop;
+    if (last && last.sys && Date.now() - last.at < 4000) toast(last.text);
   }
 
   async function poll() {
@@ -168,27 +277,93 @@
       const r = await cmd('status');
       if (!r || !r.ok || !r.status) { $('pillText').textContent = '状态暂时无法读取，正在重试'; return; }
       renderStatus(r.status); renderMembers(r.status); renderChat(r.status);
+      await renderFriends(r.status);
     } finally { polling = false; }
   }
 
   /* ---------------- 进房 ---------------- */
 
+  /* 主进程给的 reason 是机器码，直接甩给用户看不懂。 */
+  const JOIN_ERR = {
+    legacy: '这是旧版邀请码（QC1），让朋友升级后重新复制一次',
+    version: '邀请码版本不认识',
+    format: '邀请码格式不对：应该是 QC2. 开头的一长串，检查有没有复制全',
+    room: '邀请码里的房间号不完整',
+    secret: '邀请码里的口令不完整',
+    fp: '邀请码结尾不完整',
+    'no-identity': '本机身份还没准备好，重启桌宠再试',
+    'bad-sender': '窗口校验没过，关掉面板重新打开再试',
+    'not-allowed': '窗口权限不足，关掉面板重新打开再试',
+    timeout: '等了 8 秒没响应，重启桌宠再试',
+    ipc: '内部调用失败，重启桌宠再试'
+  };
+  const joinErrText = (r) => JOIN_ERR[(r && r.reason) || ''] ||
+    ('加入失败（' + ((r && r.reason) || '未知') + '）');
+
+  const CONN_ERR = {
+    'no-trystero': '联机模块没加载（文件缺失），重装整包再试',
+    'no-room': '房间号是空的'
+  };
+  function connText(r) {
+    const s = String(r || '');
+    if (CONN_ERR[s]) return CONN_ERR[s];
+    if (s.indexOf('relay:') === 0) return '中继/握手失败：' + s.slice(6, 46);
+    return '传输层报错：' + (s || 'unknown');
+  }
+
+  function clearJoinWait() {
+    if (joinWait) { clearTimeout(joinWait); joinWait = 0; }
+    joinDeadline = 0;
+  }
+
+  /* 主进程 joinRoom 返回 ok 只代表「已把连接指令发给桌宠窗口」，
+     不代表真的连上了公共中继。等一帧 joined，等不到就给人一句能行动的话。 */
+  function waitJoin() {
+    clearJoinWait();
+    joinDeadline = Date.now() + 12000;
+    obState('已发出连接请求，正在等中继…', 'busy');
+    joinWait = setTimeout(async () => {
+      joinWait = 0;
+      const r = await cmd('status');
+      const s = r && r.status;
+      if (s && s.joined) { joinDeadline = 0; obState('已进房', 'ok'); return; }
+      if (s && s.conn && s.conn.ok === false && s.conn.at && (Date.now() - s.conn.at < 60000)) {
+        joinDeadline = 0;
+        obState('连不上房间：' + connText(s.conn.reason), 'bad');
+        return;
+      }
+      joinDeadline = 0;
+      obState('等了 12 秒还没进房：中继可能连不上（网络挡了 Nostr），也可能对方不在线。' +
+        '可在设置里换中继，或点「创建房间」自己开一间验证。', 'bad');
+    }, 12000);
+  }
+
+  function setBusy(on) {
+    $('obJoin').disabled = !!on;
+    $('obCreate').disabled = !!on;
+    $('obJoin').textContent = on ? '处理中…' : '加入';
+  }
+
   async function createRoom() {
     if (busy) return;
     busy = true;
+    setBusy(true);
     try {
       const nick = $('obNick').value.trim();
-      if (nick) await cmd('set', { peerNick: nick });
-      const r = await cmd('createRoom');
+      if (nick) await cmd('set', { peerNick: nick }, 8000);
+      const r = await cmd('createRoom', null, 8000);
       if (r && r.ok) {
         cfg = null;
+        waitJoin();
         openInvite(r.invite);
         poll();
       } else {
-        toast('创建失败：' + ((r && r.reason) || '未知'), 'bad');
+        clearJoinWait();
+        toast('创建失败：' + joinErrText(r), 'bad');
       }
     } finally {
       busy = false;
+      setBusy(false);
     }
   }
 
@@ -197,19 +372,25 @@
     if (!invite) { toast('先粘贴邀请码', 'bad'); return; }
     if (busy) return;
     busy = true;
+    setBusy(true);
+    obState('正在校验邀请码…', 'busy');
     try {
       const nick = $('obNick').value.trim();
-      if (nick) await cmd('set', { peerNick: nick });
-      const r = await cmd('joinRoom', { invite: invite });
+      if (nick) await cmd('set', { peerNick: nick }, 8000);
+      const r = await cmd('joinRoom', { invite: invite }, 8000);
       if (r && r.ok) {
         cfg = null;
         $('obCode').value = '';
+        waitJoin();
         poll();
       } else {
-        toast('加入失败：' + ((r && r.reason) || '邀请码不对'), 'bad');
+        clearJoinWait();
+        /* 失败不清输入框：让人能直接改，不用重新粘贴 */
+        toast(joinErrText(r), 'bad');
       }
     } finally {
       busy = false;
+      setBusy(false);
     }
   }
 
@@ -244,6 +425,8 @@
 
   $('btnLeave').addEventListener('click', async () => {
     await cmd('leave');
+    clearJoinWait();
+    obState('', '');
     lastChatKey = '';
     poll();
   });
@@ -256,8 +439,24 @@
   });
   $('sLeave').addEventListener('click', async () => {
     await cmd('leave');
+    clearJoinWait();
+    obState('', '');
     lastChatKey = '';
     poll();
+  });
+
+  /* 已经在一个房间里时引导页是隐藏的，从设置页换房要一步到位：
+     退房 → 切回聊天页（引导页出现）→ 聚焦邀请码输入框。 */
+  $('sJoinOther').addEventListener('click', async () => {
+    await cmd('leave');
+    clearJoinWait();
+    lastChatKey = '';
+    showTab('chat');
+    obState('已退出原房间，粘贴朋友的邀请码后点「加入」', 'busy');
+    try { $('obCode').focus(); } catch (e) {}
+    /* leave 的 joined:false 帧要等渲染层推过来，立刻 poll 会读到旧状态
+       又把引导页藏回去。错开一拍再拉。 */
+    setTimeout(poll, 300);
   });
 
   /* ---------------- 聊天 ---------------- */
@@ -307,7 +506,7 @@
     b.addEventListener('click', async () => {
       const r = await cmd('prank', { kind: b.dataset.prank, level: Number(b.dataset.level) });
       if (!r || !r.ok) toast('没发出去，确认房间里有人', 'bad');
-      else toast('已经发过去了', 'ok');
+      else toast('正在发送，执行结果会显示在聊天记录里');
     });
   }
 
@@ -324,6 +523,7 @@
     $('sTurn').value = cfg.peerTurn || '';
     $('sUpdMode').value = cfg.peerUpdateMode || 'notify';
     $('sUpdEvery').value = String(cfg.peerUpdateEvery == null ? 60 : cfg.peerUpdateEvery);
+    $('sUpdBase').value = cfg.peerUpdateBase || '';
     setSw($('swShowName'), cfg.peerShowName !== false);
     setSw($('swGreet'), cfg.peerGreet !== false);
     setSw($('swContact'), cfg.peerDuoContact !== false);
@@ -359,6 +559,7 @@
       peerTurn: $('sTurn').value.trim(),
       peerUpdateMode: $('sUpdMode').value,
       peerUpdateEvery: Number($('sUpdEvery').value),
+      peerUpdateBase: $('sUpdBase').value.trim(),
       peerShowName: swOn($('swShowName')),
       peerGreet: swOn($('swGreet')),
       peerDuoContact: swOn($('swContact')),
@@ -380,12 +581,43 @@
 
   /* ---------------- 更新 ---------------- */
 
+  /* 更新失败时别把机器码甩给用户。404 尤其常见：Release 还没公开、
+     仓库/账号不可访问时 GitHub 就返回它 —— 那不是程序坏了，本地版本照常用。 */
+  const UPD_ERR = {
+    rate: '更新源请求配额用完，过一会儿再试',
+    'http-404': '更新源上没找到版本索引（HTTP 404）。当前版本照常用，不影响联机',
+    'http-403': '更新源拒绝访问（HTTP 403）：分享链接不完整时会出现，检查设置里的更新源是否填了完整地址',
+    'http-429': '请求太频繁，过一会儿再试',
+    source: '更新源地址不合法，只接受 https 开头的完整地址',
+    'no-updater': '更新模块没启动，重启桌宠再试',
+    'bad-sender': '窗口校验没过，关掉面板重新打开再试',
+    busy: '上一次检查还没结束，稍等一下',
+    assets: '这个版本没有对应的更新包',
+    version: '更新包版本号不合法，已忽略',
+    json: '更新源返回的内容不对',
+    signature: '签名校验失败，已拒绝安装',
+    'zip-hash': '安装包哈希不对，已拒绝安装',
+    'not-writable': '程序目录不可写，把整个文件夹移到非系统目录再试',
+    'no-backup': '没有可回滚的备份',
+    'apply-failed': '没能排上退出时安装，重启桌宠再试'
+  };
+  function updErrText(reason) {
+    const r = String(reason || '');
+    if (UPD_ERR[r]) return UPD_ERR[r];
+    if (/^http-5\d\d$/.test(r)) return '更新源暂时不可用（' + r + '），过一会儿再试';
+    if (/timeout|fetch|network|ENOTFOUND|ECONN|abort/i.test(r)) return '网络连不上更新源，检查网络后重试';
+    return r ? ('暂时没查到（' + r + '）') : '未知原因';
+  }
+
   async function refreshUpd() {
     try {
       const r = await api.updateStatus();
       const st = r && r.status;
       if (!st) return;
+      let host = '';
+      try { host = st.source ? new URL(st.source).host : ''; } catch (e) {}
       $('updStatus').textContent = '当前版本 ' + st.version +
+        (host ? ' · 更新源 ' + host : '') +
         (st.staged ? ' · 已下载 ' + st.staged : '') +
         (st.writable ? '' : ' · 目录不可写');
     } catch (e) {}
@@ -395,13 +627,13 @@
     $('updStatus').textContent = '正在检查…';
     const r = await api.updateCheck(true);
     if (!r || !r.ok) {
-      const map = { rate: 'GitHub 配额用完了，过一会儿再试', assets: '这个版本缺少更新包' };
-      $('updStatus').textContent = '检查失败：' + (map[(r && r.reason) || ''] || (r && r.reason) || '未知');
+      $('updStatus').textContent = '检查失败：' + updErrText(r && r.reason);
       return;
     }
     if (r.state === 'latest') $('updStatus').textContent = '已是最新版本';
     else if (r.state === 'available') $('updStatus').textContent = '发现 ' + r.version + '；点「下载并安装」';
     else if (r.state === 'staged') $('updStatus').textContent = '已下载 ' + r.version + '，退出后安装';
+    else if (r.state === 'off') $('updStatus').textContent = '自动检查已关闭';
     else $('updStatus').textContent = '状态：' + (r.state || '未知');
   });
 
@@ -409,8 +641,7 @@
     $('updStatus').textContent = '正在下载并校验…';
     const r = await api.updateInstall();
     if (!r || !r.ok) {
-      const map = { signature: '签名校验失败，已拒绝', 'zip-hash': '安装包哈希不对，已拒绝' };
-      $('updStatus').textContent = '安装失败：' + (map[(r && r.reason) || ''] || (r && r.reason) || '未知');
+      $('updStatus').textContent = '没能安装：' + updErrText(r && r.reason);
       return;
     }
     if (r.state === 'installing') {
@@ -422,7 +653,7 @@
 
   $('updRollback').addEventListener('click', async () => {
     const r = await api.updateRollback();
-    if (!r || !r.ok) $('updStatus').textContent = '没有可回滚的备份';
+    if (!r || !r.ok) $('updStatus').textContent = '回滚失败：' + updErrText(r && r.reason);
     else $('updStatus').textContent = '正在回滚并重启…';
   });
 
@@ -431,7 +662,7 @@
       if (!s) return;
       if (s.state === 'available') $('updStatus').textContent = '发现新版本 ' + s.version;
       else if (s.state === 'staged') $('updStatus').textContent = '已下载 ' + s.version + '，退出后安装';
-      else if (s.state === 'error') $('updStatus').textContent = '检查失败：' + (s.reason || '');
+      else if (s.state === 'error') $('updStatus').textContent = '检查失败：' + updErrText(s.reason);
     });
   }
 

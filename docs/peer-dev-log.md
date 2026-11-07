@@ -958,3 +958,257 @@ STAGED 22 个顶层条目   HAS_MAIN true   HAS_PEER true
 
 同一台机器双开已通过（公共 Nostr 信令 + WebRTC 打洞）。手机热点 ↔ 家用 WiFi
 这类跨 NAT 场景需要第二台机器，我这边没有条件，已写进验证文档的未验证清单。
+
+---
+
+## 2026-11-07 15:55 · 「输入邀请码点加入，毫无反应」
+
+### 现象
+用户在「好友与联机」引导页粘贴对方的邀请码、点「加入」，界面完全不动：
+输入框没清空、没有报错、状态还是「未连接」。
+
+### 根因（三条证据，不是猜测）
+1. **跑的是修复前的进程**：Electron 主进程 PID 38744 启动于 `12:36:39`；
+   修复提交 `434bee4` 是 `13:10:42`（`main.js` 落盘 `13:03:55`）。
+   Electron 主进程的代码只在启动时加载一次，磁盘上改了不会热更新。
+2. **旧代码把对象当邀请码**：旧 handler 是 `if (a === 'joinRoom') return joinRoom(arg);`，
+   面板传的是 `{ invite: 'QC2.…' }`，`parseInvite` 里 `String({})` → `[object Object]`
+   → 返回 `{ok:false, reason:'format'}`。开机自动进房传裸字符串，恰好绕过了这个 bug，
+   所以自测时没暴露。
+3. **失败提示写进了隐藏元素**：`toast()` 只写 `#saveMsg`，它在「设置」页的
+   `.savebar` 里；引导页可见时设置页是 `hidden`。失败于是完全静默。
+
+**旁证**：`config.json` 里保存的 `peerLastRoom` 与剪贴板里那串（对方的）
+邀请码不是同一串 → `joinRoom` 根本没写配置。而 `config.json` 的 mtime 仍是
+`15:53`，因为进房前那次 `cmd('set', {peerNick})` 会先保存一次配置。
+
+### 修复
+- `peer-identity.js / parseInvite`
+  - 直接认 `{ invite }` / `{ text }` 对象，任何上游忘了拆包也不会变成 `[object Object]`。
+  - 去掉零宽空格 `\u200B-\u200D\uFEFF\u2060`、智能引号，并从
+    「邀请码：\"QC2.…\" 快进来」这种整句里把码摘出来；
+    摘取用 `(?![A-Za-z0-9_-])` 收尾，多复制一个字符时宁可报错也不静默截断成别的房间。
+- `renderer/peer-panel.html + peer-panel.js`
+  - 引导页新增 `#obMsg` 状态行，`toast()` 在未进房时同步写这里；
+    失败文案按 reason 翻成能行动的人话（旧版码 / 没复制全 / 窗口校验没过 / 身份没就绪…）。
+  - 点击后按钮进入「处理中…」并禁用，失败后恢复且**不清空输入框**。
+  - `cmd()` 支持超时（进房用 8s），防止某个挂住的 IPC 把 `busy` 永久锁死，
+    之后每次点击都静默 return。
+  - 主进程返回 `ok` 只代表「指令已发出」，新增 `waitJoin()` 等 12 秒的 `joined` 帧，
+    超时给出「中继可能连不上 / 对方不在线 + 可操作建议」。
+  - 设置页新增「加入别人的房间」按钮：开机自动进房后引导页是隐藏的，
+    以前想换房得自己猜「先离开房间」；现在一步完成退房 → 切回聊天页 → 聚焦输入框
+    （`leave` 的 `joined:false` 帧是异步的，所以错开 300ms 再 poll，否则又会被藏回去）。
+- 连接结果回传（新增链路）
+  - `preload.js` 加 `sendPeerConnectResult`；`peer-net.js` 在 `connect()` 成功、
+    抛错（如 `no-trystero`）和 `onJoinError`（密码不对 / 中继挂 / 握手失败）时上报；
+  - `main.js` 监听 `peer:connect-result`（只认主窗），合进 `status.conn`；
+  - 面板在未进房时立刻显示连接失败，已进房时在顶部 pill 显示「连接异常：…」
+    （只看 60 秒内的结果，避免旧错误一直挂着）。
+  这条链路补的是一个架构缺口：`joined=true` 只说明**本地房间对象建好了**，
+  不代表公共 Nostr 中继可达，以前这两种情况界面长得一模一样。
+- 开机自动进房仍走 `did-finish-load + 1500ms`，未改动。
+
+### 验证
+- `npm test`：**168 条全绿**（新增 3 条邀请码容错单测）。
+- 新增 `tests/peer-join-ui.cjs`（`electron tests/peer-join-ui.cjs`）：真开一个
+  offscreen 面板窗口，确认「设置页确实 hidden」→ 点击后有进行中提示 → 失败显示
+  「邀请码格式不对」且按钮恢复 → 成功后切到聊天页。结果 PASS。
+- 五个改动文件 `node --check` 全过。
+
+### 生效方式与版本
+- **必须重启桌宠**：主进程代码不热更新。重启后剪贴板里那串邀请码还在，
+  若面板显示「已进房」，先点「退出房间」再重新粘贴一次即可。
+- `dist/quizcopilot-pet-0.22.1-win-x64.zip`（发给朋友的整包）里 `main.js` 已含
+  `arg.invite` 修复，朋友的手动加入不会被这个 bug 挡住；但**不含**本次的
+  可见提示与邀请码容错。要同步给朋友需重新打一份整包。
+- 本地版本号仍为 `0.22.1`，本次未升版、未重新签名、未上传 Release
+  （GitHub 账号仍是 suspended 状态）。
+
+---
+
+## 2026-11-07 16:13 · 自动更新「立即检查」HTTP 404 /「下载并安装」Bad Sender
+
+### 现象
+「好友与联机」→ 设置 → 自动更新：点「立即检查」一直显示 HTTP 404；
+点「下载并安装」显示 Bad Sender。
+
+### 根因
+1. **404 是外部状态，不是程序坏了**：更新器请求
+   `https://api.github.com/repos/sheldonlecc/quiz-copilot/releases?per_page=20`，
+   实测返回 `{"message":"Not Found","status":"404"}` —— 账号 suspended 后仓库/Release
+   不可公开访问。`_fetchReleases()` 给出 `reason:'http-404'`，面板以前把机器码
+   原样塞进状态行，用户完全看不懂发生了什么。
+2. **Bad Sender 是权限没跟着搬家**：自动更新的三个按钮早搬到联机面板，
+   但 `update:apply` / `update:install` / `update:rollback` 仍用
+   `isSettingsSender(e)`（只认旧设置窗口），只有 `update:status` / `update:check`
+   用的是 `updateSenderOk(e)`。面板一发就被拒。
+3. **顺带发现**：`updater.on('state')` 只 `send` 给 `settingsWin`，面板的
+   `api.onUpdate` 永远收不到后台每小时的检查结果；托盘气泡还写着旧路径
+   「设置 → 联机 → 自动更新」。
+
+### 修复
+- 三个写操作 handler 统一改用 `updateSenderOk`，五个 `update:*` 入口权限一致
+  （仍不含访客覆盖层，保持最小权限）。
+- `updater.on('state')` 同时推给 `peerPanelWin`；托盘提示改成
+  「右键桌宠 → 好友与联机 → 设置 → 自动更新」。
+- 面板新增 `updErrText()`，检查 / 安装 / 回滚 / 后台推送四处统一走它：
+  `http-404` → 「更新源暂时访问不到（HTTP 404）：Release 还没公开或仓库不可访问。
+  当前版本照常用，不影响联机」；`rate`/`http-403`/`http-429`/`http-5xx`、
+  网络超时、`bad-sender`、`assets`、`signature`、`zip-hash`、`not-writable`、
+  `no-backup`、`busy`、`no-updater`、`version`、`json` 全部翻成人话。
+  另外补了 `state === 'off'` 显示「自动检查已关闭」。
+
+### 验证
+- `npm test`：**169 条全绿**。新增静态回归：五个 `update:*` handler 必须调用
+  `updateSenderOk(e)`，且不得再出现 `!isSettingsSender(e)`。
+- 新增 `tests/peer-update-ui.cjs`（`electron tests/peer-update-ui.cjs`）：真开面板窗口，
+  点「立即检查」「下载并安装」、模拟后台 `update:state` 推送，断言状态行不再出现
+  `http-404` / `bad-sender` 原文，且正常路径「已是最新版本」不受影响。PASS。
+- `tests/peer-join-ui.cjs` 仍 PASS。四个改动文件 `node --check` 全过。
+- 已重启桌宠（PID 20472，16:13:01 启动 > `main.js` 16:11:17 修改），确认五个入口
+  全部换成新校验、旧校验 0 处残留。
+
+### 仍然存在的外部限制（不是 bug）
+- GitHub 账号恢复前，自动更新**永远查不到新版本**。可在设置里把检查频率改成
+  「不自动检查」避免每小时空跑，或用 `PET_UPDATE_BASE` 指向可访问的镜像。
+- 本地 `desktop-pet/dist/desktop-pet-0.22.1.zip/.json/.sig` 更新包仍完整，
+  但目前没有「从本地文件安装」入口。
+
+---
+
+## 2026-11-07 16:14–17:00 · 0.22.2 换公开更新源 + 公开分发页
+
+### 起因
+用户截图问「能不能给我公开了」：设置里点「立即检查」仍显示
+「更新源暂时访问不到（HTTP 404）」。先核实了根因，**不是 Release 设成私有/draft**：
+
+| 请求 | 未登录 | 带本机保存的 GitHub 凭证 |
+|---|---|---|
+| `/user` | — | `403 Sorry. Your account was suspended` |
+| `repos/sheldonlecc/quiz-copilot` | `404 Not Found` | `403 ...suspended` |
+| 该仓库 `/releases` | `404 Not Found` | `403 ...suspended` |
+
+账号层封禁，连 owner token 都读不到自己的仓库；没有「改成 Public」的开关，
+我这边也无法重新上传。只有 GitHub 官方申诉恢复
+（docs.github.com/zh/site-policy/acceptable-use-policies/github-appeal-and-reinstatement，
+决定后 6 个月内可提交）。**不建议注册小号绕过封禁**。
+
+用户选择「换个公开地址发布」，于是把更新源从 GitHub 迁到公开镜像。
+
+### 新增/改动
+- `peer-update.js`
+  - 新增 `DEFAULT_SOURCE`：公开站点的 `releases.json?sharecode=...`。
+    该站点**每个请求**都校验完整分享链接，后台 fetch 没有浏览器会话，
+    不带 `sharecode` 会 403「链接不完整」，所以索引与资产地址都必须带。
+  - 新增 `sourceUrls(base)`：用 `URL` 拼接（不再字符串相加），支持三种写法：
+    直指 `.json`、目录前缀（依次试 `/releases.json`、`/releases`）、
+    以及原样兼容完整 GitHub Releases API URL（带 query 的 `/releases`）。
+  - `_base()` 优先级：设置页 `peerUpdateBase` > `PET_UPDATE_BASE` > 内置默认；
+    留空不再等于「回 GitHub」。
+  - `_fetchReleases()` 逐个候选 URL 尝试，回 200 但内容是 HTML（静态站 SPA 回退）
+    时判为 `json` 并试下一个；非 GitHub 的 403 不再误报成 `rate`。
+  - 新增 `_resolveAsset()`：索引里资产可以写**相对文件名**，同源时自动继承
+    索引 URL 的 query（sharecode）；跨域绝对地址原样不动。换域名不用改索引。
+  - `status()` 增加 `source` 字段，设置页状态行显示当前更新源域名。
+- `peer-schema.js`：新增 `peerUpdateBase`，新增 `url` 类型校验
+  （仅 https、无内嵌账密、无空白字符、长度上限），`DEFAULT_PEER_CONFIG` 自动并入。
+- `renderer/peer-panel.html/js`：自动更新区加「更新源」输入框（留空用内置），
+  `fillCfg` 回填、`btnSave` 提交；`updErrText` 文案改成与更新源无关的说法，
+  新增 `source` / `http-403` 的针对性提示。
+- `README.md` 自动更新章节、`CHANGELOG.md` 0.22.2 条目同步。
+- 版本 `0.22.1 → 0.22.2`。
+
+### 发布产物与站点
+- `tools/release-pet.js` → `desktop-pet/dist/desktop-pet-0.22.2.zip/.json/.sig`
+  （59 个文件、307.5 KB；Ed25519 验签通过、zipSha256 匹配）。
+- `tools/pack-dist.js` → `dist/quizcopilot-pet-0.22.2-win-x64.zip`
+  （163,546,795 B / 156 MB；内含 0.22.2 版本号、新更新源、新输入框，
+  `release-key.local.json` 私钥 0 处）。
+- 新建 `pet-release-site/`：`index.html` 下载页（脚本把当前 `location.search`
+  补到下载链接上，否则相对地址会丢 sharecode）、`releases.json` + 无扩展名副本
+  `releases`、三件套更新包、156 MB 整包。
+- 发布到 `https://quizcopilot-pet-release.app.workbuddy.host/?sharecode=IDQWVPXGVE`。
+  实测：页面/索引/三资产/整包全部 200，整包 `content-length` 与本地字节数一致；
+  不带 sharecode 的请求统一 403（预期行为）。
+
+### 验证
+- `npm test`：**192 条全绿、0 失败**（新增 `sourceUrls` 保留 query、更新源优先级、
+  相对资产继承 sharecode、镜像 403 不误报配额、schema URL 白名单等 7 条用例；
+  旧的「403 → rate」用例改为显式指向 `api.github.com`，语义更准确）。
+- `tests/peer-join-ui.cjs` PASS；`tests/peer-update-ui.cjs` 扩充后 PASS
+  （404 文案更新 + 新增验证 `sUpdBase` 存在且保存时真的提交 `peerUpdateBase`）。
+- **端到端真链路**：在 Electron 里造一个 `getVersion()` 返回 `0.22.1` 的
+  `PetUpdater`，对公开站点跑 `check({force:true, stage:true})`：
+  `available 0.22.2 → staged 0.22.2`，即「检查 → Ed25519 验签 → 下载 →
+  逐文件 SHA-256 校验」全部 PASS。最后一次发布后复跑仍 PASS。
+- 已重启桌宠（PID 17536，16:57:06 启动，晚于代码 16:49/16:50 落盘），
+  配置里 `peerUpdateBase` 为空走内置默认源，`peerUpdateMode=notify`、
+  `peerUpdateEvery=60`。旧 `etag` 对新站点实测返回 200，不会误判 304。
+
+### 仍然存在的外部限制
+- 原 GitHub 账号 `sheldonlecc` 依旧 suspended，`pet-v0.22.x` 的 Release
+  外部仍访问不到；想恢复原链接只能走官方申诉。
+- 公开链接本身带 `sharecode`：分享时必须给完整地址，
+  只发域名会看到「链接不完整」。程序内置的是完整地址，不受影响。
+- 跨不同 NAT / 第二台机器的联机实测仍未做（沿用此前未验证清单）。
+
+---
+
+## 2026-11-07 17:05–17:20 · 0.22.3 正式发版（把新功能推到公开更新源）
+
+### 起因
+17:05 复核项目结构时发现：16:40–16:58 新增的一整轮功能（好友系统、独立摆放、
+互动回执、快捷键、聊天滚动、联机审查修复）**没有进入 16:52–16:54 打出来的 0.22.2 产物**。
+逐个比对 manifest 的 SHA-256，确认 8 个文件在打包之后又被改过：
+`main.js`、`peer-friends.js`、`peer-proto.js`、`renderer/friend-net.js`、
+`renderer/index.html`、`renderer/peer-net.js`、`renderer/peer-panel.html/js`。
+版本号相同的情况下重打包也没用——客户端 `compareVersion(ver, cur) <= 0`
+会判「已是最新版本」，永远收不到。所以用户要求升版并发布。
+
+### 改动
+- `desktop-pet/package.json`：`0.22.2 → 0.22.3`。
+- `CHANGELOG.md`：新增 0.22.3 条目，把这轮新功能、审查修复和发布说明补齐。
+  另外 0.22.2 条目只写了「换公开更新源」，这轮新功能此前没有进任何版本日志。
+- `README.md`：新增「发布新版本（维护者）」六步流程（升版本 → `release-pet.js`
+  → `pack-dist.js` → 替换站点产物与索引 → 重新发布同一链接 → 客户端自动检查），
+  写明分享链接必须带 `?sharecode=`、`DEFAULT_SOURCE` 写死在旧整包里换域名要重发、
+  私钥绝不进包/提交。
+- `pet-release-site/index.html`：下载链接改为**从 `releases.json` 自动读最新版本**
+  （按 tag 取最大版本、保留写死的 0.22.3 作为 fetch 失败兜底），以后发新版只换文件
+  和索引、不用改页面；新增「分享给朋友」卡片，直接展示完整链接和 sharecode 提示。
+- `.gitignore`：忽略 `pet-release-site/*.zip`、`*.sig`、`desktop-pet-*.json`
+  与 `.wbapp_*.genie`，避免 156 MB 整包和内部标记被误提交。
+
+### 产物
+- `tools/release-pet.js` → `desktop-pet/dist/desktop-pet-0.22.3.zip/.json/.sig`
+  （59 个文件、311.4 KB；Ed25519 验签通过、`zipSha256` 匹配、
+  manifest 与磁盘 59 个文件哈希全部一致、含 4 个新模块、无私钥）。
+- `tools/pack-dist.js` → `dist/quizcopilot-pet-0.22.3-win-x64.zip`
+  （163,550,729 B / 156 MB；包内 `package.json` 为 0.22.3，
+  `80-mascot.js` / `81-lines.js` / `82-chat.js` / `trystero.js` / `launch.vbs` 齐全，
+  `release-key.local.json` 0 处）。
+- 站点目录换成 0.22.3 三件套 + 整包，`releases.json` 与无扩展名副本 `releases`
+  改为 `pet-v0.22.3`（删除本地 0.22.2 副本；托管端旧资产文件仍在，但索引已不指向）。
+
+### 发布与验证
+- 重新发布到**同一条链接** `https://quizcopilot-pet-release.app.workbuddy.host/?sharecode=IDQWVPXGVE`
+  （sharecode 未变，程序内置的 `DEFAULT_SOURCE` 无需改动）。
+- 线上实测：页面 200、`releases.json` 200（tag `pet-v0.22.3`）、
+  三件套 200 且字节数与本地一致（318827 / 9335 / 86）、
+  整包 200 且 `163550729` B 与本地完全相同。
+- **端到端真链路**：在 Electron 里造一个 `getVersion()` 返回 `0.22.2` 的 `PetUpdater`，
+  并故意注入本机保存的旧 etag（GitHub 时期的 `"74d1…"`），对公开站点跑
+  `check({force:true, stage:true})` → `{ok:true, state:'staged', version:'0.22.3'}`。
+  即「检查 → Ed25519 验签 → 下载 → 解压 → 逐文件 SHA-256」全部 PASS，
+  旧 etag 不阻挡升级（该站点不返回 etag，实测带旧 etag 仍回 200）。
+- `npm test` 192 条全绿；`peer-friends-ui` / `peer-layout-ui` /
+  `peer-chat-scroll-ui` / `peer-join-ui` / `peer-update-ui` 五个真窗口回归全 PASS。
+
+### 已知边界
+- 原 GitHub 账号 `sheldonlecc` 仍 suspended，本次**只做本地 git commit，没有 push**；
+  公开分发与自动更新完全走新镜像，不依赖 GitHub。
+- `peer-update.js` 的 304 分支：服务器回 `304` 且本地只缓存了 etag、没缓存 release 列表时，
+  会直接判 `latest`。当前镜像不返回 etag，所以不影响；若以后换到会回 304 的更新源，
+  需要把上次解析的精简 release 列表缓存进 `update-state.json`。
+- 跨不同 NAT / 第二台机器的联机实测仍未做。

@@ -59,6 +59,7 @@ let dietWin = null;      // 今天吃了什么
 let peerHub = null;      // 联机访客层
 let peerIdentity = null; // 联机身份（私钥只在主进程）
 let peerPanelWin = null; // 好友与联机（独立面板）
+let peerConnectResult = null; // 渲染层真正的 connect 结果（主进程 joinRoom 只负责发指令）
 let prank = null;        // 恶作剧执行器
 let updater = null;      // 自动更新
 let state = { x: null, y: null };
@@ -413,6 +414,7 @@ function hotkeyText() {
     .replace(/\+/g, ' + ');
 }
 
+let shortcutBindings = new Map();
 function menuTemplate(forTray) {
   const hk = hotkeyText();
   const items = [
@@ -479,6 +481,13 @@ function menuTemplate(forTray) {
   items.push({ label: '↻  重启桌宠', click: () => { app.relaunch(); app.quit(); } });
   items.push({ type: 'separator' });
   items.push({ label: '退出', click: () => app.quit() });
+  for (const item of items) {
+    if (!item.accelerator) continue;
+    const key = item.accelerator.replace('Ctrl+', 'CommandOrControl+');
+    const actual = shortcutBindings.get(key);
+    item.label += '  ·  ' + (actual ? actual.replace('CommandOrControl', 'Ctrl') : '快捷键被占用');
+    delete item.accelerator;
+  }
   return items;
 }
 
@@ -767,6 +776,35 @@ function peerSend(cmd) {
   }
 }
 
+let friends = null;
+function getFriends() {
+  if (!friends && peerIdentity) {
+    const { Friends } = require('./peer-friends');
+    friends = new Friends({ identity: peerIdentity, safe: safeStorage,
+      file: path.join(app.getPath('userData'), 'friends-v1.json'), transport: cmd => {
+        if (cmd.action === 'friends-sync') { const cfg=loadConfig(); cmd.relayUrls=cfg.peerRelayUrls; cmd.turn=cfg.peerTurn; }
+        return peerSend(cmd);
+      },
+      join: joinRoom,
+      notify: text => { send({type:'say',text,ms:6000}); openPeerPanel(); },
+      room: () => {
+        const cfg = loadConfig();
+        const status = peerHub && peerHub.status();
+        if (status && status.joined) {
+          if ((status.peers || []).length + 1 >= (cfg.peerMaxPeople || 4)) return {ok:false,reason:'room-full'};
+          return parseInvite(cfg.peerLastRoom).ok ? {ok:true,invite:cfg.peerLastRoom} : {ok:false,reason:'no-room'};
+        }
+        if (parseInvite(cfg.peerLastRoom).ok) {
+          const r = joinRoom(cfg.peerLastRoom);
+          return Object.assign({}, r, {invite:cfg.peerLastRoom});
+        }
+        return createRoom();
+      }
+    });
+  }
+  return friends;
+}
+
 function peerConnectArgs(cfg, room) {
   return {
     action: 'connect',
@@ -782,6 +820,7 @@ function peerConnectArgs(cfg, room) {
 
 /* 建房 = 生成钥匙 + 口令 + 协调者指纹，写进 peerLastRoom，然后让渲染层去连 */
 function createRoom() {
+  if (friends) friends.cancelPending();
   if (!peerIdentity) return { ok: false, reason: 'no-identity' };
   const cfg = loadConfig();
   const roomKey = newRoomKey();
@@ -800,6 +839,7 @@ function createRoom() {
 }
 
 function joinRoom(text) {
+  if (friends) friends.cancelPending();
   const p = parseInvite(text);
   if (!p.ok) return { ok: false, reason: p.reason };
   const cfg = loadConfig();
@@ -896,6 +936,14 @@ const OVERLAY_ALLOWED = new Set([
   'greet', 'ghost', 'duo-local', 'overlay-ready', 'status', 'prank-in'
 ]);
 
+// Only the visitor overlay may temporarily request mouse input over a pet.
+ipcMain.on('peer:mouse', (e, active) => {
+  if (!peerHub || peerHub.overlayWin() !== e.sender) return;
+  const overlay = peerHub.overlay;
+  if (!overlay || overlay.isDestroyed()) return;
+  overlay.setIgnoreMouseEvents(active !== true, { forward: true });
+});
+
 ipcMain.handle('peer:command', async (e, action, arg) => {
   const a = String(action || '');
   const fromMain = !!(win && !win.isDestroyed() && e.sender === win.webContents);
@@ -907,6 +955,32 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
   }
   if (fromOverlay && !fromMain && !OVERLAY_ALLOWED.has(a)) {
     return { ok: false, reason: 'not-allowed' };
+  }
+
+  if (a.startsWith('friends-')) {
+    const f = getFriends();
+    if (!f) return {ok:false,reason:'身份尚未初始化，请稍后重试'};
+    const q = arg || {};
+    try {
+      if (['friends-boot','friends-met','friends-offer-in','friends-receive','friends-pulse','friends-error'].includes(a) && !fromMain)
+        return {ok:false,reason:'bad-sender'};
+      if (a === 'friends-boot') { f.sync(); return {ok:true}; }
+      if (a === 'friends-met') { f.met(q); return {ok:true}; }
+      if (a === 'friends-offer-in') { f.offer(q.fp,q.secret); return {ok:true}; }
+      if (a === 'friends-receive') return {ok:f.receive(q.fp,q.message)};
+      if (a === 'friends-pulse') { f.pulse(q.fp); return {ok:true}; }
+      if (a === 'friends-error') { f.note=String(q.text||'好友连接失败').slice(0,80); return {ok:true}; }
+      if (a === 'friends-status') return {ok:true,...f.status()};
+      if (a === 'friends-add') {
+        if (!peerHub || !(peerHub.status().peers || []).some(p=>p.fp===q.fp)) return {ok:false,reason:'请先和对方进入同一房间，再添加好友'};
+        return f.add(q.fp);
+      }
+      if (a === 'friends-decide') return f.decideFriend(q.fp,q.accept===true);
+      if (a === 'friends-join') return f.requestJoin(q.fp);
+      if (a === 'friends-answer') return f.decideJoin(q.id,q.accept===true);
+      if (a === 'friends-remove') return f.remove(q.fp);
+      return {ok:false,reason:'unknown-action'};
+    } catch(e) {return {ok:false,reason:String(e.message||'好友操作失败').slice(0,100)};}
   }
 
   if (a === 'identity') {
@@ -957,8 +1031,12 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     return { ok: true, cfg: publicSnapshot(cfg) };
   }
   if (a === 'overlay-ready') { if (peerHub) peerHub.setReady(); return { ok: true }; }
-  if (a === 'status') return { ok: true, status: peerHub ? peerHub.status() : null };
-  if (a === 'leave') { peerSend({ action: 'leave' }); return { ok: true }; }
+  if (a === 'status') {
+    const s = peerHub ? peerHub.status() : null;
+    if (s) s.conn = peerConnectResult;
+    return { ok: true, status: s };
+  }
+  if (a === 'leave') { if (friends) friends.cancelPending(); peerConnectResult = null; peerSend({ action: 'leave' }); return { ok: true }; }
   if (a === 'greet') { peerSend({ action: 'greet-local' }); return { ok: true }; }
   if (a === 'duo-local') { peerSend({ action: 'duo-local', id: arg && arg.id }); return { ok: true }; }
   /* 替身接触期间把本地桌宠藏起来。只允许访客层和自己人调。 */
@@ -1006,6 +1084,19 @@ ipcMain.on('peer:frame', (e, snap) => {
   if (peerHub) peerHub.setSnapshot(snap);
 });
 
+/* 只有主窗能报连接结果。面板拿它在状态里区分「指令已发」和「真的连上了」，
+   也可以第一时间把 no-trystero / 密码不对这类失败说清楚。 */
+ipcMain.on('peer:connect-result', (e, r) => {
+  if (!win || e.sender !== win.webContents) return;
+  const q = (r && typeof r === 'object') ? r : {};
+  peerConnectResult = {
+    ok: q.ok !== false,
+    reason: String(q.reason || '').slice(0, 100),
+    room: String(q.room || '').slice(0, 24),
+    at: Number(q.at) || Date.now()
+  };
+});
+
 /* 自己在面板里发出的消息，也要在本机桌宠头顶冒一次泡。
    只有「真的发出去了」才冒（由渲染层确认 send 成功后再调），
    否则没进房时打字也会自说自话。 */
@@ -1037,6 +1128,9 @@ ipcMain.on('peer-panel:close', () => closePeerPanel());
 
 /* ---------------- 更新 ---------------- */
 
+/* 自动更新的按钮已经搬到「好友与联机」面板的设置页了，早就不在旧设置窗口里。
+   读状态 / 检查 / 下载安装 / 回滚四个入口都必须认面板，
+   否则点「下载并安装」只会被回一句 bad-sender。 */
 function updateSenderOk(e) {
   return isSettingsSender(e) || isPeerPanelSender(e) || !!(win && e.sender === win.webContents);
 }
@@ -1053,7 +1147,7 @@ ipcMain.handle('update:check', async (e, force) => {
 });
 
 ipcMain.handle('update:apply', async (e) => {
-  if (!isSettingsSender(e)) return { ok: false, reason: 'bad-sender' };
+  if (!updateSenderOk(e)) return { ok: false, reason: 'bad-sender' };
   if (!updater) return { ok: false, reason: 'no-updater' };
   const ok = updater.applyOnQuit();
   if (ok) setTimeout(() => app.quit(), 300);
@@ -1063,7 +1157,7 @@ ipcMain.handle('update:apply', async (e) => {
 /* 手动「下载并安装」：notify 模式下也能一条龙走完
    查 → 验签 → 下载 → 逐文件校验 → 退出时替换 */
 ipcMain.handle('update:install', async (e) => {
-  if (!isSettingsSender(e)) return { ok: false, reason: 'bad-sender' };
+  if (!updateSenderOk(e)) return { ok: false, reason: 'bad-sender' };
   if (!updater) return { ok: false, reason: 'no-updater' };
   const r = await updater.check({ force: true, stage: true });
   if (!r || !r.ok || r.state !== 'staged') return r || { ok: false, reason: 'unknown' };
@@ -1073,7 +1167,7 @@ ipcMain.handle('update:install', async (e) => {
 });
 
 ipcMain.handle('update:rollback', async (e) => {
-  if (!isSettingsSender(e)) return { ok: false, reason: 'bad-sender' };
+  if (!updateSenderOk(e)) return { ok: false, reason: 'bad-sender' };
   if (!updater) return { ok: false, reason: 'no-updater' };
   const r = updater.rollback();
   if (r.ok) setTimeout(() => app.quit(), 300);
@@ -2392,19 +2486,15 @@ if (!gotLock) {
 
     // 快捷键要在建托盘之前装好：菜单里的提示直接照着当前配置画
     // 藏起来以后还能叫回来：全局快捷键，任何界面都生效
-    try {
-      globalShortcut.register('CommandOrControl+Alt+Q', toggleWin);
-      globalShortcut.register('CommandOrControl+Alt+P', openPomo);
-      globalShortcut.register('CommandOrControl+Alt+T', openTodo);
-      globalShortcut.register('CommandOrControl+Alt+D', openDiet);
-      globalShortcut.register('CommandOrControl+Alt+O', togglePeers);
-      globalShortcut.register('CommandOrControl+Alt+M', openPeerPanel);
-      // 紧急停止：终止恶作剧 + 断开 30 分钟
-      globalShortcut.register('CommandOrControl+Alt+Shift+X', () => {
-        if (prank) prank.panic();
-        peerSend({ action: 'leave' });
-      });
-    } catch (e) {}
+    shortcutBindings = require('./shortcut-manager').registerShortcuts(globalShortcut, [
+      ['CommandOrControl+Alt+Q', toggleWin],
+      ['CommandOrControl+Alt+P', openPomo],
+      ['CommandOrControl+Alt+T', openTodo],
+      ['CommandOrControl+Alt+D', openDiet],
+      ['CommandOrControl+Alt+O', togglePeers],
+      ['CommandOrControl+Alt+M', openPeerPanel],
+      ['CommandOrControl+Alt+Shift+X', () => { if (prank) prank.panic(); peerSend({ action: 'leave' }); }]
+    ], (key, fallback) => console.warn('[shortcut]', key, fallback ? 'fallback: ' + fallback : 'unavailable'));
     initAnswerHotkey();
 
     createWindow();
@@ -2451,10 +2541,14 @@ if (!gotLock) {
         if (settingsWin && !settingsWin.isDestroyed()) {
           try { settingsWin.webContents.send('update:state', s); } catch (e) {}
         }
+        /* 后台每小时的自动检查也要能推到面板，否则面板的 onUpdate 永远收不到 */
+        if (peerPanelWin && !peerPanelWin.isDestroyed()) {
+          try { peerPanelWin.webContents.send('update:state', s); } catch (e) {}
+        }
         if (!tray) return;
         try {
           if (s.state === 'available') {
-            tray.displayBalloon({ title: '发现新版本 ' + s.version, content: '设置 → 联机 → 自动更新 里可以下载' });
+            tray.displayBalloon({ title: '发现新版本 ' + s.version, content: '右键桌宠 →「好友与联机」→ 设置 → 自动更新' });
           } else if (s.state === 'staged') {
             tray.displayBalloon({ title: '更新已就绪', content: s.version + ' 会在退出后自动装好' });
           }

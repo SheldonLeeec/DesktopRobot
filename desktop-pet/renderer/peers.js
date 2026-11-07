@@ -71,6 +71,7 @@
     const name = document.createElement('span');
     name.className = 'qc-name';
     name.textContent = p.nick || shortFp(p.fp);
+    root.title = '拖动摆放 · 只改变你这边的位置';
     root.appendChild(name);
 
     layer.appendChild(root);
@@ -92,7 +93,7 @@
     for (const k of P.WEAR_SLOTS) {
       bot.dataset[k] = wear[k] || 'none';
     }
-    bot.dataset.state = p.st || 'idle';
+    bot.dataset.state = p.st === 'walk' ? 'idle' : (p.st || 'idle');
     /* 只在「远端表情真的变了」时写。原来无条件 delete，
        鼠标靠近的 look 活不过一个帧间隔（20Hz），等于没接上。 */
     if (p.md) { if (bot.dataset.mood !== p.md) bot.dataset.mood = p.md; }
@@ -127,7 +128,7 @@
 
     let moving = false;
     for (const n of nodes.values()) {
-      if (n.animating || n.x == null) continue;
+      if (n.animating || n.dragging || n.x == null) continue;
       const dx = n.tx - n.x;
       const dy = n.ty - n.y;
       if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) {
@@ -271,6 +272,8 @@
   }
 
   function contactDuo(n, id) {
+    if (n && n.dragging) return Promise.resolve(true);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve(false);
     if (contactBusy || !lastSelf || !lastVp || !n || n.x == null || n.animating) {
       return Promise.resolve(false);
     }
@@ -292,6 +295,7 @@
     let animA = null;
     let animB = null;
     let guard = 0;
+    let burstTimer = 0;
     let cleaned = false;
 
     /* 只清一次。原来用 contactBusy 当「已清过」的标记，
@@ -299,8 +303,10 @@
     function cleanup() {
       if (cleaned) return;
       cleaned = true;
+      n.cancelContact = null;
       contactBusy = false;
       if (guard) clearTimeout(guard);
+      if (burstTimer) clearTimeout(burstTimer);
       /* fill:'forwards' 的动画结束后仍然压着 style.transform，
          不 cancel 的话这只桌宠从此再也动不了。 */
       try { animA && animA.cancel(); } catch (e) {}
@@ -317,10 +323,12 @@
       } catch (e) {}
     }
 
+    n.cancelContact = cleanup;
+
     /* 先让主进程藏本体。返回 ok 才继续，否则这一场直接作废。 */
     return Promise.resolve(api.peerCommand('ghost', { on: true, ms: 3600 }))
       .then(function (r) {
-        if (!r || !r.ok) { cleanup(); return false; }
+        if (!r || !r.ok || cleaned || nodes.get(n.fp) !== n) { cleanup(); return false; }
 
         Q.director.cancel(n.fp, 'contact');
         n.animating = true;
@@ -344,20 +352,21 @@
         const hop = id === 'duo_passball' ? 30 : 22;
         function keys(from, to) {
           return [
-            { transform: 'translate3d(' + from.x + 'px,' + from.y + 'px,0)', offset: 0 },
-            { transform: 'translate3d(' + to.x + 'px,' + to.y + 'px,0)', offset: 0.34 },
-            { transform: 'translate3d(' + to.x + 'px,' + (to.y - hop * s) + 'px,0)', offset: 0.48 },
+            { transform: 'translate3d(' + from.x + 'px,' + from.y + 'px,0)', offset: 0, easing: 'cubic-bezier(.22,.7,.3,1)' },
+            { transform: 'translate3d(' + to.x + 'px,' + to.y + 'px,0)', offset: 0.34, easing: 'cubic-bezier(.2,.65,.3,1)' },
+            { transform: 'translate3d(' + to.x + 'px,' + (to.y - hop * s) + 'px,0)', offset: 0.48, easing: 'cubic-bezier(.45,0,.8,.4)' },
             { transform: 'translate3d(' + to.x + 'px,' + to.y + 'px,0)', offset: 0.58 },
-            { transform: 'translate3d(' + to.x + 'px,' + to.y + 'px,0)', offset: 0.66 },
+            { transform: 'translate3d(' + to.x + 'px,' + to.y + 'px,0)', offset: 0.66, easing: 'cubic-bezier(.4,0,.2,1)' },
             { transform: 'translate3d(' + from.x + 'px,' + from.y + 'px,0)', offset: 1 }
           ];
         }
-        const opt = { duration: DUR, easing: 'cubic-bezier(.35,.02,.25,1)', fill: 'forwards' };
+        const opt = { duration: DUR, easing: 'linear', fill: 'forwards' };
         animA = selfNode.root.animate(keys(p1, a1), opt);
         animB = n.root.animate(keys(p2, a2), opt);
 
         /* 相遇的瞬间炸一圈星，为的是让「碰到」读得出来 */
-        setTimeout(function () {
+        burstTimer = setTimeout(function () {
+          if (cleaned || nodes.get(n.fp) !== n) return;
           starBurst(midX, midY, s);
           try { Q.motion.preview(selfNode.bot, 'spring'); } catch (e) {}
           try { Q.motion.preview(n.bot, 'hello'); } catch (e) {}
@@ -400,7 +409,7 @@
        「允许摸头 / 跟我说话」关掉就该真的什么都不播。 */
     if (lastCfg && lastCfg.allowPat === false) return;
     const n = nodes.get(ev.fp);
-    if (!n) return;
+    if (!n || (n.dragging && ev.k !== 'chat')) return;
 
     if (ev.k === 'chat') {
       sayOn(n, ev.nick, ev.text, ev.ms);
@@ -449,42 +458,93 @@
      7 只远端桌宠的坐标完全一样，会叠成一只，看起来像「房间里只有我」。
      按指纹排序后左右交替让位，顺序稳定、不会每帧抖。
      只改「画在哪」，不改对方发来的真实坐标。 */
+  // Local arrangement is intentionally independent of all incoming nx/ny values.
+  const layout = window.PeerLayout;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('peer-local-layout-v1') || '{}'); } catch (_) {}
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
+  function remember(fp, point) {
+    saved[fp] = layout.encode(point, lastVp);
+    // Bound local storage even when joining many different rooms.
+    const keys = Object.keys(saved);
+    for (const key of keys.slice(0, Math.max(0, keys.length - 100))) delete saved[key];
+    try { localStorage.setItem('peer-local-layout-v1', JSON.stringify(saved)); } catch (_) {}
+  }
   function layoutTargets(peers, vp) {
-    /* 昵称牌在脚底下方 5px、高约 18px：脚底贴到屏幕最下沿时牌子会被裁掉。
-       往上收一点点，肉眼几乎看不出来，但名字能完整显示。 */
-    const maxY = vp.bounds.height - 34;   // 牌子高约 24px，再留 10px 余量
-    const items = peers
-      .filter((p) => p && p.fp)
-      .map((p) => {
-        const t = toLocal(P.clamp(p.nx, 0, 1), P.clamp(p.ny, 0, 1), vp);
-        return { fp: p.fp, target: { x: t.x, y: Math.min(t.y, maxY) } };
-      })
-      .sort((a, b) => (a.fp < b.fp ? -1 : a.fp > b.fp ? 1 : 0));
-
-    const gap = 52 * petScale;
-    const edge = 60;   // 半个身位 + 昵称牌，别让最边上那只被屏幕裁掉
-    const placed = [];
     const map = new Map();
-
-    for (const it of items) {
-      let x = it.target.x;
-      const base = it.target.x;
-      /* 往屏幕中间让位：靠右的往左排，靠左的往右排，
-         否则站在右下角的用户会被一路推到屏幕外 */
-      const first = base > vp.bounds.width / 2 ? -1 : 1;
-      let tries = 0;
-      while (tries < 10 && placed.some((q) =>
-        Math.abs(q.x - x) < gap && Math.abs(q.y - it.target.y) < gap * 0.7)) {
-        tries += 1;
-        const dir = tries % 2 ? first : -first;
-        x = base + dir * gap * Math.ceil(tries / 2);
-        x = Math.max(edge, Math.min(vp.bounds.width - edge, x));
+    for (const p of peers.filter(p => p && p.fp)) {
+      let pos = saved[p.fp];
+      if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+        const occupied = [...nodes.values()].map(n => ({x:n.tx,y:n.ty}));
+        let point;
+        for (let slot = 0; slot < 32; slot++) {
+          point = layout.decode({x:0.72 - (slot % 6) * 0.115, y:0.86 - Math.floor(slot / 6) * 0.18}, vp, petScale);
+          if (![...occupied, ...map.values()].some(q => Math.hypot(q.x-point.x,q.y-point.y)<75*petScale)) break;
+        }
+        remember(p.fp, point);
+        pos = saved[p.fp];
       }
-      placed.push({ x: x, y: it.target.y });
-      map.set(it.fp, { x: x, y: it.target.y });
+      map.set(p.fp, layout.decode(pos, vp, petScale));
     }
     return map;
   }
+
+  let drag = null;
+  let mouseActive = false;
+  function mouseInput(active) {
+    if (active === mouseActive) return;
+    mouseActive = active;
+    if (api.peerMouse) api.peerMouse(active);
+  }
+  function hitPet(x, y) {
+    return [...nodes.values()].reverse().find(n => !n.animating && !n.root.dataset.queue &&
+      Math.abs(x-n.x)<34*petScale && y>=n.y-65*petScale && y<=n.y+24);
+  }
+  window.addEventListener('mousemove', e => {
+    if (drag) return;
+    mouseInput(!!hitPet(e.clientX,e.clientY));
+  });
+  window.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || drag) return;
+    const n = hitPet(e.clientX,e.clientY);
+    if (!n) return;
+    e.preventDefault();
+    Q.director.cancel(n.fp, 'local-drag');
+    drag = {n, dx:e.clientX-n.x, dy:e.clientY-n.y, id:e.pointerId};
+    n.dragging = true;
+    n.root.dataset.dragging = '1';
+    document.body.setPointerCapture(e.pointerId);
+  });
+  window.addEventListener('pointermove', e => {
+    if (!drag || !lastVp) return;
+    const n = drag.n;
+    const p = layout.clampPoint({x:e.clientX-drag.dx,y:e.clientY-drag.dy},lastVp,petScale);
+    n.x = n.tx = p.x; n.y = n.ty = p.y;
+    place(n,p.x,p.y);
+    // Memory only during movement; disk writes happen once on release.
+    saved[n.fp] = layout.encode(p,lastVp);
+  });
+  function endDrag() {
+    if (drag) {
+      const {n,id} = drag;
+      drag = null;
+      n.dragging = false;
+      delete n.root.dataset.dragging;
+      if (lastVp) remember(n.fp,{x:n.x,y:n.y});
+      try { document.body.releasePointerCapture(id); } catch (_) {}
+      if (nodes.get(n.fp) === n && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        n.bot.animate([{translate:'0 -3px'},{translate:'0 1px',offset:.65},{translate:'0 0'}],
+          {duration:240,easing:'ease-out'});
+      }
+    }
+    mouseInput(false);
+  }
+  window.addEventListener('pointerup',endDrag);
+  window.addEventListener('pointercancel',endDrag);
+  window.addEventListener('blur',endDrag);
+  window.addEventListener('beforeunload',endDrag);
+  document.body.addEventListener('lostpointercapture',endDrag);
+  window.addEventListener('mouseleave',() => { if (!drag) mouseInput(false); });
 
   function onData(data) {
     if (!data || !Array.isArray(data.peers)) return;
@@ -558,6 +618,8 @@
     // 离场：先播退场，再删节点
     for (const [fp, n] of Array.from(nodes.entries())) {
       if (seen.has(fp)) continue;
+      if (drag && drag.n === n) endDrag();
+      if (n.cancelContact) n.cancelContact();
       nodes.delete(fp);
       clearTimeout(n.bubbleTimer);
       Q.director.play(fp, 'exit_fade', ctxFor(n)).then(() => n.root.remove());
@@ -573,8 +635,8 @@
   api.onPeerData(onData);
 
   /* ---------------- 鼠标靠近：它会看你一眼 ---------------- */
-  /* 覆盖层是永久穿透 + forward:true，所以能收到 mousemove，
-     但一个点击都不会吞。只在对方没有表情、也没有在表演时生效。 */
+  /* 空白区域穿透；鼠标停在访客身上时才接收拖动。
+     注视只在对方没有表情、也没有在表演时生效。 */
   let hoverFp = '';
   let hoverAt = 0;
 

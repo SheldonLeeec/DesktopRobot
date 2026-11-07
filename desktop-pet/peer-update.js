@@ -25,7 +25,13 @@ const { compareVersion } = require('./peer-proto');
    私钥在 tools/release-key.local.json，已 gitignore。换密钥要同时改这里。 */
 const PUB_KEY = 'tKjYQtdbK6LCWSbl43zd-nQXJlZQQzpzY0yGnuKgMc8';
 
-const API = 'https://api.github.com/repos/sheldonlecc/quiz-copilot/releases?per_page=20';
+/* 默认更新源。
+   2026-11 GitHub 账号被停用后，原来的 api.github.com/repos/.../releases
+   对外只回 404，带 token 也回 403 suspended。所以改为公开镜像上的静态索引。
+   注意 sharecode：这个站点对每个请求都校验完整分享链接，程序的后台 fetch
+   拿不到浏览器会话，因此索引地址和资产地址都必须显式带上它。 */
+const DEFAULT_SOURCE =
+  'https://quizcopilot-pet-release.app.workbuddy.host/releases.json?sharecode=IDQWVPXGVE';
 const MAX_MANIFEST = 256 * 1024;
 const MAX_SIG = 512;
 const MAX_ZIP = 20 * 1024 * 1024;
@@ -62,6 +68,26 @@ exit 0
 
 function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+/* 更新源可以写成三种形式：
+   1. 直指 JSON 索引（静态镜像）  .../releases.json?sharecode=xxx  → 原样请求
+   2. 站点根/目录前缀             https://host?sharecode=xxx        → 依次试 /releases.json、/releases
+   3. 完整 GitHub Releases API    .../releases?per_page=20          → 原样请求
+   用 URL 拼而不是字符串拼接，是为了保留 query（sharecode 不能丢）。 */
+function sourceUrls(base) {
+  let u;
+  try { u = new URL(String(base || '')); } catch (e) { return []; }
+  if (u.protocol !== 'https:') return [];
+  const p = u.pathname.replace(/\/+$/, '');
+  if (/\.json$/i.test(p)) return [u.href];
+  if (/\/releases$/i.test(p) && u.search) return [u.href];
+  const mk = (suffix) => {
+    const v = new URL(u.href);
+    v.pathname = (p || '') + suffix;
+    return v.href;
+  };
+  return [mk('/releases.json'), mk('/releases')];
 }
 
 /* manifest 里的路径必须是我们能安全拼到 staging 下的相对路径 */
@@ -137,6 +163,7 @@ class PetUpdater extends EventEmitter {
     this.applying = false;       // 只能有一次替换在飞
     this.timer = null;
     this.lastError = '';
+    this._sourceUrl = '';   // 本次实际取到索引的 URL，用来解析相对资产地址
   }
 
   start() {
@@ -187,30 +214,72 @@ class PetUpdater extends EventEmitter {
     this._next();
   }
 
+  /* 优先级：设置页里填的地址 > 环境变量 > 内置公开镜像。
+     留空不是「回到 GitHub」，内置默认值本身就是可用的公开源。 */
   _base() {
-    return process.env.PET_UPDATE_BASE || '';
+    const cfg = this.getConfig() || {};
+    const fromCfg = String(cfg.peerUpdateBase || '').trim();
+    const fromEnv = String(process.env.PET_UPDATE_BASE || '').trim();
+    return fromCfg || fromEnv || DEFAULT_SOURCE;
   }
 
   async _fetchReleases() {
-    const base = this._base();
-    const url = base ? base.replace(/\/+$/, '') + '/releases' : API;
+    const urls = sourceUrls(this._base());
+    if (!urls.length) return { ok: false, reason: 'source' };
     const headers = {
       'User-Agent': 'quizcopilot-pet-updater',
-      Accept: 'application/vnd.github+json'
+      Accept: 'application/json, application/vnd.github+json'
     };
     if (this.state.etag) headers['If-None-Match'] = this.state.etag;
 
-    const res = await fetch(url, { headers: headers, signal: AbortSignal.timeout(15000) });
-    if (res.status === 304) return { ok: true, list: null, cached: true };
-    if (res.status === 403 || res.status === 429) return { ok: false, reason: 'rate' };
-    if (!res.ok) return { ok: false, reason: 'http-' + res.status };
+    let last = 'source';
+    for (const url of urls) {
+      let res;
+      try {
+        res = await fetch(url, { headers: headers, signal: AbortSignal.timeout(15000) });
+      } catch (e) {
+        last = String((e && e.message) || e).slice(0, 60);
+        continue;
+      }
+      if (res.status === 304) {
+        this._sourceUrl = url;
+        return { ok: true, list: null, cached: true };
+      }
+      if (res.status === 429 || (res.status === 403 && /api\.github\.com/.test(url))) {
+        last = 'rate';
+        continue;
+      }
+      if (!res.ok) { last = 'http-' + res.status; continue; }
 
-    const etag = res.headers.get('etag');
-    if (etag) { this.state.etag = etag; this._save(); }
+      let list;
+      try { list = await res.json(); } catch (e) { last = 'json'; continue; }
+      /* 有些静态站对未知路径会回 200 + index.html，必须确认拿到的是数组 */
+      if (!Array.isArray(list)) { last = 'json'; continue; }
 
-    let list = null;
-    try { list = await res.json(); } catch (e) { return { ok: false, reason: 'json' }; }
-    return { ok: true, list: Array.isArray(list) ? list : [], cached: false };
+      this._sourceUrl = url;
+      const etag = res.headers.get('etag');
+      if (etag) { this.state.etag = etag; this._save(); }
+      return { ok: true, list: list, cached: false };
+    }
+    return { ok: false, reason: last };
+  }
+
+  /* releases 索引里的资产地址允许写相对文件名，这样换域名不用改索引。
+     同源时把索引 URL 的 query（sharecode）补到资产 URL 上，
+     否则站点会回 403「链接不完整」。跨域的绝对地址则原样不动。 */
+  _resolveAsset(raw) {
+    const s = String(raw || '');
+    let src = null;
+    try { src = new URL(this._sourceUrl || sourceUrls(this._base())[0]); } catch (e) { return s; }
+    let out;
+    try { out = new URL(s, src.href); } catch (e) { return s; }
+    if (out.protocol !== 'https:') return s;
+    if (out.origin === src.origin) {
+      src.searchParams.forEach((v, k) => {
+        if (!out.searchParams.has(k)) out.searchParams.set(k, v);
+      });
+    }
+    return out.href;
   }
 
   _pick(list) {
@@ -308,8 +377,8 @@ class PetUpdater extends EventEmitter {
       const zAsset = this._asset(rel, '.zip', ver);
       if (!mAsset || !sAsset || !zAsset) return { ok: false, reason: 'assets' };
 
-      const mBuf = await this._download(mAsset.browser_download_url, MAX_MANIFEST);
-      const sBuf = await this._download(sAsset.browser_download_url, MAX_SIG);
+      const mBuf = await this._download(this._resolveAsset(mAsset.browser_download_url), MAX_MANIFEST);
+      const sBuf = await this._download(this._resolveAsset(sAsset.browser_download_url), MAX_SIG);
 
       const ok = crypto.verify(
         null,
@@ -324,7 +393,7 @@ class PetUpdater extends EventEmitter {
       const bad = verifyManifest(m, ver, process.platform, process.versions.electron);
       if (bad) return { ok: false, reason: 'manifest-' + bad };
 
-      const zBuf = await this._download(zAsset.browser_download_url, MAX_ZIP);
+      const zBuf = await this._download(this._resolveAsset(zAsset.browser_download_url), MAX_ZIP);
       if (sha256(zBuf) !== String(m.zipSha256 || '')) return { ok: false, reason: 'zip-hash' };
 
       const staging = path.join(this.dir, 'staging', ver);
@@ -515,6 +584,7 @@ class PetUpdater extends EventEmitter {
       version: this.app.getVersion(),
       mode: cfg.peerUpdateMode || 'notify',
       every: Number(cfg.peerUpdateEvery) || 0,
+      source: this._base(),
       lastCheck: this.state.lastCheck || 0,
       staged: this.state.version || '',
       skip: this.state.skip || '',
@@ -524,4 +594,4 @@ class PetUpdater extends EventEmitter {
   }
 }
 
-module.exports = { PetUpdater, safeRel, verifyManifest, electronOk, sha256, PUB_KEY };
+module.exports = { PetUpdater, safeRel, verifyManifest, electronOk, sha256, sourceUrls, PUB_KEY, DEFAULT_SOURCE };

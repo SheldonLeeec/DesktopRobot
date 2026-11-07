@@ -8,11 +8,11 @@ function mk(cfg) {
   return new PrankRunner({ getConfig: () => conf, dir: os.tmpdir() });
 }
 
-test('默认只允许视觉级，请求 L3 会被降级成 L1', () => {
+test('默认只允许视觉级，请求 L3 明确拒绝，不假装已执行', () => {
   const r = mk();
   const c = r.canRun(3, 'fp-a', 1000);
-  assert.equal(c.ok, true);
-  assert.equal(c.level, 1);
+  assert.equal(c.ok, false);
+  assert.equal(c.level, 0);
   assert.equal(c.why, 'degraded');
 });
 
@@ -80,4 +80,14 @@ test('日志最多保留 20 条，状态里只给最近 8 条', async () => {
   const st = r.status();
   assert.equal(st.logs.length, 8);
   assert.equal(st.logs[0].fromFp, 'fp-24', '最新的排在最前');
+});
+
+
+test('窗口没有实际移动时不得返回成功', async () => {
+  const r = mk({ peerPrankLevel: 2 });
+  r._ensureFiles = () => {};
+  r._ps = async () => ({ code: 0, out: 'QC_SHAKE moved=0 restored=True' });
+  const out = await r.run({ kind: 'shake', level: 2, fromFp: 'a' });
+  assert.equal(out.ok, false);
+  assert.equal(out.why, 'not-moved');
 });

@@ -127,3 +127,37 @@ test('缺字段、长度不对、乱码都拒绝', async () => {
   assert.equal(parseInvite('QC2.' + 'a'.repeat(22) + '.' + 'b'.repeat(22) + '.' + 'c'.repeat(21)).reason, 'fp');
   assert.equal(parseInvite('QC2.' + 'a!'.repeat(11) + '.' + 'b'.repeat(22) + '.' + 'c'.repeat(22)).reason, 'room');
 });
+
+/* 手动「加入房间」传的是对象，开机自动进房传的是字符串。
+   曾经主进程忘了拆包，String({}) 变成 "[object Object]"，手动加入永远静默失败。 */
+test('邀请码：面板对象参数与裸字符串等价', async () => {
+  const code = makeInvite({
+    roomKey: newRoomKey(), secret: newSecret(), coordinatorFp: 'D'.repeat(22)
+  });
+  const a = parseInvite(code);
+  const b = parseInvite({ invite: code });
+  const c = parseInvite({ text: code });
+  assert.equal(b.ok, true);
+  assert.equal(b.roomId, a.roomId);
+  assert.equal(c.roomId, a.roomId);
+  assert.equal(parseInvite({}).reason, 'format');
+});
+
+/* 从聊天软件粘贴：零宽空格、智能引号、前后说明文字都不该让人白点一次按钮 */
+test('邀请码：容忍粘贴带来的零宽字符、引号和前后文字', async () => {
+  const code = makeInvite({
+    roomKey: newRoomKey(), secret: newSecret(), coordinatorFp: 'E'.repeat(22)
+  });
+  const expected = parseInvite(code).roomId;
+  assert.equal(parseInvite('邀请码：“' + code + '” 快进来').roomId, expected);
+  assert.equal(parseInvite(code.slice(0, 20) + '\u200b' + code.slice(20)).roomId, expected);
+  assert.equal(parseInvite('\ufeff' + code + '\n').roomId, expected);
+});
+
+/* 多复制一个字符必须报错，不能被正则悄悄截断成另一个「合法」房间 */
+test('邀请码：多复制字符不会被静默截断', async () => {
+  const code = makeInvite({
+    roomKey: newRoomKey(), secret: newSecret(), coordinatorFp: 'F'.repeat(22)
+  });
+  assert.equal(parseInvite(code + 'x').ok, false);
+});

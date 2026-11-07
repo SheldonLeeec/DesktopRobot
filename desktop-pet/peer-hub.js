@@ -40,6 +40,7 @@ class PeerHub extends EventEmitter {
 
   start() {
     this.touchAnchor(true);
+    if (!this.anchorTimer) this.anchorTimer = setInterval(() => this.touchAnchor(true), 100);
     this._ensure();
     if (process.env.PEER_FAKE) this._startFake();
   }
@@ -123,7 +124,7 @@ class PeerHub extends EventEmitter {
 
     win.setMenuBarVisibility(false);
     win.setAlwaysOnTop(true);
-    win.setIgnoreMouseEvents(true, { forward: true });   // 永远不关
+    win.setIgnoreMouseEvents(true, { forward: true });   // 默认穿透，只在访客命中区域临时接收拖动
     try { win.setSkipTaskbar(true); } catch (e) {}
 
     try {
@@ -303,6 +304,7 @@ class PeerHub extends EventEmitter {
   }
 
   close() {
+    if (this.anchorTimer) { clearInterval(this.anchorTimer); this.anchorTimer = null; }
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     if (this.fakeTimer) { clearInterval(this.fakeTimer); this.fakeTimer = null; }
     if (this.overlay && !this.overlay.isDestroyed()) {

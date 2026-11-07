@@ -38,6 +38,8 @@
     peerTurn:       { type: 'string', max: 512, def: '', secret: true },
     peerUpdateMode: { type: 'enum',   values: ['auto', 'notify', 'off'], def: 'notify' },
     peerUpdateEvery:{ type: 'int',    values: [0, 15, 60, 180, 1440], def: 60 },
+    /* 留空 = 用内置公开更新源。只收 https，避免把 file:// / 内网地址塞进后台请求 */
+    peerUpdateBase: { type: 'url',    max: 512, def: '' },
     peerUpdateSkip: { type: 'string', max: 32,  def: '' },
     peerBeta:       { type: 'bool',   def: false }
   };
@@ -80,6 +82,18 @@
       if (typeof value !== 'string') return { reason: 'type' };
       if (spec.values.indexOf(value) < 0) return { reason: 'value', allowed: spec.values };
       return { value };
+    }
+    if (spec.type === 'url') {
+      if (typeof value !== 'string') return { reason: 'type' };
+      const u = value.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+      if (!u) return { value: '' };
+      if (graphemes(u).length > spec.max) return { reason: 'too-long', max: spec.max };
+      let parsed;
+      try { parsed = new URL(u); } catch (e) { return { reason: 'url' }; }
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || /\s/.test(u)) {
+        return { reason: 'url' };
+      }
+      return { value: u };
     }
     // string
     if (typeof value !== 'string') return { reason: 'type' };
