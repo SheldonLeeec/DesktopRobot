@@ -532,10 +532,19 @@
 
   let drag = null;
   let mouseActive = false;
+  let mouseSentAt = 0;
+  function diag(line) {
+    try { api.sendPeerLog && api.sendPeerLog('[drag] ' + line); } catch (e) {}
+  }
   function mouseInput(active) {
-    if (active === mouseActive) return;
+    const now = performance.now();
+    /* 状态没变也每 700ms 重发一次。覆盖层窗口重连/隐藏后可能被重建或重置成
+       穿透，而渲染层还记着「已经接管」，就再也不发 IPC —— 表现正是鼠标移到
+       宠物上却完全点不动。重发让主进程有机会纠正。 */
+    if (active === mouseActive && now - mouseSentAt < 700) return;
     mouseActive = active;
-    if (api.peerMouse) api.peerMouse(active);
+    mouseSentAt = now;
+    try { if (api.peerMouse) api.peerMouse(active); } catch (e) {}
   }
   /* 拖动优先级最高：正在播动画的访客也必须能抓。
      以前这里把 animating 排除掉，多人房里只要有一只卡在动画状态
@@ -565,7 +574,15 @@
   window.addEventListener('pointerdown', e => {
     if (e.button !== 0 || drag) return;
     const n = hitPet(e.clientX,e.clientY);
-    if (!n) return;
+    if (!n) {
+      /* 点到空白处也记一笔：日志里有没有 [drag] 能直接区分
+         「事件根本没到覆盖层」和「到了但没命中」。 */
+      diag('miss x=' + Math.round(e.clientX) + ' y=' + Math.round(e.clientY) + ' n=' + nodes.size +
+        ' ' + [...nodes.values()].map(k => Math.round(k.x) + ',' + Math.round(k.y) +
+          (k.animating ? 'A' : '') + (k.root.dataset.queue ? 'Q' : '')).join(';'));
+      return;
+    }
+    diag('hit ' + String(n.fp).slice(0, 4) + ' x=' + Math.round(e.clientX) + ' y=' + Math.round(e.clientY));
     e.preventDefault();
     Q.director.cancel(n.fp, 'local-drag');
     /* 抓住就接管：把可能残留的接触动画 / 动画标记一并清掉，

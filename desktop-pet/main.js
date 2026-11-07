@@ -942,7 +942,13 @@ ipcMain.on('peer:mouse', (e, active) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   const overlay = peerHub.overlay;
   if (!overlay || overlay.isDestroyed()) return;
-  overlay.setIgnoreMouseEvents(active !== true, { forward: true });
+  /* 只在真的变化时调用：反复 setIgnoreMouseEvents 会让 Windows 重建分层窗口，
+     指针捕获被打断，拖到一半就断。状态挂在窗口对象上，窗口重建后自动失效，
+     不会出现「新窗口是穿透的、而缓存以为已经接管」这种死锁。 */
+  const ignore = active !== true;
+  if (overlay._qcIgnore === ignore) return;
+  overlay._qcIgnore = ignore;
+  overlay.setIgnoreMouseEvents(ignore, { forward: true });
 });
 
 ipcMain.handle('peer:command', async (e, action, arg) => {
