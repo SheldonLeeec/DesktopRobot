@@ -576,7 +576,7 @@
     let bestD = Infinity;
     const pad = forExit ? 10 : 4;
     for (const n of nodes.values()) {
-      if (n.dragging || n.root.dataset.queue) continue;
+      if (n.dragging) continue;
       let r;
       try { r = n.bot.getBoundingClientRect(); } catch (e) { continue; }
       if (!r || (!r.width && !r.height)) continue;
@@ -597,7 +597,8 @@
     hitRectsAt = now;
     const rects = [];
     for (const n of nodes.values()) {
-      if (n.root.dataset.queue) continue;
+      /* 不要再按 dataset.queue 过滤：入场队列标记一旦残留，
+         这只就永远没有命中盒，主进程永远判它「不在光标下」，也就永远拖不动。 */
       let r;
       try { r = n.bot.getBoundingClientRect(); } catch (e) { continue; }
       if (!r || (!r.width && !r.height)) continue;
