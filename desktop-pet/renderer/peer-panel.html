@@ -529,6 +529,23 @@
               <option value="3">3 级：上述效果 + 移动我的真实鼠标</option>
             </select>
             <p class="tip" style="margin-top:6px">这是别人对你生效的权限，不是你能对别人做什么。高等级包含低等级；超过你允许范围的请求会改成较低等级效果。修改后请点击保存。</p>
+            <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap">
+              <select id="sPrankCooldown" style="flex:1;min-width:150px" aria-label="两次恶作剧的最小间隔">
+                <option value="0">不限间隔（默认）</option>
+                <option value="30">至少间隔 30 秒</option>
+                <option value="60">至少间隔 1 分钟</option>
+                <option value="120">至少间隔 2 分钟</option>
+                <option value="300">至少间隔 5 分钟</option>
+              </select>
+              <select id="sPrankHourly" style="flex:1;min-width:150px" aria-label="每小时最多几次恶作剧">
+                <option value="0">每小时不限次数（默认）</option>
+                <option value="5">每小时最多 5 次</option>
+                <option value="10">每小时最多 10 次</option>
+                <option value="20">每小时最多 20 次</option>
+                <option value="50">每小时最多 50 次</option>
+              </select>
+            </div>
+            <p class="tip" style="margin-top:6px">频率限制只作用于恶作剧，默认不限；觉得被连着整太吵可以自己收紧。</p>
           </div>
 
           <div class="sec">

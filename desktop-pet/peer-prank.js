@@ -201,11 +201,16 @@ class PrankRunner extends EventEmitter {
     if (want > max) return { ok: false, level: 0, why: 'degraded' };
     const eff = want;
 
+    /* 频率限制现在由接收方自己配置，默认 0 = 不限。
+       以前写死「每 2 分钟一次、每小时 5 次」，朋友之间连着玩几下就被挡住，
+       而且提示只写「互动冷却中」，根本看不出是哪条限制。 */
+    const perHour = Math.max(0, Number(cfg.peerPrankHourly) || 0);
+    const coolMs = Math.max(0, Number(cfg.peerPrankCooldown) || 0) * 1000;
     const fp = String(fromFp || '');
     const arr = (this.rate.get(fp) || []).filter((x) => t - x < 3600000);
-    if (arr.length >= 5) return { ok: false, level: 0, why: 'hour' };
+    if (perHour && arr.length >= perHour) return { ok: false, level: 0, why: 'hour' };
     const last = arr.length ? arr[arr.length - 1] : 0;
-    if (last && t - last < 120000) return { ok: false, level: 0, why: 'cooldown' };
+    if (coolMs && last && t - last < coolMs) return { ok: false, level: 0, why: 'cooldown' };
 
     return { ok: true, level: eff, why: eff < want ? 'degraded' : '' };
   }

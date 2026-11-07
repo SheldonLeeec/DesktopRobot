@@ -30,16 +30,16 @@ test('peerPrankFrom=none 时连视觉级也拒绝', () => {
   assert.equal(c.why, 'deny');
 });
 
-test('同一个人 120 秒内只能一次', () => {
-  const r = mk();
+test('同一个人 120 秒内只能一次（显式配置冷却）', () => {
+  const r = mk({ peerPrankCooldown: 120 });
   assert.equal(r.canRun(1, 'fp-a', 1000).ok, true);
   r._mark('fp-a', 1000);
   assert.equal(r.canRun(1, 'fp-a', 60000).why, 'cooldown');
   assert.equal(r.canRun(1, 'fp-a', 122000).ok, true);
 });
 
-test('一小时最多 5 次', () => {
-  const r = mk();
+test('一小时最多 5 次（显式配置上限）', () => {
+  const r = mk({ peerPrankHourly: 5 });
   for (let i = 0; i < 5; i++) {
     const t = i * 130000;
     assert.equal(r.canRun(1, 'fp-a', t).ok, true);
@@ -90,4 +90,13 @@ test('窗口没有实际移动时不得返回成功', async () => {
   const out = await r.run({ kind: 'shake', level: 2, fromFp: 'a' });
   assert.equal(out.ok, false);
   assert.equal(out.why, 'not-moved');
+});
+
+test('默认不限频率：连着发 8 次都不会被冷却或上限挡住', () => {
+  const r = mk();
+  for (let i = 0; i < 8; i++) {
+    const t = 1000 + i * 50;
+    assert.equal(r.canRun(1, 'fp-a', t).ok, true, '第 ' + (i + 1) + ' 次');
+    r._mark('fp-a', t);
+  }
 });

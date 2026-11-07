@@ -532,6 +532,8 @@
     $('sInvite').value = cfg.peerLastRoom || '';
     $('sEntrance').value = cfg.peerEntrance || 'random';
     $('sPrank').value = String(cfg.peerPrankLevel == null ? 1 : cfg.peerPrankLevel);
+    $('sPrankCooldown').value = String(cfg.peerPrankCooldown == null ? 0 : cfg.peerPrankCooldown);
+    $('sPrankHourly').value = String(cfg.peerPrankHourly == null ? 0 : cfg.peerPrankHourly);
     $('sRelay').value = cfg.peerRelayUrls || '';
     $('sTurn').value = cfg.peerTurn || '';
     $('sUpdMode').value = cfg.peerUpdateMode || 'notify';
@@ -596,6 +598,8 @@
       peerMaxPeople: Number($('sMax').value) || 4,
       peerEntrance: $('sEntrance').value,
       peerPrankLevel: Number($('sPrank').value),
+      peerPrankCooldown: Number($('sPrankCooldown').value),
+      peerPrankHourly: Number($('sPrankHourly').value),
       peerRelayUrls: $('sRelay').value.trim(),
       peerTurn: $('sTurn').value.trim(),
       peerUpdateMode: $('sUpdMode').value,

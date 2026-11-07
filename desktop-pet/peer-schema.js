@@ -30,6 +30,9 @@
     /* 互动回执是「已提交/已接收/未收到」这类系统消息，不是聊天内容。
        人多时每发一次动作都刷一条，太吵；给一个总开关。 */
     peerHideReceipts:{ type: 'bool',  def: false },
+    /* 恶作剧频率：0 表示不限。由接收方决定，默认放开，朋友之间连着玩不会被挡。 */
+    peerPrankCooldown:{ type: 'enum', values: [0, 30, 60, 120, 300], def: 0 },
+    peerPrankHourly:{ type: 'enum',  values: [0, 5, 10, 20, 50], def: 0 },
     peerAllowPat:   { type: 'bool',   def: true },
     /* 提醒响的时候给朋友一个铃铛（不带标题） */
     peerShareNotice:{ type: 'bool',   def: true },

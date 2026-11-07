@@ -145,7 +145,7 @@
 
   const pendingReceipts = new Map();
   const resultLabels = { off: '未开启互动权限', deny: '拒绝接收互动', panic: '已开启紧急停止',
-    cooldown: '互动冷却中，请两分钟后再试', hour: '已达到每小时互动上限', blocked: '当前窗口受保护',
+    cooldown: '对方设置了恶作剧间隔，请稍后再试', hour: '已达到对方设置的每小时上限', blocked: '当前窗口受保护',
     'no-window': '没有可操作的前台窗口', maximized: '前台窗口已最大化或最小化，请先还原窗口',
     'rect-fail': '无法读取窗口位置', 'restore-failed': '窗口未能归位', 'not-moved': '系统未允许移动窗口',
     taken: '鼠标被用户接管，已停止', degraded: '权限不足，未执行系统操作' };
