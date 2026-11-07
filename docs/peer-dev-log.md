@@ -1475,3 +1475,25 @@ A STUCK、B/C MOVED。
 
 新增 `tests/peer-hover-ui.cjs`：边界 ±3px 来回 40 次，断言翻转 0 次；
 移开后恢复穿透。全量 200 单测、八个真窗口回归全 PASS。
+
+### 19:06 追加：拖动光标闪烁 + 失焦后彻底拖不动（并入 0.22.7）
+
+用户补充两条现象：① 沿宠物从头摸到尾，光标在箭头与 `grab` 之间不停闪；
+② 开浏览器/切换前台后，宠物位置固定、怎么都拖不动。
+
+**闪烁**：`hitPet` 用固定系数（`30/62 × petScale`）算矩形包络，
+与 `.qc-bot` 不规则视觉不完全重合；`mouseInput` 无滞回无去抖，
+在边界上 true/false 反复切换 → 穿透与非穿透来回切 → 光标闪烁。
+修复：命中盒改用 `getBoundingClientRect()`（含 scale），进入外扩 4px、
+离开外扩 10px；离开延迟 140ms 去抖，期间再命中就取消。
+
+**失焦后拖不动**：覆盖层靠 `mousemove` 决定是否接管，而
+`setIgnoreMouseEvents(true,{forward:true})` 的转发在窗口失焦后不可靠，
+`mousemove` 不再进来 → `mouseInput` 永远停在 false → 一直穿透。
+修复：渲染层把每个访客的命中盒上报给主进程（`peer:hit-rects`），
+主进程每 120ms 用 `screen.getCursorScreenPoint()` + `overlay.getBounds()`
+换算窗口内坐标做命中判断，直接 `setIgnoreMouseEvents`；
+`peer:mouse` 只保留「立即接管」，释放统一交给轮询，避免两边打架。
+
+新增 `tests/peer-hover-ui.cjs`：边界 ±3px 来回 40 次，断言翻转 0 次；
+移开后恢复穿透。全量 200 单测、八个真窗口回归全 PASS。
