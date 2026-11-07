@@ -539,10 +539,24 @@
   }
   /* 拖动优先级最高：正在播动画的访客也必须能抓。
      以前这里把 animating 排除掉，多人房里只要有一只卡在动画状态
-     （接触动画被顶掉、场景超时没清干净），玩家就完全拖不动它。 */
+     （接触动画被顶掉、场景超时没清干净），玩家就完全拖不动它。
+
+     另一个更隐蔽的坑：命中区半宽 38*1.5=57px，而默认访客间距只有 115px，
+     相邻两只的判定框几乎必然重叠。旧实现用 reverse().find() 取「最后插入」的，
+     于是总是抓到排在后面的那一只，前面那只永远拖不动（朋友那边顺序不同，所以能拖）。
+     现在改成按「离鼠标最近」选，并把半宽收到 30。 */
   function hitPet(x, y) {
-    return [...nodes.values()].reverse().find(n => !n.dragging && !n.root.dataset.queue &&
-      Math.abs(x-n.x)<38*petScale && y>=n.y-70*petScale && y<=n.y+28);
+    let best = null;
+    let bestD = Infinity;
+    for (const n of nodes.values()) {
+      if (n.dragging || n.root.dataset.queue) continue;
+      const half = 30 * petScale;
+      if (x < n.x - half || x > n.x + half) continue;
+      if (y < n.y - 62 * petScale || y > n.y + 26) continue;
+      const d = Math.hypot(x - n.x, y - (n.y - 30 * petScale));
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    return best;
   }
   window.addEventListener('mousemove', e => {
     if (drag) return;
