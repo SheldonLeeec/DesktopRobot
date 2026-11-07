@@ -1002,11 +1002,13 @@ function startOverlayHitPoll() {
     try { b = overlay.getBounds(); } catch (e) { return; }
     const p = screen.getCursorScreenPoint();
     const now = Date.now();
+    const x = p.x - b.x;
+    const y = p.y - b.y;
     /* 每秒强制重设一次：raise / setAlwaysOnTop 会让 Windows 重建分层窗口，
        穿透状态可能被重置，而 overlay._qcIgnore 缓存还记着旧值（以为已经设置过），
        于是再也不下发 —— 表现就是远端刚刚浮上来，却怎么都拖不动。 */
     const take = shouldTakeOver({
-      cursor: { x: p.x - b.x, y: p.y - b.y },
+      cursor: { x: x, y: y },
       rects: overlayRects,
       dragging: overlayDragging,
       lastTakeoverAt: overlayTakeoverAt,
