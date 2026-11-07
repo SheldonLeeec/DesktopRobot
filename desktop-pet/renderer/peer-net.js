@@ -58,6 +58,8 @@
     peerIds: new Map(),    // fp -> peerId
     peerFp: new Map(),     // peerId -> fp
     verified: new Set(),
+    ackSeen: new Set(),     // 实际回过 ack 的 fp（兼容不声明能力但会回执的版本）
+    hintAt: 0,              // 「对方不回执」提示的节流时间
     entering: new Map(),
     helloAt: new Map(),
     lastPose: null,
@@ -150,19 +152,51 @@
     pushChat({ sys: true, text: text });
     flushFrame();
   }
+  /* 旧版本 / 掉线是持续状态，每点一次互动就刷一条「结果未知」太吵。
+     同一类提示一分钟内最多出一次，正常回执结果不受影响。 */
+  function hintOnce(text) {
+    const now = Date.now();
+    if (now - S.hintAt < 60000) return;
+    S.hintAt = now;
+    feedback(text);
+  }
+
   function interactive(type, payload, to, localEvent) {
-    const targets = Array.from(S.peerIds.keys()).filter(fp => (!to || fp === to) && S.verified.has(S.peerIds.get(fp)));
-    if (!targets.length) { feedback('未发送：房间里还没有已连接的朋友'); return false; }
-    const id = eid();
-    const row = { targets: new Set(targets), timer: null };
-    pendingReceipts.set(id, row);
-    if (!send(type, payload, { to: to || '', eventId: id })) {
-      pendingReceipts.delete(id); feedback('发送失败，请重新连接'); return false;
+    const peers = Array.from(S.peerIds.keys())
+      .filter(fp => (!to || fp === to) && S.verified.has(S.peerIds.get(fp)));
+    if (!peers.length) { feedback('未发送：房间里还没有已连接的朋友'); return false; }
+
+    /* 只有「会回执」的对端才进等待表。0.22.1 及更早的版本根本不认识
+       eventId，等 12 秒只会得到一句含糊的「结果未知」；0.22.3 虽然不
+       声明能力，但确实会回，收到过一次就记住，避免把它误判成旧版。
+       互动照发不误 —— 对方能不能播动画和回不回执是两回事。 */
+    const ackers = [], legacy = [];
+    for (const fp of peers) {
+      const snap = S.table && S.table.snapshot(S.peerIds.get(fp));
+      const declares = !!(snap && Array.isArray(snap.caps) && snap.caps.indexOf('ack') >= 0);
+      (declares || S.ackSeen.has(fp) ? ackers : legacy).push(fp);
     }
-    if (localEvent) for (const fp of targets) S.events.push(Object.assign({ fp }, localEvent));
-    feedback('互动已提交，等待对方回执…');
+
+    const id = eid();
+    if (!send(type, payload, { to: to || '', eventId: id })) {
+      feedback('发送失败，请重新连接'); return false;
+    }
+    if (localEvent) for (const fp of peers) S.events.push(Object.assign({ fp }, localEvent));
+
+    if (legacy.length) {
+      hintOnce('已发给 ' + legacy.length + ' 位朋友，但 TA 的桌宠不会回执：' +
+        '请让 TA 在「好友与联机 → 设置 → 自动更新」点「立即检查」升到最新版，或重新进一次房间');
+    }
+    if (!ackers.length) return true;
+
+    const row = { targets: new Set(ackers), timer: null };
+    pendingReceipts.set(id, row);
+    if (ackers.length === peers.length) feedback('互动已提交，等待对方回执…');
     row.timer = setTimeout(() => {
-      if (pendingReceipts.delete(id)) feedback('未收到 ' + row.targets.size + ' 位朋友的回执：可能断线或使用旧版本，执行结果未知');
+      if (pendingReceipts.delete(id)) {
+        hintOnce('未收到 ' + row.targets.size + ' 位朋友的回执：对方可能刚断线或窗口正忙，' +
+          '请让 TA 重新进房后再试；这次执行结果无法确认');
+      }
     }, 12000);
     return true;
   }
@@ -205,7 +239,9 @@
          只看「我启动了几秒」是不够的 —— 握手本身就要几秒，
          同时开机的人永远落在 5 秒窗口里，结果两边都不演入场。 */
       joinedAt: S.joinedAt || Date.now(),
-      caps: ['chat', 'duo', 'pat']
+      /* 'ack' 是能力声明：对方据此判断该不该等我回执，
+         老版本收到不认识的字符串会直接忽略，不影响兼容。 */
+      caps: ['chat', 'duo', 'pat', 'ack']
     });
     /* 记住 hello 时带的外观，之后只有「真的变了」才补发 appearance */
     const look = lookState();
@@ -457,6 +493,7 @@
 
       case 'ack': {
         const r = env.payload;
+        S.ackSeen.add(fp);   // 兼容「会回执但没声明能力」的 0.22.3
         const row = pendingReceipts.get(r.ref);
         if (!row || !row.targets.delete(fp)) break;
         if (!row.targets.size) { clearTimeout(row.timer); pendingReceipts.delete(r.ref); }
@@ -582,6 +619,8 @@
     S.peerIds.clear();
     S.peerFp.clear();
     S.verified.clear();
+    S.ackSeen.clear();
+    S.hintAt = 0;
     S.entering.clear();
     S.helloAt.clear();
     S.events.length = 0;
@@ -646,6 +685,8 @@
     S.lastLookKey = '';
     if (S.table) S.table.clear();
     S.verified.clear();
+    S.ackSeen.clear();
+    S.hintAt = 0;
     S.peerIds.clear();
     S.peerFp.clear();
     S.entering.clear();

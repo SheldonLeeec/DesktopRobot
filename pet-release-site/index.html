@@ -38,9 +38,9 @@
   <div class="card">
     <h2>下载完整包</h2>
     <p>第一次使用请下载完整包。不需要装 Node，也不需要 npm。</p>
-    <a class="btn" id="dlFull" href="quizcopilot-pet-0.22.3-win-x64.zip" data-dl>下载 Windows 完整包</a>
-    <a class="btn ghost" id="dlUpdate" href="desktop-pet-0.22.3.zip" data-dl style="margin-left:8px">只下载更新包</a>
-    <p class="meta" id="version">当前版本 0.22.3 · 完整包约 156 MB · 更新包约 310 KB</p>
+    <a class="btn" id="dlFull" href="quizcopilot-pet-0.22.4-win-x64.zip" data-dl>下载 Windows 完整包</a>
+    <a class="btn ghost" id="dlUpdate" href="desktop-pet-0.22.4.zip" data-dl style="margin-left:8px">只下载更新包</a>
+    <p class="meta" id="version">当前版本 0.22.4 · 完整包约 156 MB · 更新包约 310 KB</p>
     <ol>
       <li>把 zip 解压到任意文件夹（<b>不要</b>放进 <code>C:\Program Files</code>）</li>
       <li>双击 <code>desktop-pet\launch.vbs</code> 启动，等 3～5 秒桌宠出现在右下角</li>
@@ -74,7 +74,7 @@
   });
 
   /* 以后发新版只要替换文件和 releases.json，页面会自动指向最新版本。
-     索引读不到时保留上面写死的 0.22.3 链接，页面依然可用。 */
+     索引读不到时保留上面写死的 0.22.4 链接，页面依然可用。 */
   function newer(a, b) {
     var x = String(a).replace(/^pet-v/, '').split('.').map(Number);
     var y = String(b).replace(/^pet-v/, '').split('.').map(Number);
