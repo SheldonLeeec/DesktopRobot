@@ -40,3 +40,14 @@ test('抬升只在刚显示或超过 3 秒时执行', () => {
   assert.equal(shouldRaise(true, 1e6, 1e6 + 3100), true, '超过 3 秒可以再抬');
   assert.equal(shouldRaise(true, 0, 1e6), true, '从未抬过则抬');
 });
+
+/* 渲染层心跳停止多久才去探活。探太勤会和卡死的渲染层互相拖累，
+   探太慢又会漏掉「刚开始卡」的那段时间。 */
+test('心跳超过 2.5 秒才探活，且 5 秒内不重复探', () => {
+  const { probeDue } = require('../overlay-hit');
+  assert.equal(probeDue(-1, 0, 1e6), false, '从未上报过（age=-1）不探');
+  assert.equal(probeDue(1200, 0, 1e6), false, '1.2 秒是正常间隔');
+  assert.equal(probeDue(2600, 0, 1e6), true, '2.6 秒没心跳要探');
+  assert.equal(probeDue(2600, 1e6, 1e6 + 2000), false, '2 秒内不重复探');
+  assert.equal(probeDue(2600, 1e6, 1e6 + 6000), true, '超过 5 秒可以再探');
+});

@@ -1558,3 +1558,63 @@ A STUCK、B/C MOVED。
 - 新增 4 条 `shouldRaise` 真值表测试。
 
 全量 **209 条单测全绿**，六个拖动/面板回归全 PASS。产物重新打包。
+
+---
+
+## 2026-11-07 20:24–20:45 · 0.22.9 拖动问题「诊断版」
+
+用户要求先复现、再修，不接受继续凭猜测改。这一版只做**证据链**，不动拖动主逻辑。
+
+### 先做的复现尝试（都失败了，但排除了两层）
+1. **Win32 扩展样式探针**（`tests/overlay-style-probe.cjs` + `win-style-probe.ps1`）：
+   直接读 `WS_EX_TRANSPARENT / WS_EX_LAYERED / WS_EX_TOPMOST`。
+   9 个用例全过——`setIgnoreMouseEvents(false)` 在 30 轮切换、moveTop、
+   hide/show、内容保护、同 tick 抢写之后都能正确清掉透明位。
+   → 「缓存以为已接管、实际还穿透」这个假设被排除。
+2. **真实系统鼠标输入**（`tests/overlay-real-input.cjs` + `win-drag.ps1`，
+   用 `SetCursorPos` + `mouse_event`，不用 `sendInputEvent`）：
+   同配置窗口在「另一个窗口获得焦点」「moveTop+setAlwaysOnTop」「关掉那个窗口」
+   等场景下，pointerdown/move/up 全部正常送达。
+   → 「窗口看得见但系统不给鼠标」在窗口层面复现不出来。
+3. 结论：问题在应用状态，不在 Windows 输入层。用户提供的纠正
+   （`drag=null` 在危险调用之前、监听器不会因异常注销）也否掉了
+   「一次异常永久锁死」的推论。
+
+### 这一版修掉的两个确定缺陷
+- `pumpHitRects(force)` 的 `force` 只跳过了 200ms 节流，**没跳过「内容没变就不发」**，
+  于是 800ms 的兜底上报在宠物静止时一次都不发。只要首发丢失
+  （窗口刚建 / `overlayWin()` 尚未匹配 / 页面重载 / IPC 掉帧），主进程
+  `overlayRects` 会永久空白 → 永远判「光标不在宠物上」→ 永远穿透 → 只有重启恢复。
+  改为 `if (key === hitKey && !force) return;`。
+- `endDrag()` 改 `try/finally`：每步独立 try/catch，`drag` 最先清空，
+  `mouseInput(false)` 一定执行（否则主进程会一直以为「按住中」）。
+
+### 新增证据链（下次故障可以直接定位到层）
+- `[overlay] take/…/seq=N age=1234ms/ign=`：`age` 是渲染层心跳距今的毫秒数。
+  持续增长 = 渲染层停更；一直 <1s = 渲染层活着，问题在输入或窗口层级。
+- `[probe] alive/frozen-timeout/error`：心跳 >2.5s 时自动
+  `executeJavaScript('1+1')` 探活（1.5s 超时，5s 冷却）。
+- `[drag] down btn/id/primary/vis/n/drag`：**pointerdown 第一行**就写，
+  不再排在 `endDrag()` 之后。
+- `[drag] mdown`：第二条通道，用来区分「Pointer Events 被吃」与「输入没进窗口」。
+- `[drag] move-first` / `[drag] up moved=`：拖动是否真的产生了位移。
+- `[js] error/reject`：`window.onerror` + `unhandledrejection` 外发
+  （以前只进 `shim.js` 的 `__petErrors`，从不落盘）。
+- `[hub] render-process-gone/unresponsive/responsive/did-*/preload-error`：
+  覆盖层生命周期；崩溃后自动重载一次（60s 冷却）。
+- `[overlay] hidden seq=N`：窗口不可见时每 5s 记一次，避免日志突然停被误读。
+- `[overlay] renderer-drag=1/0`：渲染层拖动状态变化的时间点。
+
+### 测试
+- 新增 `tests/peer-heartbeat-ui.cjs`：静止 2.7 秒内必须上报 ≥3 次、最大间隔 <1.1s、
+  每次带全部访客盒子；点击链路必须留下 down/hit/move-first/up；二次点击仍能命中。
+  实测：2.7s 内 4 次、maxGap=801ms、两条日志链路齐全。
+- `tests/overlay-hit.test.js` 新增 `probeDue` 5 条（2.5s 阈值、5s 冷却）。
+- 全量单测 **207 条全绿**；十个真窗口回归全 PASS
+  （heartbeat / layout-multi / layout / hover / drag-stuck / settings /
+  friends / update / chat-scroll / join）。
+
+### 状态
+版本 `0.22.8 → 0.22.9`；产物 `desktop-pet-0.22.9.zip`（60 文件、验签通过、
+`zipSha256` 匹配、0 处哈希不一致）与 `quizcopilot-pet-0.22.9-win-x64.zip`（156 MB）。
+**未发布到公开站点**（诊断版不进分发链路）。

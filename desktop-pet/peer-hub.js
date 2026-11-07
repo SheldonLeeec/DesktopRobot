@@ -10,13 +10,23 @@
  * ============================================================ */
 'use strict';
 
-const { BrowserWindow, screen } = require('electron');
+const { app, BrowserWindow, screen } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { shouldRaise } = require('./overlay-hit');
 const { EventEmitter } = require('events');
 const proto = require('./peer-proto');
 
 const FRAME_MS = 50;   // 20Hz 合并，渲染层自己插值
+
+/* 覆盖层自己的生命周期也要留证据：崩溃/无响应时，
+   日志上只会表现为「主进程轮询正常、渲染层没反应」，无法区分原因。 */
+function hubLog(line) {
+  try {
+    fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
+      new Date().toISOString() + ' [hub] ' + line + '\n');
+  } catch (e) {}
+}
 
 class PeerHub extends EventEmitter {
   constructor(opts) {
@@ -134,8 +144,31 @@ class PeerHub extends EventEmitter {
 
     win.loadFile(path.join(__dirname, 'renderer', 'peers.html'));
 
+    /* 崩溃/无响应/重载都要留痕，并且崩溃后自动重载一次（带冷却，
+       避免坏数据导致无限重载）。渲染层重载后靠下一帧快照重建全部节点。 */
+    let reloadAt = 0;
+    win.webContents.on('render-process-gone', (ev, d) => {
+      hubLog('render-process-gone reason=' + ((d && d.reason) || '?') +
+        ' exit=' + ((d && d.exitCode) == null ? '?' : d.exitCode));
+      this.ready = false;
+      const now = Date.now();
+      if (now - reloadAt < 60000) return;
+      reloadAt = now;
+      setTimeout(() => {
+        if (win.isDestroyed()) return;
+        hubLog('reload-after-gone');
+        try { win.reload(); } catch (e) {}
+      }, 800);
+    });
+    win.webContents.on('unresponsive', () => hubLog('unresponsive'));
+    win.webContents.on('responsive', () => hubLog('responsive'));
+    win.webContents.on('did-start-loading', () => hubLog('did-start-loading'));
+    win.webContents.on('preload-error', (ev, p, err) =>
+      hubLog('preload-error ' + String((err && err.message) || err).slice(0, 160)));
+
     win.webContents.on('did-finish-load', () => {
       this.ready = true;
+      hubLog('did-finish-load');
       if (this.pending && !win.isDestroyed()) {
         try { win.webContents.send('peer:data', this.pending); } catch (e) {}
       }

@@ -39,4 +39,15 @@ function shouldRaise(wasVisible, lastRaisedAt, now, gapMs) {
   return now - last > gap;
 }
 
-module.exports = { shouldTakeOver, shouldRaise };
+/* 命中盒停止上报多久算「渲染层可疑」，以及多久探一次。
+   渲染层每 800ms 必发一次心跳（pumpHitRects(true)），所以 age 持续
+   超过 2.5 秒就说明它没在跑；这时才去探活，避免无谓开销。 */
+function probeDue(age, lastProbeAt, now, staleMs, gapMs) {
+  const stale = staleMs == null ? 2500 : Number(staleMs);
+  const gap = gapMs == null ? 5000 : Number(gapMs);
+  if (!(Number(age) >= stale)) return false;
+  const last = Number(lastProbeAt) || 0;
+  return Number(now) - last > gap;
+}
+
+module.exports = { shouldTakeOver, shouldRaise, probeDue };

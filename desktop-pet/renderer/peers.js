@@ -539,6 +539,19 @@
   function diag(line) {
     try { api.sendPeerLog && api.sendPeerLog('[drag] ' + line); } catch (e) {}
   }
+  /* 渲染层异常以前只进 shim.js 的 __petErrors 数组，从不外发到主进程日志，
+     所以我们一直在读日志，却从来看不到真正的 JS 报错。 */
+  function jsErr(line) {
+    try { api.sendPeerLog && api.sendPeerLog('[js] ' + line); } catch (e) {}
+  }
+  window.addEventListener('error', function (e) {
+    jsErr('error ' + String((e && e.message) || e).slice(0, 200) +
+      ' @' + String((e && e.filename) || '').split(/[\\/]/).pop() + ':' + ((e && e.lineno) || 0));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    const r = e && e.reason;
+    jsErr('reject ' + String((r && r.message) || r).slice(0, 200));
+  });
   /* 进入立刻接管，离开延迟 140ms 并再用「外扩一圈」的盒子确认一次。
      不做滞回的话，鼠标停在判定边界上会让穿透/非穿透几赫兹地来回切，
      光标就在桌面箭头和 grab 之间不停闪。 */
@@ -606,7 +619,10 @@
     }
     const key = rects.map(q => Math.round(q.x) + ',' + Math.round(q.y) +
       ',' + Math.round(q.w) + ',' + Math.round(q.h)).join(';');
-    if (key === hitKey) return;
+    /* force 必须真的强制：以前这里无条件判重，导致 800ms 的「兜底上报」
+       在宠物静止时一次都不发。只要首发丢了（窗口刚建 / 页面重载 / IPC 掉帧），
+       主进程的命中盒就会永久空白 → 永远判「光标不在宠物上」→ 永远穿透。 */
+    if (key === hitKey && !force) return;
     hitKey = key;
     try { if (api.peerHitRects) api.peerHitRects(rects); } catch (e) {}
   }
@@ -617,6 +633,10 @@
     mouseInput(!!hitPet(e.clientX, e.clientY));
   });
   window.addEventListener('pointerdown', e => {
+    /* 第一行就记：要能区分「事件没到覆盖层」和「到了但后面抛异常」。 */
+    diag('down btn=' + e.button + ' id=' + e.pointerId +
+      ' primary=' + (e.isPrimary ? 1 : 0) + ' vis=' + document.visibilityState +
+      ' n=' + nodes.size + ' drag=' + (drag ? 1 : 0));
     if (e.button !== 0) return;
     /* 上一轮 pointerup 可能根本没到（浏览器抢焦点、窗口被压到下层、
        系统弹窗）。不先收尾的话 drag 会一直挂着，之后每次按下都会被拒，
@@ -648,6 +668,11 @@
     if (!drag || !lastVp) return;
     const n = drag.n;
     drag.at = Date.now();
+    if (!drag.moved) {
+      drag.moved = 1;
+      diag('move-first ' + Math.round(e.clientX) + ',' + Math.round(e.clientY) +
+        ' id=' + e.pointerId);
+    }
     const p = layout.clampPoint({x:e.clientX-drag.dx,y:e.clientY-drag.dy},lastVp,petScale);
     n.x = n.tx = p.x; n.y = n.ty = p.y;
     place(n,p.x,p.y);
@@ -655,21 +680,31 @@
     saved[n.fp] = layout.encode(p,lastVp);
   });
   function endDrag() {
-    if (drag) {
-      const {n,id} = drag;
+    try {
+      if (!drag) return;
+      const n = drag.n;
+      const id = drag.id;
+      const moved = drag.moved;
+      /* 先清状态：无论后面哪一步抛异常，drag 都不会残留。 */
       drag = null;
-      n.dragging = false;
-      delete n.root.dataset.dragging;
-      if (lastVp) remember(n.fp,{x:n.x,y:n.y});
-      pumpHitRects(true);
+      diag('up ' + String(n && n.fp).slice(0, 4) + ' moved=' + (moved ? 1 : 0) +
+        ' at=' + Math.round(n ? n.x : 0) + ',' + Math.round(n ? n.y : 0));
+      try { n.dragging = false; } catch (e) {}
+      try { delete n.root.dataset.dragging; } catch (e) {}
+      try { if (lastVp) remember(n.fp,{x:n.x,y:n.y}); } catch (e) {}
+      try { pumpHitRects(true); } catch (e) {}
       try { document.body.releasePointerCapture(id); } catch (_) {}
       try { if (api.peerDrag) api.peerDrag(false); } catch (e2) {}
-      if (nodes.get(n.fp) === n && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        n.bot.animate([{translate:'0 -3px'},{translate:'0 1px',offset:.65},{translate:'0 0'}],
-          {duration:240,easing:'ease-out'});
-      }
+      try {
+        if (nodes.get(n.fp) === n && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          n.bot.animate([{translate:'0 -3px'},{translate:'0 1px',offset:.65},{translate:'0 0'}],
+            {duration:240,easing:'ease-out'});
+        }
+      } catch (e) {}
+    } finally {
+      /* 一定要执行：否则主进程会一直以为「按住中」，永远不释放鼠标。 */
+      try { mouseInput(false); } catch (e) {}
     }
-    mouseInput(false);
   }
   window.addEventListener('pointerup',endDrag);
   window.addEventListener('pointercancel',endDrag);
@@ -677,11 +712,12 @@
   window.addEventListener('beforeunload',endDrag);
   document.body.addEventListener('lostpointercapture',endDrag);
   window.addEventListener('mouseleave',() => { if (!drag) mouseInput(false); });
+  /* 第二条通道：如果 mousedown 有而 pointerdown 没有，问题就在 Pointer Events
+     这一层（被捕获/CSS 吃掉）；两个都没有，才是输入根本没进窗口。 */
+  window.addEventListener('mousedown', e => diag('mdown btn=' + e.button));
 
-  /* 兜底上报：不依赖 place 是否被调用，保证主进程始终有最新的命中盒 */
-  setInterval(function () { pumpHitRects(true); }, 800);
-
-  /* 兜底上报：不依赖 place 是否被调用，保证主进程始终有最新的命中盒 */
+  /* 心跳 + 兜底上报：不依赖 place 是否被调用，保证主进程始终有最新的命中盒。
+     同时这一次必发的 IPC 就是主进程判断「渲染层还活着吗」的依据。 */
   setInterval(function () { pumpHitRects(true); }, 800);
 
   /* 看门狗：pointerup 丢失时（浏览器抢焦点、窗口被压到下层），

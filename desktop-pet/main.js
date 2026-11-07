@@ -8,7 +8,7 @@
  * 业务逻辑一律不写在这里。
  * ============================================================ */
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage } = require('electron');
-const { shouldTakeOver } = require('./overlay-hit');
+const { shouldTakeOver, probeDue } = require('./overlay-hit');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');   // 只给 PEER_SHAKE_SELFTEST 用
@@ -954,8 +954,11 @@ function setOverlayIgnore(ignore) {
   try { overlay.setIgnoreMouseEvents(ignore, { forward: true }); } catch (e) {}
 }
 
-/* 渲染层上报的访客命中盒（覆盖层窗口内 CSS 坐标） */
+/* 渲染层上报的访客命中盒（覆盖层窗口内 CSS 坐标）。
+   seq / at 是心跳：渲染层每 800ms 必发一次，主进程据此判断它是否还活着。 */
 let overlayRects = [];
+let overlayRectsSeq = 0;
+let overlayRectsAt = 0;
 ipcMain.on('peer:hit-rects', (e, rects) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   if (!Array.isArray(rects) || rects.length > 16) return;
@@ -968,6 +971,8 @@ ipcMain.on('peer:hit-rects', (e, rects) => {
     out.push({ x, y, w, h });
   }
   overlayRects = out;
+  overlayRectsSeq++;
+  overlayRectsAt = Date.now();
 });
 
 /* 拖动状态：拖动期间绝不释放鼠标。
@@ -979,6 +984,7 @@ let overlayTakeoverAt = 0;
 ipcMain.on('peer:drag', (e, on) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   overlayDragging = on === true;
+  peerTrace('[overlay] renderer-drag=' + (overlayDragging ? 1 : 0));
   if (overlayDragging) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
   else {
     /* 松手后让下一次轮询重新判定一次，避免缓存与实际状态脱节 */
@@ -994,24 +1000,71 @@ ipcMain.on('peer:mouse', (e, active) => {
   if (active === true) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
 });
 
+function peerTrace(line) {
+  try {
+    fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
+      new Date().toISOString() + ' ' + line + '\n');
+  } catch (e) {}
+}
+
+/* 渲染层还活着吗。
+   真要卡死时 executeJavaScript 永远不会 resolve，所以带 1.5s 超时；
+   它跟渲染层的 800ms 心跳互补：心跳停 = 没在跑，探针 = 到底能不能执行 JS。 */
+let overlayProbeAt = 0;
+let overlayProbeBusy = false;
+function probeOverlayAlive(overlay) {
+  if (overlayProbeBusy) return;
+  overlayProbeBusy = true;
+  const t0 = Date.now();
+  let done = false;
+  const finish = (tag, extra) => {
+    if (done) return;
+    done = true;
+    overlayProbeBusy = false;
+    overlayProbeAt = Date.now();
+    peerTrace('[probe] ' + tag + ' ' + (Date.now() - t0) + 'ms' + (extra || ''));
+  };
+  const timer = setTimeout(() => finish('frozen-timeout'), 1500);
+  try {
+    overlay.webContents.executeJavaScript('1+1', true).then((v) => {
+      clearTimeout(timer);
+      finish('alive', ' v=' + v);
+    }).catch((err) => {
+      clearTimeout(timer);
+      finish('error', ' ' + String((err && err.message) || err).slice(0, 120));
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    finish('throw', ' ' + String((e && e.message) || e).slice(0, 120));
+  }
+}
+
 /* 主进程按系统光标轮询：窗口失焦后 mousemove 转发可能失效，
    这时不能再依赖渲染层的 mousemove 来决定要不要接管鼠标。 */
 let overlayHitTimer = 0;
-let overlayForceAt = 0;
+let overlayLogAt = 0;
+let overlayHiddenLogAt = 0;
 function startOverlayHitPoll() {
   if (overlayHitTimer) return;
   overlayHitTimer = setInterval(() => {
     const overlay = peerHub && peerHub.overlay;
-    if (!overlay || overlay.isDestroyed() || !overlay.isVisible()) return;
+    if (!overlay || overlay.isDestroyed()) return;
+    const now = Date.now();
+    if (!overlay.isVisible()) {
+      /* 窗口不可见时也要留痕：否则日志突然停会被误读成「渲染层死了」，
+         实际上只是房间空了、覆盖层被隐藏。 */
+      if (now - overlayHiddenLogAt > 5000) {
+        overlayHiddenLogAt = now;
+        peerTrace('[overlay] hidden seq=' + overlayRectsSeq);
+      }
+      return;
+    }
     let b;
     try { b = overlay.getBounds(); } catch (e) { return; }
     const p = screen.getCursorScreenPoint();
-    const now = Date.now();
     const x = p.x - b.x;
     const y = p.y - b.y;
-    /* 每秒强制重设一次：raise / setAlwaysOnTop 会让 Windows 重建分层窗口，
-       穿透状态可能被重置，而 overlay._qcIgnore 缓存还记着旧值（以为已经设置过），
-       于是再也不下发 —— 表现就是远端刚刚浮上来，却怎么都拖不动。 */
+    const age = overlayRectsAt ? now - overlayRectsAt : -1;
     const take = shouldTakeOver({
       cursor: { x: x, y: y },
       rects: overlayRects,
@@ -1020,20 +1073,20 @@ function startOverlayHitPoll() {
       now: now
     });
     setOverlayIgnore(!take);
-    /* 只写诊断，不再重发 setIgnoreMouseEvents：
-       这个调用会让 Windows 重建分层窗口并打断指针捕获，
-       按住拖动时每秒重发一次 = 每秒把拖动打断一次，表现出来就是「怎么都拖不动」。 */
-    if (now - overlayForceAt > 1000) {
-      overlayForceAt = now;
-      try {
-        const r0 = overlayRects[0];
-        fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
-          new Date().toISOString() + ' [overlay] take=' + (take ? 1 : 0) +
-          ' cursor=' + Math.round(x) + ',' + Math.round(y) +
-          ' rects=' + overlayRects.length +
-          (r0 ? ' r0=' + Math.round(r0.x) + ',' + Math.round(r0.y) + ',' + Math.round(r0.w) + 'x' + Math.round(r0.h) : '') +
-          ' drag=' + (overlayDragging ? 1 : 0) + '\n');
-      } catch (e) {}
+    if (probeDue(age, overlayProbeAt, now)) probeOverlayAlive(overlay);
+    /* 只记录，不重发 setIgnoreMouseEvents：
+       那个调用会让 Windows 重建分层窗口并打断指针捕获，
+       按住拖动时每秒重发一次 = 每秒把拖动打断一次。 */
+    if (now - overlayLogAt > 1000) {
+      overlayLogAt = now;
+      const r0 = overlayRects[0];
+      peerTrace('[overlay] take=' + (take ? 1 : 0) +
+        ' cursor=' + Math.round(x) + ',' + Math.round(y) +
+        ' rects=' + overlayRects.length +
+        ' seq=' + overlayRectsSeq + ' age=' + age +
+        (r0 ? ' r0=' + Math.round(r0.x) + ',' + Math.round(r0.y) + ',' + Math.round(r0.w) + 'x' + Math.round(r0.h) : '') +
+        ' drag=' + (overlayDragging ? 1 : 0) +
+        ' ign=' + (overlay._qcIgnore ? 1 : 0));
     }
   }, 120);
 }
@@ -1209,7 +1262,8 @@ ipcMain.handle('peer:say-local', (e, arg) => {
 
 ipcMain.on('peer:log', (e, line) => {
   const _txt = String(line || '');
-  if (!process.env.PEER_DIAG && !_txt.startsWith('[drag]') && !_txt.startsWith('[overlay]')) return;
+  if (!process.env.PEER_DIAG && !_txt.startsWith('[drag]') && !_txt.startsWith('[overlay]') &&
+      !_txt.startsWith('[js]')) return;
   const okSender = !!(win && !win.isDestroyed() && e.sender === win.webContents) ||
     !!(peerHub && peerHub.overlayWin() === e.sender);
   if (!okSender) return;

@@ -3,6 +3,41 @@
 这个文件记录每个版本改了什么，方便交接和回看。
 版本号遵循「主版本.次版本.修订号」：加功能升次版本，修 bug 升修订号。
 
+## [桌宠 0.22.9] - 2026-11-07
+
+诊断版：为「访客拖不动」补齐证据链。**不改拖动主逻辑**，只修两个确定的缺陷 + 加观测。
+
+### 修掉的两个真缺陷
+
+- `pumpHitRects(force)` 的 `force` 曾被「内容没变就不发」吃掉，800ms 的
+  兜底上报在宠物静止时**一次都不发**。首发一旦丢失（窗口刚建、页面重载、IPC 掉帧），
+  主进程的命中盒会永久空白 → 永远判「光标不在宠物上」→ 永远穿透，只有重启才恢复。
+  现在 `force` 会真的强制发送。
+- `endDrag()` 改为 `try/finally`：保证 `mouseInput(false)` 一定执行（否则主进程
+  会一直以为「按住中」），内部每一步独立 try/catch，`drag` 最先清空。
+
+### 新增证据链
+
+- 命中盒上报带序号与时间：`[overlay] take=1 ... seq=42 age=310ms`。
+  `age` 持续增长 = 渲染层停更；一直 <1s = 渲染层活着，问题在输入/层级。
+- 心跳超过 2.5 秒自动探活：`executeJavaScript('1+1')` 带 1.5s 超时，
+  记 `[probe] alive 3ms` / `[probe] frozen-timeout 1500ms` / `[probe] error`。
+- `pointerdown` **第一行**就留痕：`[drag] down btn/id/primary/vis/n/drag`，
+  并补 `mousedown` 第二条通道、`[drag] move-first`、`[drag] up moved=`。
+- 渲染层异常外发：`window.onerror` / `unhandledrejection` → `[js] ...`
+  （以前只进 `shim.js` 的 `__petErrors` 数组，从不落盘）。
+- 覆盖层生命周期留痕：`[hub] render-process-gone / unresponsive / responsive /
+  did-start-loading / did-finish-load / preload-error`；崩溃后自动重载一次（60 秒冷却）。
+- 窗口不可见时每 5 秒记 `[overlay] hidden`，避免「日志突然停」被误读成渲染层死了。
+- `[overlay] renderer-drag=1/0`：渲染层拖动状态变化的准确时间点。
+
+### 测试
+
+- 新增 `tests/peer-heartbeat-ui.cjs`：静止 2.7 秒内必须上报 ≥3 次、间隔 <1.1 秒、
+  每次带全部访客盒子；点击链路必须留下 down/hit/move-first/up，二次点击仍能命中。
+- `overlay-hit` 新增 `probeDue` 5 条用例（2.5 秒阈值、5 秒冷却）。
+- 全量单测 **207 条全绿**，十个真窗口回归全 PASS。
+
 ## [桌宠 0.22.8] - 2026-11-07
 
 修「拖动时一快就卡住、之后彻底拖不动」的真正根因。这不是命中判定，也不是动画状态。
