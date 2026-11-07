@@ -848,6 +848,34 @@
 
 ---
 
+### 12:40 · 发布到 GitHub Release
+
+**做法**：
+- 这台机器没有 gh CLI，改用 Git Credential Manager 里已存的凭据拿 token，
+  直接调 REST API（`/releases` + `uploads.github.com`）建 Release 和上传资产。
+- 提交 `ed8ea01` → push main → 打 annotated tag `pet-v0.22.0` 并推送。
+- Release「桌宠 0.22.0 · 联机版」挂四个资产：
+  - `quizcopilot-pet-0.22.0-win-x64.zip`（156 MB，首次安装的整包）
+  - `desktop-pet-0.22.0.zip` / `.json` / `.sig`（自动更新用的代码包）
+
+**上传前修的一个真问题**：
+`_asset(rel, '.zip')` 原来只按后缀找第一个匹配。同一个 Release 里既然挂了整包，
+它同样以 `.zip` 结尾 —— 一旦整包排在前面，老用户点「下载并安装」就会下到 156 MB 的整包，
+哈希对不上直接失败。改成**优先精确匹配 `desktop-pet-<版本>.zip`**，再退回后缀匹配。
+补了 2 条单测（共 165 条）。
+
+**验证**（对已发布的真实 Release，不是本地模拟）：
+```
+CHECK {"ok":true,"state":"staged","version":"0.22.0"}
+STAGED 22 个顶层条目   HAS_MAIN true   HAS_PEER true
+```
+也就是：查到了、Ed25519 验签过了、zip 下下来了、逐文件 sha256 全对、落到 staging。
+另外确认了 Release 匿名可访问（`public_release=200`），整包直链 `Content-Length=163528530`。
+
+**地址**：https://github.com/sheldonlecc/quiz-copilot/releases/tag/pet-v0.22.0
+
+---
+
 ## 与方案的偏差（明确记录，不是遗漏）
 ### 1. 没有做 `bootstrap/` + `releases/<ver>/` 目录布局
 

@@ -43,6 +43,15 @@ Key 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请�
 
 **更新代码后必须先在扩展页点 ↻ 重新加载，再刷新网页** —— 只按 F5 页面里跑的仍是旧脚本。
 
+### 桌宠（Windows 桌面版）
+
+不想自己打包的话，直接下打好的整包：
+
+<https://github.com/sheldonlecc/quiz-copilot/releases/latest>
+
+认准 `quizcopilot-pet-<版本>-win-x64.zip`（约 156 MB，浏览器扩展不需要，桌宠自带运行环境）。
+解压后双击 `desktop-pet\launch.vbs`。不需要装 Node。
+
 ## 使用
 
 打开答题页，右下角会出现小机器人。
