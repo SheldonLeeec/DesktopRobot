@@ -1,15 +1,18 @@
 {
   "name": "quizcopilot-pet",
-  "version": "0.17.0",
+  "version": "0.22.0",
   "private": true,
   "description": "QuizCopilot 桌宠（Electron 外壳）",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "vendor": "node tools/vendor-trystero.js"
   },
   "devDependencies": {
-    "electron": "^45.2.1"
+    "electron": "^45.2.1",
+    "esbuild": "^0.25.10",
+    "trystero": "^0.26.0"
   },
   "dependencies": {
     "ws": "^8.22.1"

@@ -1,0 +1,132 @@
+/* ============================================================
+ * 联机配置 schema（纯逻辑）
+ * ------------------------------------------------------------
+ * 设置页、主进程、渲染层共用同一份字段定义：
+ *   - DEFAULT_PEER_CONFIG  主进程补默认值
+ *   - validatePatch         IPC 入口做白名单与范围校验
+ *   - publicSnapshot        去掉密钥，给访客层/诊断用
+ * 这里不 require 任何东西，Node 与渲染层都能加载。
+ * ============================================================ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else (root.__QC = root.__QC || {}).schema = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  /* 字段定义。secret:true 的字段不进 publicSnapshot。
+     peerLastRoom 里装着邀请码（房间钥匙 + 口令），所以也算密钥。 */
+  const FIELDS = {
+    peerNick:       { type: 'string', max: 24,  def: '' },
+    peerLastRoom:   { type: 'string', max: 512, def: '', secret: true },
+    peerAutoJoin:   { type: 'bool',   def: true },
+    peerMaxPeople:  { type: 'int',    min: 2, max: 8, def: 4 },
+    peerShowPeers:  { type: 'bool',   def: true },
+    peerNoCapture:  { type: 'bool',   def: true },
+    peerIdleHide:   { type: 'bool',   def: true },
+    peerEntrance:   { type: 'enum',   values: ['random', 'portal', 'door', 'edge', 'comet', 'beam', 'bloom'], def: 'random' },
+    peerGreet:      { type: 'bool',   def: true },
+    peerShowName:   { type: 'bool',   def: true },
+    peerAllowPat:   { type: 'bool',   def: true },
+    /* 提醒响的时候给朋友一个铃铛（不带标题） */
+    peerShareNotice:{ type: 'bool',   def: true },
+    peerDuoContact: { type: 'bool',   def: true },
+    peerPrankLevel: { type: 'int',    min: 0, max: 3, def: 1 },
+    peerPrankFrom:  { type: 'enum',   values: ['room', 'none'], def: 'room' },
+    peerSaveChat:   { type: 'bool',   def: false },
+    peerRelayUrls:  { type: 'string', max: 512, def: '' },
+    peerTurn:       { type: 'string', max: 512, def: '', secret: true },
+    peerUpdateMode: { type: 'enum',   values: ['auto', 'notify', 'off'], def: 'notify' },
+    peerUpdateEvery:{ type: 'int',    values: [0, 15, 60, 180, 1440], def: 60 },
+    peerUpdateSkip: { type: 'string', max: 32,  def: '' },
+    peerBeta:       { type: 'bool',   def: false }
+  };
+
+  const KEYS = Object.keys(FIELDS);
+  const SECRET_KEYS = KEYS.filter((k) => FIELDS[k].secret);
+
+  const DEFAULT_PEER_CONFIG = Object.freeze(
+    KEYS.reduce((o, k) => { o[k] = FIELDS[k].def; return o; }, {})
+  );
+
+  function isPlainObject(v) {
+    return !!v && typeof v === 'object' && !Array.isArray(v);
+  }
+
+  /* 按字素计数：中文、emoji、组合字符都算一个 */
+  const seg = (typeof Intl !== 'undefined' && Intl.Segmenter)
+    ? new Intl.Segmenter('zh', { granularity: 'grapheme' })
+    : null;
+  function graphemes(s) {
+    if (seg) return Array.from(seg.segment(s), (x) => x.segment);
+    return Array.from(s);
+  }
+
+  function checkOne(key, value, spec) {
+    if (spec.type === 'bool') {
+      if (typeof value !== 'boolean') return { reason: 'type' };
+      return { value };
+    }
+    if (spec.type === 'int') {
+      if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+        return { reason: 'type' };
+      }
+      if (spec.values && spec.values.indexOf(value) < 0) return { reason: 'value', allowed: spec.values };
+      if (spec.min != null && value < spec.min) return { reason: 'range', min: spec.min, max: spec.max };
+      if (spec.max != null && value > spec.max) return { reason: 'range', min: spec.min, max: spec.max };
+      return { value };
+    }
+    if (spec.type === 'enum') {
+      if (typeof value !== 'string') return { reason: 'type' };
+      if (spec.values.indexOf(value) < 0) return { reason: 'value', allowed: spec.values };
+      return { value };
+    }
+    // string
+    if (typeof value !== 'string') return { reason: 'type' };
+    const t = value.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+    if (graphemes(t).length > spec.max) return { reason: 'too-long', max: spec.max };
+    return { value: t };
+  }
+
+  /**
+   * 校验一份 peer 补丁。
+   * - 未知键不报错，只丢进 unknown（设置页可能带着旧字段）
+   * - 已知键类型/范围不对 → ok:false，调用方应整份拒绝
+   * - 返回的 value 只含通过校验的已知键
+   */
+  function validatePatch(patch) {
+    const value = {};
+    const errors = [];
+    const unknown = [];
+    if (!isPlainObject(patch)) {
+      return { ok: false, value, errors: [{ key: '', reason: 'not-object' }], unknown };
+    }
+    for (const key of Object.keys(patch)) {
+      if (!FIELDS[key]) { unknown.push(key); continue; }
+      const r = checkOne(key, patch[key], FIELDS[key]);
+      if (r.reason) errors.push({ key, reason: r.reason, allowed: r.allowed, min: r.min, max: r.max });
+      else value[key] = r.value;
+    }
+    return { ok: errors.length === 0, value, errors, unknown };
+  }
+
+  /* 只挑出 peer* 字段，避免把 answerCfg / apiKey 一起卷进联机逻辑 */
+  function pickPeerFields(cfg) {
+    const out = {};
+    if (!isPlainObject(cfg)) return out;
+    for (const k of KEYS) if (k in cfg) out[k] = cfg[k];
+    return out;
+  }
+
+  /* 给访客层、诊断面板、日志用的脱敏快照 */
+  function publicSnapshot(cfg) {
+    const out = {};
+    for (const k of KEYS) if (!FIELDS[k].secret) out[k] = cfg[k];
+    return out;
+  }
+
+  return {
+    FIELDS, KEYS, SECRET_KEYS, DEFAULT_PEER_CONFIG,
+    isPlainObject, graphemes, validatePatch, pickPeerFields, publicSnapshot
+  };
+});

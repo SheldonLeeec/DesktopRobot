@@ -1,0 +1,73 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const S = require('../peer-schema');
+
+test('默认值覆盖全部字段，而且是冻结的', () => {
+  assert.equal(Object.keys(S.DEFAULT_PEER_CONFIG).length, S.KEYS.length);
+  assert.ok(Object.isFrozen(S.DEFAULT_PEER_CONFIG));
+  assert.equal(S.DEFAULT_PEER_CONFIG.peerMaxPeople, 4);
+  assert.equal(S.DEFAULT_PEER_CONFIG.peerPrankLevel, 1);
+  assert.equal(S.DEFAULT_PEER_CONFIG.peerUpdateMode, 'notify');
+});
+
+test('未知键只记录不报错，已知键照常通过', () => {
+  const r = S.validatePatch({ peerNick: '阿满', somethingElse: 1 });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.unknown, ['somethingElse']);
+  assert.equal(r.value.peerNick, '阿满');
+});
+
+test('类型不对整份拒绝', () => {
+  const r = S.validatePatch({ peerNick: '阿满', peerMaxPeople: '4' });
+  assert.equal(r.ok, false);
+  assert.equal(r.errors.length, 1);
+  assert.equal(r.errors[0].key, 'peerMaxPeople');
+  assert.equal(r.errors[0].reason, 'type');
+});
+
+test('人数超出范围被拒绝，并带上范围', () => {
+  const r = S.validatePatch({ peerMaxPeople: 9 });
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0].reason, 'range');
+  assert.equal(r.errors[0].max, 8);
+});
+
+test('更新频率只接受枚举里的分钟数', () => {
+  assert.equal(S.validatePatch({ peerUpdateEvery: 30 }).ok, false);
+  assert.equal(S.validatePatch({ peerUpdateEvery: 60 }).ok, true);
+  assert.equal(S.validatePatch({ peerUpdateEvery: 0 }).ok, true);
+});
+
+test('枚举值写错被拒绝，并告诉调用方允许哪些', () => {
+  const r = S.validatePatch({ peerEntrance: 'teleport' });
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0].reason, 'value');
+  assert.deepEqual(r.errors[0].allowed, ['random', 'portal', 'door', 'edge', 'comet', 'beam', 'bloom']);
+});
+
+test('字符串会去掉控制字符并压缩空白', () => {
+  const r = S.validatePatch({ peerNick: '  阿\u0000满  ' });
+  assert.equal(r.ok, true);
+  assert.equal(r.value.peerNick, '阿满');
+});
+
+test('昵称按字素计长，emoji 不会被切成半个', () => {
+  const r = S.validatePatch({ peerNick: '👨‍👩‍👧‍👦'.repeat(30) });
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0].reason, 'too-long');
+  assert.equal(r.errors[0].max, 24);
+});
+
+test('邀请码和 TURN 口令不进公开快照', () => {
+  const pub = S.publicSnapshot(Object.assign({}, S.DEFAULT_PEER_CONFIG, {
+    peerLastRoom: 'QC2.x.y.z', peerTurn: 'turn:u:p@h', peerNick: '阿满'
+  }));
+  assert.equal('peerLastRoom' in pub, false);
+  assert.equal('peerTurn' in pub, false);
+  assert.equal(pub.peerNick, '阿满');
+});
+
+test('pickPeerFields 只挑联机字段', () => {
+  const p = S.pickPeerFields({ apiKey: 'sk-x', petScale: 1, peerNick: 'a' });
+  assert.deepEqual(Object.keys(p), ['peerNick']);
+});

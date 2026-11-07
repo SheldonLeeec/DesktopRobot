@@ -36,5 +36,9 @@
   <!-- 宿主逻辑：定位、拖拽、点击穿透、菜单指令 -->
   <script src="./pet.js"></script>
   <script src="./theme.js"></script>
+  <!-- 联机：trystero 必须先加载（IIFE 挂 window.Trystero），proto 再给 net 用 -->
+  <script src="./vendor/trystero.js"></script>
+  <script src="../peer-proto.js"></script>
+  <script src="./peer-net.js"></script>
 </body>
 </html>

@@ -7,9 +7,10 @@
  *   - 空白处点击穿透（不然会挡住底下所有窗口）
  * 业务逻辑一律不写在这里。
  * ============================================================ */
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');   // 只给 PEER_SHAKE_SELFTEST 用
 const { parseReminder } = require('./reminder-parse');
 const { AppWatch } = require('./app-watch');
 const { Bridge, DEFAULT_PORT: BRIDGE_PORT } = require('./bridge');
@@ -18,6 +19,14 @@ const { DietEngine } = require('./diet-engine');
 const { parseMeal } = require('./diet-parse');
 const { analyzePhoto } = require('./diet-vision');
 const { createStage } = require('./stage');
+const { PeerHub } = require('./peer-hub');
+const { PrankRunner } = require('./peer-prank');
+const { PetUpdater } = require('./peer-update');
+const {
+  PeerIdentity, fingerprintOf, parseInvite, makeInvite,
+  deriveRoomId, deriveEpoch, newRoomKey, newSecret
+} = require('./peer-identity');
+const { DEFAULT_PEER_CONFIG, validatePatch, pickPeerFields, publicSnapshot } = require('./peer-schema');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -47,6 +56,11 @@ let stage = null;        // 表演舞台：史诗动画时临时向上长高
 let pomoWin = null;      // 番茄钟窗口
 let todoWin = null;      // 待办与提醒窗口
 let dietWin = null;      // 今天吃了什么
+let peerHub = null;      // 联机访客层
+let peerIdentity = null; // 联机身份（私钥只在主进程）
+let peerPanelWin = null; // 好友与联机（独立面板）
+let prank = null;        // 恶作剧执行器
+let updater = null;      // 自动更新
 let state = { x: null, y: null };
 
 /* 前台应用监听：拿不到就当没有，不影响其余功能 */
@@ -103,6 +117,8 @@ function moveWindow(w, x, y, width, height) {
     width: Math.round(width),
     height: Math.round(height)
   });
+  // 桌宠挪了位置，联机要重算脚底中点（内部有 100ms 节流）
+  if (w === win && peerHub) peerHub.touchAnchor();
 }
 
 /* 换显示器 / 分辨率变了以后，别让它停在屏幕外面找不着 */
@@ -247,15 +263,23 @@ function createWindow() {
     screen,
     petBox: PET_BOX,
     zoom: ZOOM,
-    onReset: (r) => { try { if (win && !win.isDestroyed()) win.webContents.send('pet:stage-reset', r); } catch (e) {} }
+    onReset: (r) => {
+      if (process.env.PERF_TEST) console.log('stage-reset', JSON.stringify(r));
+      try { if (win && !win.isDestroyed()) win.webContents.send('pet:stage-reset', r); } catch (e) {}
+    }
   });
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  win.webContents.on('did-finish-load', () => {
+    win.webContents.on('did-finish-load', () => {
     // 放大整页：气泡、动画、点击区域一起等比放大，不用改机器人任何尺寸
     win.webContents.setZoomFactor(ZOOM);
     tellSide();
+
+    // 页面刚起来，把当前锚点补发一次（之前那次可能发在订阅之前）
+    try {
+      if (peerHub && peerHub.anchor) win.webContents.send('pet:anchor', peerHub.anchor);
+    } catch (e) {}
 
     // 调试用：PET_SHOT=路径 启动时，截一张窗口自身的图然后退出（验证透明通道）
     if (process.env.PET_SHOT) {
@@ -436,6 +460,9 @@ function menuTemplate(forTray) {
       { label: '🚀  星际漂流', click: () => send({ type: 'perform', id: 'orbit' }) }
     ] },
     { label: '🎨  衣橱与换装', click: () => send({ type: 'wardrobe' }) },
+    { type: 'separator' },
+    { label: '🌐  好友与联机…', accelerator: 'Ctrl+Alt+M', click: openPeerPanel },
+    { type: 'separator' },
     { label: '⌖  找回桌宠（移到右下角）', click: recenter }
   ];
 
@@ -535,7 +562,9 @@ const DEFAULT_CONFIG = {
   visionBaseUrl: '',
   visionApiKey: '',
   bridgePort: BRIDGE_PORT,  // 浏览器桥端口
-  bridgeToken: ''           // 留空表示不校验（只监听本机回环）
+  bridgeToken: '',          // 留空表示不校验（只监听本机回环）
+  // 联机：字段定义和校验都在 peer-schema.js，这里只铺默认值
+  ...DEFAULT_PEER_CONFIG
 };
 
 const configFile = () => path.join(app.getPath('userData'), 'config.json');
@@ -640,7 +669,18 @@ ipcMain.handle('chat:send', async (e, messages) => {
 ipcMain.handle('settings:get', () => Object.assign({}, loadConfig(), { hotkeyActive: answerHotkey }));
 ipcMain.handle('settings:save', async (e, cfg) => {
   const prev = loadConfig();
-  const next = Object.assign({}, DEFAULT_CONFIG, cfg || {});
+
+  /* 联机字段先过白名单：类型或范围不对就整份拒绝，别写进磁盘。
+     其余字段不在 schema 里，沿用原有逻辑。 */
+  const peerCheck = validatePatch(pickPeerFields(cfg || {}));
+  if (!peerCheck.ok) {
+    const err = peerCheck.errors[0] || { key: 'peer', reason: 'invalid' };
+    return { ok: false, error: 'peer:' + err.key + ':' + err.reason };
+  }
+
+  /* 用 prev 兜底，而不是只叠 DEFAULT_CONFIG：
+     渲染层没提交的字段保持原值，新增字段也不会被一次保存冲掉。 */
+  const next = Object.assign({}, DEFAULT_CONFIG, prev, cfg || {}, peerCheck.value);
   next.petScale = Math.max(0.7, Math.min(1, Number(next.petScale) || 1));
 
   /* 快捷键先试：被别的软件占了就保留原来的，别让设置页显示一个按了没反应的键 */
@@ -697,6 +737,303 @@ ipcMain.handle('bridge:cmd', (e, action) => {
   const allow = new Set(['solve', 'start', 'panel', 'panel-open', 'config', 'ping']);
   if (!allow.has(String(action))) return { ok: false, error: 'bad-action' };
   return bridge.send(String(action));
+});
+
+/* ---------------- 联机 ---------------- */
+
+function isSettingsSender(e) {
+  return !!(settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents);
+}
+
+function peerSend(cmd) {
+  if (!win || win.isDestroyed()) return false;
+  try {
+    win.webContents.send('pet:cmd', Object.assign({ type: 'peer' }, cmd));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function peerConnectArgs(cfg, room) {
+  return {
+    action: 'connect',
+    roomId: room.roomId,
+    secret: room.secret,
+    roomEpoch: room.roomEpoch,
+    nick: cfg.peerNick || ('小蓝-' + String(peerIdentity ? peerIdentity.fp : '').slice(0, 2)),
+    maxPeople: cfg.peerMaxPeople,
+    turn: cfg.peerTurn || '',
+    relayUrls: cfg.peerRelayUrls || ''
+  };
+}
+
+/* 建房 = 生成钥匙 + 口令 + 协调者指纹，写进 peerLastRoom，然后让渲染层去连 */
+function createRoom() {
+  if (!peerIdentity) return { ok: false, reason: 'no-identity' };
+  const cfg = loadConfig();
+  const roomKey = newRoomKey();
+  const secret = newSecret();
+  const room = {
+    invite: makeInvite({ roomKey, secret, coordinatorFp: peerIdentity.fp }),
+    roomId: deriveRoomId(roomKey),
+    roomEpoch: deriveEpoch(roomKey),
+    secret: secret
+  };
+  cfg.peerLastRoom = room.invite;
+  saveConfig(cfg);
+  try { clipboard.writeText(room.invite); } catch (e) {}
+  peerSend(peerConnectArgs(cfg, room));
+  return { ok: true, invite: room.invite, roomId: room.roomId, roomEpoch: room.roomEpoch };
+}
+
+function joinRoom(text) {
+  const p = parseInvite(text);
+  if (!p.ok) return { ok: false, reason: p.reason };
+  const cfg = loadConfig();
+  cfg.peerLastRoom = String(text).trim();
+  saveConfig(cfg);
+  const room = {
+    invite: cfg.peerLastRoom,
+    roomId: p.roomId,
+    secret: p.secret,
+    roomEpoch: deriveEpoch(p.roomKey)
+  };
+  peerSend(peerConnectArgs(cfg, room));
+  return { ok: true, invite: room.invite, roomId: room.roomId, roomEpoch: room.roomEpoch };
+}
+
+function togglePeers() {
+  if (!peerHub) return false;
+  const muted = peerHub.status().muted;
+  peerHub.setMuted(!muted);
+  return !muted;
+}
+
+/* 聊天窗贴着桌宠上方出现。主窗是整窗穿透的，输入必须有自己的窗口。 */
+function openPeerPanel() {
+  if (peerPanelWin && !peerPanelWin.isDestroyed()) {
+    peerPanelWin.show();
+    peerPanelWin.focus();
+    return peerPanelWin;
+  }
+
+  /* 面板要放成员列表 + 聊天 + 设置，比原来的小聊天窗大得多。
+     贴着桌宠出现，但一定完整落在工作区内。 */
+  const a = petAnchor();
+  const W = 560;
+  const H = 660;
+  const d = a
+    ? screen.getDisplayNearestPoint({ x: Math.round(a.x), y: Math.round(a.y) })
+    : screen.getPrimaryDisplay();
+  const area = d.workArea;
+  let x = a ? Math.round(a.x - W + 90) : area.x + Math.round((area.width - W) / 2);
+  let y = a ? Math.round(a.y - H - 24) : area.y + Math.round((area.height - H) / 2);
+  x = Math.min(Math.max(x, area.x + 8), area.x + area.width - W - 8);
+  y = Math.min(Math.max(y, area.y + 8), area.y + area.height - H - 8);
+
+  peerPanelWin = new BrowserWindow({
+    width: W,
+    height: Math.min(H, area.height - 16),
+    x: x,
+    y: y,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  peerPanelWin.setMenuBarVisibility(false);
+  peerPanelWin.loadFile(path.join(__dirname, 'renderer', 'peer-panel.html'));
+  peerPanelWin.once('ready-to-show', () => { peerPanelWin.show(); });
+  peerPanelWin.on('closed', () => { peerPanelWin = null; });
+  return peerPanelWin;
+}
+
+function closePeerPanel() {
+  if (peerPanelWin && !peerPanelWin.isDestroyed()) peerPanelWin.close();
+  peerPanelWin = null;
+}
+
+function isPeerPanelSender(e) {
+  return !!(peerPanelWin && !peerPanelWin.isDestroyed() && e.sender === peerPanelWin.webContents);
+}
+
+ipcMain.handle('peer:command', async (e, action, arg) => {
+  const a = String(action || '');
+  const fromMain = !!(win && e.sender === win.webContents);
+  const fromOverlay = !!(peerHub && peerHub.overlayWin() === e.sender);
+  if (!fromMain && !fromOverlay && !isSettingsSender(e) && !isPeerPanelSender(e)) {
+    return { ok: false, reason: 'bad-sender' };
+  }
+
+  if (a === 'identity') {
+    return peerIdentity ? Object.assign({ ok: true }, peerIdentity.info()) : { ok: false };
+  }
+  if (a === 'sign') {
+    if (!peerIdentity || !fromMain) return '';
+    return peerIdentity.sign(String(arg || ''));
+  }
+  if (a === 'verify') {
+    const q = arg || {};
+    const ok = PeerIdentity.verify(q.pub, q.canonical, q.sig);
+    return { ok: ok, fp: ok ? fingerprintOf(String(q.pub)) : '' };
+  }
+  if (a === 'createRoom') return createRoom();
+  if (a === 'joinRoom') return joinRoom(arg);
+  if (a === 'invite') return { ok: true, invite: loadConfig().peerLastRoom || '' };
+  if (a === 'copyInvite') {
+    try { clipboard.writeText(String(arg || '')); return { ok: true }; } catch (e) { return { ok: false }; }
+  }
+  if (a === 'config') return { ok: true, cfg: publicSnapshot(loadConfig()) };
+  /* 面板要能回填「邀请码 / TURN」这两个密钥字段；config 是脱敏版，不够用。
+     调用方已经过发送方校验，只有主窗、访客层、设置页和面板能走到这里。 */
+  if (a === 'configFull') {
+    const c = loadConfig();
+    return {
+      ok: true,
+      cfg: Object.assign(publicSnapshot(c), {
+        peerTurn: c.peerTurn || '',
+        peerLastRoom: c.peerLastRoom || ''
+      })
+    };
+  }
+  if (a === 'set') {
+    const vr = validatePatch(arg || {});
+    if (!vr.ok) return { ok: false, errors: vr.errors };
+    const cfg = Object.assign({}, loadConfig(), vr.value);
+    saveConfig(cfg);
+    if (peerHub) peerHub.setSnapshot(peerHub.lastSnap || { peers: [] });
+    return { ok: true, cfg: publicSnapshot(cfg) };
+  }
+  if (a === 'overlay-ready') { if (peerHub) peerHub.setReady(); return { ok: true }; }
+  if (a === 'status') return { ok: true, status: peerHub ? peerHub.status() : null };
+  if (a === 'leave') { peerSend({ action: 'leave' }); return { ok: true }; }
+  if (a === 'greet') { peerSend({ action: 'greet-local' }); return { ok: true }; }
+  if (a === 'duo-local') { peerSend({ action: 'duo-local', id: arg && arg.id }); return { ok: true }; }
+  /* 替身接触期间把本地桌宠藏起来。只允许访客层和自己人调。 */
+  if (a === 'ghost') {
+    const q = arg || {};
+    send({ type: 'ghost', on: !!q.on, ms: Number(q.ms) || 0 });
+    return { ok: true };
+  }
+  if (a === 'prank') {
+    return { ok: peerSend(Object.assign({ action: 'prank' }, arg || {})) };
+  }
+  if (a === 'prank-in') {
+    if (!prank) return { ok: false, reason: 'no-prank' };
+    const q = arg || {};
+    const r = await prank.run({
+      kind: q.kind, level: q.level, fromFp: q.fromFp, fromNick: q.fromNick
+    });
+    // 视觉级由访客层播；L2/L3 已经在系统层执行完了
+    if (r.ok && r.level === 1 && peerHub) {
+      peerHub.pushEvent({ k: 'prank', fp: q.fromFp, kind: q.kind });
+    }
+    return r;
+  }
+  if (a === 'prankStatus') {
+    return { ok: true, status: prank ? prank.status() : null };
+  }
+  if (a === 'panic') {
+    const r = prank ? prank.panic() : null;
+    peerSend({ action: 'leave' });
+    return { ok: true, result: r };
+  }
+  if (a === 'say' || a === 'act' || a === 'pat' || a === 'duo' || a === 'connect') {
+    return { ok: peerSend(Object.assign({ action: a }, arg || {})) };
+  }
+
+  return { ok: false, reason: 'unknown' };
+});
+
+ipcMain.on('peer:frame', (e, snap) => {
+  if (!win || e.sender !== win.webContents) return;
+  if (peerHub) peerHub.setSnapshot(snap);
+});
+
+/* 自己在面板里发出的消息，也要在本机桌宠头顶冒一次泡。
+   只有「真的发出去了」才冒（由渲染层确认 send 成功后再调），
+   否则没进房时打字也会自说自话。 */
+ipcMain.handle('peer:say-local', (e, arg) => {
+  const fromMain = !!(win && !win.isDestroyed() && e.sender === win.webContents);
+  if (!fromMain && !isPeerPanelSender(e)) return { ok: false, reason: 'bad-sender' };
+  const text = String((arg && arg.text) || '').slice(0, 200);
+  if (!text) return { ok: false, reason: 'empty' };
+  const ms = Math.min(Math.max(Number(arg && arg.ms) || 4200, 1200), 8000);
+  send({ type: 'say', text: text, ms: ms });
+  return { ok: true };
+});
+
+ipcMain.on('peer:log', (e, line) => {
+  if (!process.env.PEER_DIAG) return;
+  try {
+    fs.appendFileSync(
+      path.join(app.getPath('temp'), 'pet-peer.log'),
+      new Date().toISOString() + ' ' + String(line) + '\n'
+    );
+  } catch (err) {}
+});
+
+ipcMain.handle('peer-panel:open', () => { openPeerPanel(); return { ok: true }; });
+ipcMain.on('peer-panel:close', () => closePeerPanel());
+
+/* ---------------- 更新 ---------------- */
+
+function updateSenderOk(e) {
+  return isSettingsSender(e) || isPeerPanelSender(e) || !!(win && e.sender === win.webContents);
+}
+
+ipcMain.handle('update:status', (e) => {
+  if (!updateSenderOk(e)) return { ok: false };
+  return { ok: true, status: updater ? updater.status() : null };
+});
+
+ipcMain.handle('update:check', async (e, force) => {
+  if (!updateSenderOk(e)) return { ok: false };
+  if (!updater) return { ok: false, reason: 'no-updater' };
+  return updater.check({ force: !!force });
+});
+
+ipcMain.handle('update:apply', async (e) => {
+  if (!isSettingsSender(e)) return { ok: false, reason: 'bad-sender' };
+  if (!updater) return { ok: false, reason: 'no-updater' };
+  const ok = updater.applyOnQuit();
+  if (ok) setTimeout(() => app.quit(), 300);
+  return { ok: ok };
+});
+
+/* 手动「下载并安装」：notify 模式下也能一条龙走完
+   查 → 验签 → 下载 → 逐文件校验 → 退出时替换 */
+ipcMain.handle('update:install', async (e) => {
+  if (!isSettingsSender(e)) return { ok: false, reason: 'bad-sender' };
+  if (!updater) return { ok: false, reason: 'no-updater' };
+  const r = await updater.check({ force: true, stage: true });
+  if (!r || !r.ok || r.state !== 'staged') return r || { ok: false, reason: 'unknown' };
+  const ok = updater.applyOnQuit();
+  if (ok) setTimeout(() => app.quit(), 400);
+  return { ok: ok, state: ok ? 'installing' : 'apply-failed', version: r.version };
+});
+
+ipcMain.handle('update:rollback', async (e) => {
+  if (!isSettingsSender(e)) return { ok: false, reason: 'bad-sender' };
+  if (!updater) return { ok: false, reason: 'no-updater' };
+  const r = updater.rollback();
+  if (r.ok) setTimeout(() => app.quit(), 300);
+  return r;
 });
 
 /* ---------------- 答题设置 / 全局快捷键 ---------------- */
@@ -1228,6 +1565,20 @@ function petRect() {
   return { x: a.x + a.width - 120, y: a.y + a.height - 120, w: 75, h: 78 };
 }
 
+/* 脚底中点在屏幕上的位置。只跟窗口位置有关，跟穿搭无关 ——
+   petRect() 用的是 PET_BOX，会随帽子和手持道具左右抖，远端会跟着抖。
+   用 b.y + b.height 而不是 b.y + 393：表演舞台扩高只改 y/height，底边不动。 */
+function petAnchor() {
+  if (!win || win.isDestroyed()) return null;
+  const b = win.getBounds();
+  return {
+    x: b.x + (CSS_BOT_X + CSS_BOT_W / 2) * ZOOM,                  // 487.5
+    y: b.y + b.height - (WIN_H - (CSS_BOT_Y + CSS_BOT_H) * ZOOM),  // b.y + b.height - 127
+    w: CSS_BOT_W * ZOOM,   // 75
+    h: CSS_BOT_H * ZOOM    // 78
+  };
+}
+
 function clampBox(x, y, w, h) {
   const d = screen.getDisplayNearestPoint({ x: Math.round(x + w / 2), y: Math.round(y + h / 2) });
   const a = d.workArea;
@@ -1670,6 +2021,8 @@ const walkQueue = [];
 let walking = false;
 
 function enqueueWalk(r) {
+  /* 朋友那边只知道「他这儿响了个提醒」，不知道内容 —— 标题不过网 */
+  if (loadConfig().peerShareNotice !== false) peerSend({ action: 'notice' });
   walkQueue.push(r);
   if (!walking) pumpWalk();
 }
@@ -1975,7 +2328,7 @@ if (!gotLock) {
     if (win) { win.showInactive(); }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     // Windows 上要有 AppUserModelID，系统通知才会真的弹出来
     app.setAppUserModelId('com.quizcopilot.pet');
 
@@ -2000,15 +2353,118 @@ if (!gotLock) {
       globalShortcut.register('CommandOrControl+Alt+P', openPomo);
       globalShortcut.register('CommandOrControl+Alt+T', openTodo);
       globalShortcut.register('CommandOrControl+Alt+D', openDiet);
+      globalShortcut.register('CommandOrControl+Alt+O', togglePeers);
+      globalShortcut.register('CommandOrControl+Alt+M', openPeerPanel);
+      // 紧急停止：终止恶作剧 + 断开 30 分钟
+      globalShortcut.register('CommandOrControl+Alt+Shift+X', () => {
+        if (prank) prank.panic();
+        peerSend({ action: 'leave' });
+      });
     } catch (e) {}
     initAnswerHotkey();
 
     createWindow();
     createTray();
 
+    /* 联机：身份先建（私钥只在主进程），再建访客层窗口 */
+    try {
+      peerIdentity = await new PeerIdentity({ dir: app.getPath('userData'), safeStorage }).loadOrCreate();
+    } catch (e) {
+      peerIdentity = null;
+    }
+
+    try {
+      peerHub = new PeerHub({
+        getPetWin: () => win,
+        petAnchor: petAnchor,
+        getConfig: loadConfig,
+        preload: path.join(__dirname, 'preload.js')
+      });
+      peerHub.on('anchor', (a) => {
+        if (win && !win.isDestroyed()) win.webContents.send('pet:anchor', a);
+      });
+      peerHub.start();
+    } catch (e) {
+      peerHub = null;
+    }
+
+    try {
+      prank = new PrankRunner({
+        getConfig: loadConfig,
+        dir: path.join(app.getPath('userData'), 'prank')
+      });
+    } catch (e) {
+      prank = null;
+    }
+
+    try {
+      updater = new PetUpdater({
+        getConfig: loadConfig,
+        dir: path.join(app.getPath('userData'), 'updates'),
+        appDir: __dirname
+      });
+      updater.on('state', (s) => {
+        if (settingsWin && !settingsWin.isDestroyed()) {
+          try { settingsWin.webContents.send('update:state', s); } catch (e) {}
+        }
+        if (!tray) return;
+        try {
+          if (s.state === 'available') {
+            tray.displayBalloon({ title: '发现新版本 ' + s.version, content: '设置 → 联机 → 自动更新 里可以下载' });
+          } else if (s.state === 'staged') {
+            tray.displayBalloon({ title: '更新已就绪', content: s.version + ' 会在退出后自动装好' });
+          }
+        } catch (e) {}
+      });
+      updater.start();
+    } catch (e) {
+      updater = null;
+    }
+
+    /* 上次更新留下的标记：证明替换成功，给用户一句反馈 */
+    try {
+      const flag = path.join(app.getPath('userData'), 'update-done.flag');
+      if (fs.existsSync(flag)) {
+        fs.unlinkSync(flag);
+        const v = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version;
+        if (tray) tray.displayBalloon({ title: '已更新到 ' + v, content: '新版本已生效' });
+      }
+    } catch (e) {}
+
+    /* 调试用：PEER_NOTICE_TEST=1 进房 8 秒后发一次「我这边有提醒」 */
+    if (process.env.PEER_NOTICE_TEST) {
+      setTimeout(() => { peerSend({ action: 'notice' }); }, 8000);
+    }
+
+    /* 联机自测：进房后自动发一条消息 + 一次协同，用来验证跨进程链路 */
+    if (process.env.PEER_SELFTEST) {
+      setTimeout(() => {
+        peerSend({ action: 'say', text: '联机自测', emoji: false });
+      }, 9000);
+      setTimeout(() => {
+        peerSend({ action: 'duo', id: 'duo_highfive' });
+      }, 10000);
+    }
+
+    /* 开机自动进上次的房间。等页面加载完再发，否则渲染层还没订阅 */
+    if (bootCfg.peerAutoJoin !== false && bootCfg.peerLastRoom && win) {
+      win.webContents.once('did-finish-load', () => {
+        setTimeout(() => {
+          try { joinRoom(bootCfg.peerLastRoom); } catch (e) {}
+        }, 1500);
+      });
+    }
+
     // 前台换了软件就跟一句，说什么是 81-lines.js 里的事
     appWatch.on('change', (info) => {
       if (win && !win.isDestroyed()) win.webContents.send('pet:app', info);
+      /* 前台是录屏/会议/演示工具时，让客人回避，别出现在别人的画面里 */
+      if (peerHub) {
+        const proc = String((info && info.proc) || '');
+        const hide = loadConfig().peerIdleHide !== false &&
+          /obs64|obs32|powerpnt|zoom|teams|webex|vlc|wmplayer/i.test(proc);
+        peerHub.setMuted(hide);
+      }
     });
     appWatch.start();
 
@@ -2561,6 +3017,25 @@ if (!gotLock) {
         w.webContents.once('did-finish-load', () => {
           setTimeout(async () => {
             try {
+              /* 调试用：SETTINGS_PANE=peer 时先切到指定分页再截图 */
+              if (process.env.SETTINGS_PANE) {
+                const pane = String(process.env.SETTINGS_PANE).replace(/[^a-z]/g, '');
+                if (pane) {
+                  const sel = '[data-pane="' + pane + '"]';
+                  await w.webContents.executeJavaScript(
+                    '(function(){var b=document.querySelector(' + JSON.stringify(sel) + ');if(b)b.click();})()'
+                  );
+                  await new Promise((r) => setTimeout(r, 450));
+                }
+              }
+              /* 调试用：SETTINGS_SCROLL=1 滚到底，用来验收分页下半截 */
+              if (process.env.SETTINGS_SCROLL) {
+                await w.webContents.executeJavaScript(
+                  '(function(){var b=document.querySelector(".body");if(b)b.scrollTop=b.scrollHeight;' +
+                  'var a=document.querySelector(".body > section:not([hidden])");if(a)a.scrollTop=a.scrollHeight;})()'
+                );
+                await new Promise((r) => setTimeout(r, 300));
+              }
               const img = await w.capturePage();
               fs.writeFileSync(process.env.SETTINGS_SHOT, img.toPNG());
               console.log('settings-shot ok');
@@ -2569,6 +3044,75 @@ if (!gotLock) {
             }
             app.quit();
           }, 900);
+        });
+      }, 400);
+    }
+
+    // 调试用：PANEL_SHOT=路径 打开联机面板并截图
+    if (process.env.PANEL_SHOT) {
+      setTimeout(() => {
+        openPeerPanel();
+        const w = peerPanelWin;
+        if (!w) return;
+        w.webContents.once('did-finish-load', () => {
+          const wait = Math.max(500, Number(process.env.PANEL_SHOT_MS) || 900);
+          setTimeout(async () => {
+            try {
+              /* 自动发一条：验收面板输入 → 网络 → 对方面板这条链路 */
+              if (process.env.PANEL_SEND) {
+                const text = JSON.stringify(String(process.env.PANEL_SEND).slice(0, 40));
+                await w.webContents.executeJavaScript(
+                  "(function(){var i=document.getElementById('text');var b=document.getElementById('btnSend');" +
+                  "if(!i||!b)return 0;i.value=" + text + ";b.click();return 1;})()"
+                );
+                await new Promise((r) => setTimeout(r, 700));
+                /* 调试用：确认「我发的话」也在我自己桌宠头顶冒泡 */
+                if (process.env.PANEL_ECHO_CHECK) {
+                  const bub = await win.webContents.executeJavaScript(
+                    "(function(){var h=document.querySelector('#qc-pet-host');var sr=h&&h.shadowRoot;" +
+                    "var b=sr&&sr.querySelector('.qc-bot-bubble');" +
+                    "return JSON.stringify({show:b?b.dataset.show:''," +
+                    "txt:b?((b.querySelector('.qc-bot-bubble-txt')||b).textContent||''):''});})()"
+                  );
+                  console.log('say-bubble:', bub);
+                  if (process.env.PANEL_MAIN_SHOT) {
+                    try {
+                      const im = await win.capturePage();
+                      fs.writeFileSync(process.env.PANEL_MAIN_SHOT, im.toPNG());
+                      console.log('main-shot ok');
+                    } catch (e) {}
+                  }
+                }
+              }
+              if (process.env.PANEL_TAB) {
+                const tab = String(process.env.PANEL_TAB).replace(/[^a-z]/g, '');
+                await w.webContents.executeJavaScript(
+                  "(function(){var b=document.querySelector('.tabs [data-tab=\"" + tab + "\"]');if(b)b.click();})()"
+                );
+                await new Promise((r) => setTimeout(r, 500));
+              }
+              if (process.env.PANEL_DIAG) {
+                const d = await w.webContents.executeJavaScript(
+                  "(function(){var o=document.querySelector('.onboard');var b=document.getElementById('obJoin');" +
+                  "var r=b?b.getBoundingClientRect():null;return JSON.stringify({" +
+                  "win:[innerWidth,innerHeight]," +
+                  "app:document.querySelector('.app').clientHeight," +
+                  "main:document.querySelector('.main').clientHeight," +
+                  "pane:document.querySelector('.pane').clientHeight," +
+                  "chat:document.getElementById('tab-chat').clientHeight," +
+                  "onboard:[o.clientHeight,o.scrollHeight]," +
+                  "join:r?[Math.round(r.top),Math.round(r.bottom)]:null});})()"
+                );
+                console.log('panel-diag:', d);
+              }
+              const img = await w.capturePage();
+              fs.writeFileSync(process.env.PANEL_SHOT, img.toPNG());
+              console.log('panel-shot ok');
+            } catch (err) {
+              console.error('panel shot failed', err);
+            }
+            app.quit();
+          }, wait);
         });
       }, 400);
     }
@@ -2608,6 +3152,157 @@ if (!gotLock) {
       }, 1300);
     }
 
+    /* 调试用：PERF_TEST=<动作id> 播一个表演并每 500ms 采样状态 */
+    if (process.env.PERF_TEST) {
+      setTimeout(() => {
+        const id = String(process.env.PERF_TEST);
+        send({ type: 'perform', id: id });
+        const t0 = Date.now();
+        if (process.env.PERF_FOCUS) {
+          setTimeout(() => {
+            try {
+              win.webContents.executeJavaScript(
+                "(function(){var b=document.querySelector('#qc-pet-host').shadowRoot.querySelector('.qc-bot');" +
+                "b.dataset.focus='1';return 1;})()"
+              );
+              console.log('perf-focus injected');
+            } catch (e) {}
+          }, 2000);
+        }
+        if (process.env.PERF_MOOD) {
+          setTimeout(() => {
+            try {
+              win.webContents.executeJavaScript(
+                "window.__QC.mascot.setMood(" + JSON.stringify(String(process.env.PERF_MOOD)) + ")"
+              );
+              console.log('perf-mood injected');
+            } catch (e) {}
+          }, 2000);
+        }
+        const iv = setInterval(async () => {
+          try {
+            const st = await win.webContents.executeJavaScript(
+              "(function(){var h=document.querySelector('#qc-pet-host');var sr=h&&h.shadowRoot;" +
+              "var b=sr&&sr.querySelector('.qc-bot');if(!b)return 'none';" +
+              "return JSON.stringify({p:b.dataset.performance||'',st:b.dataset.state||''," +
+              "mood:b.dataset.mood||'',stage:b.dataset.stage||'',prep:b.dataset.preparing||''});})()"
+            );
+            const b = win.getBounds();
+            console.log('perf', Date.now() - t0, st, 'h=' + b.height);
+          } catch (e) {}
+        }, 500);
+        setTimeout(() => { clearInterval(iv); app.quit(); }, 14000);
+      }, 2600);
+    }
+
+    /* 调试用：PEER_LOOK_TEST=1 进房 8 秒后给自己换一套装，
+       验证 appearance 消息会不会同步到对面（不是只靠 hello 带一次）。 */
+    if (process.env.PEER_LOOK_TEST) {
+      setTimeout(() => {
+        try {
+          win.webContents.executeJavaScript(
+            "(function(){var h=document.querySelector('#qc-pet-host');var sr=h&&h.shadowRoot;" +
+            "var b=sr&&sr.querySelector('.qc-bot');if(!b)return 0;" +
+            "b.dataset.skin='mint';b.dataset.hat='crown';return 1;})()"
+          ).then((n) => console.log('look-test applied=' + n));
+        } catch (e) {}
+      }, 8000);
+    }
+
+    /* 调试用：PEER_SHAKE_SELFTEST=1 晃自己的桌宠窗口，验证 SetWindowPos 真生效。
+       不碰别人的前台窗口 —— 测试时最容易误伤的就是这一点。 */
+    if (process.env.PEER_SHAKE_SELFTEST && prank) {
+      setTimeout(() => {
+        try {
+          prank._ensureFiles();
+          const buf = win.getNativeWindowHandle();
+          const hwnd = buf.length >= 8
+            ? buf.readBigUInt64LE(0).toString()
+            : String(buf.readUInt32LE(0));
+          console.log('shake-selftest hwnd=' + hwnd);
+          execFile(
+            'powershell.exe',
+            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+              '-File', prank.shakeFile, '-Hwnd', hwnd, '-Dx', '8', '-Times', '4'],
+            { windowsHide: true, timeout: 8000 },
+            (err, so, se) => {
+              console.log('shake-selftest out=' + String(so).trim() +
+                ' err=' + String(se).trim().slice(0, 160));
+              app.quit();
+            }
+          );
+        } catch (e) {
+          console.log('shake-selftest failed: ' + e.message);
+          app.quit();
+        }
+      }, 1500);
+    }
+
+    /* 调试用：PEER_FAKE=1 + PEERS_SHOT=路径，喂 3 个假成员，截一张访客层然后退出。
+       这是 M1 的离线验收：不用联网就能验证坐标、入场、气泡和透明度。 */
+    if (process.env.PEERS_SHOT) {
+      const shotMs = Math.max(400, Number(process.env.PEERS_SHOT_MS) || 4200);
+      setTimeout(async () => {
+        try {
+          const w = peerHub && peerHub.overlay;
+          if (w && !w.isDestroyed()) {
+            const img = await w.capturePage();
+            fs.writeFileSync(process.env.PEERS_SHOT, img.toPNG());
+            /* 调试用：替身接触结束后，本体的 opacity 必须回到 1 */
+            if (process.env.PEER_CHECK_MAIN && win && !win.isDestroyed()) {
+              const op = await win.webContents.executeJavaScript(
+                "(function(){var h=document.querySelector('#qc-pet-host');var sr=h&&h.shadowRoot;" +
+                "var b=sr&&sr.querySelector('.qc-bot');" +
+                "return b?JSON.stringify({op:getComputedStyle(b).opacity,inline:b.style.opacity}):'none';})()"
+              );
+              console.log('main-ghost:', op);
+            }
+            const errs = await w.webContents.executeJavaScript(
+              'JSON.stringify(window.__petErrors || [])'
+            );
+            const count = await w.webContents.executeJavaScript(
+              "(function(){var h=document.querySelector('#qc-pet-host');" +
+              "return h&&h.shadowRoot?h.shadowRoot.querySelectorAll('.qc-peer').length:-1;})()"
+            );
+            const props = await w.webContents.executeJavaScript(
+              "(function(){var h=document.querySelector('#qc-pet-host');var sr=h&&h.shadowRoot;" +
+              "if(!sr)return 'no-shadow';" +
+              "return JSON.stringify({portal:sr.querySelectorAll('.qc-peer-portal').length," +
+              "door:sr.querySelectorAll('.qc-peer-door').length," +
+              "dust:sr.querySelectorAll('.qc-peer-dust').length," +
+              "burst:sr.querySelectorAll('.qc-peer-burst').length," +
+              "queue:sr.querySelectorAll('[data-queue]').length," +
+              "self:sr.querySelectorAll('[data-self]').length," +
+              "entering:sr.querySelectorAll('[data-entering]').length," +
+              "epic:sr.querySelectorAll('.qc-epic').length," +
+              "stats:(window.__QC&&window.__QC.director)?window.__QC.director.stats:null});})()"
+            );
+            console.log('peers-count:', count);
+            console.log('peers-props:', props);
+            /* 逐只节点的实际落点：入场和替身接触出问题时，只有这个能说明它在哪 */
+            const boxes = await w.webContents.executeJavaScript(
+              "(function(){var h=document.querySelector('#qc-pet-host');var sr=h&&h.shadowRoot;" +
+              "if(!sr)return '[]';var out=[];sr.querySelectorAll('.qc-peer').forEach(function(n){" +
+              "var sb=n.querySelector('.qc-peer-scale');var r=(sb||n).getBoundingClientRect();" +
+              "out.push({nick:(n.querySelector('.qc-name')||{}).textContent||''," +
+              "x:Math.round(r.x),y:Math.round(r.y),op:getComputedStyle(n).opacity," +
+              "sk:((n.querySelector('.qc-bot')||{}).dataset||{}).skin||''," +
+              "hat:((n.querySelector('.qc-bot')||{}).dataset||{}).hat||''," +
+              "anims:(n.getAnimations?n.getAnimations().map(function(a){return Math.round(a.currentTime||0)+'/'+Math.round(a.effect.getTiming().duration);}).join(','):'')," +
+              "self:n.dataset.self||'',q:n.dataset.queue||''});});return JSON.stringify(out);})()"
+            );
+            console.log('peers-boxes:', boxes);
+            console.log('peers-errors:', errs);
+          } else {
+            console.log('peers-shot: no overlay');
+          }
+        } catch (err) {
+          console.error('peers shot failed', err);
+        }
+        app.quit();
+      }, shotMs);
+    }
+
     // 分辨率/显示器变化后重新收进屏幕内
     const restoreOnDisplayChange = () => {
       if (!win) return;
@@ -2618,6 +3313,7 @@ if (!gotLock) {
       state = p;
       writeState();
       tellSide(true);
+      if (peerHub) peerHub.reposition();
     };
     screen.on('display-metrics-changed', restoreOnDisplayChange);
     screen.on('display-removed', restoreOnDisplayChange);
@@ -2630,6 +3326,11 @@ if (!gotLock) {
 
   app.on('will-quit', () => {
     try { stage?.restore('quit'); } catch (e) {}
+    try { peerHub?.close(); } catch (e) {}
+    /* 只有 auto 模式才在退出时替换；notify 模式留给用户自己点 */
+    try {
+      if (updater && loadConfig().peerUpdateMode === 'auto') updater.applyOnQuit();
+    } catch (e) {}
     try { globalShortcut.unregisterAll(); } catch (e) {}
     try { appWatch.stop(); } catch (e) {}
     try { bridge.stop(); } catch (e) {}

@@ -1,0 +1,593 @@
+/* ============================================================
+ * 访客层渲染
+ * ------------------------------------------------------------
+ * 只做四件事：建节点、把归一化坐标插值成屏幕位置、播场景、画气泡。
+ * 网络、窗口、系统调用都不在这里。
+ *
+ * 三个必须遵守的约定：
+ *   1. 不调用 Q.mascot.mount()：一 mount 就会接管点击穿透
+ *   2. Q.motion.start() 在没 mount 时会提前 return，所以样式要自己注入
+ *   3. .qc-bot 本体不参与缩放/位移，交给 .qc-peer-scale 和 .qc-peer
+ * ============================================================ */
+(function () {
+  const Q = window.__QC;
+  const api = window.petAPI;
+  const P = Q && Q.proto;
+
+  if (!Q || !Q.mascot || !Q.director || !P || !api) {
+    console.error('[peers] 依赖没加载全');
+    return;
+  }
+
+  /* ---------------- 样式注入 ---------------- */
+
+  Q.ensureHost();
+  const shadow = Q.S.shadow;
+
+  /* Q.mascot.CSS 此刻已经包含 motion-quick 追加的 22 个动作曲线。
+     不注入它，远端桌宠就是一堆裸 DOM。 */
+  const base = document.createElement('style');
+  base.setAttribute('data-qc-style', 'peers-mascot');
+  base.textContent = Q.mascot.CSS;
+  shadow.appendChild(base);
+
+  /* 覆盖样式走 link，保持 css 文件可读；放在 mascot 之后才压得住 */
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = './peers.css';
+  shadow.appendChild(link);
+
+  const layer = document.createElement('div');
+  layer.className = 'qc-peer-layer';
+  shadow.appendChild(layer);
+
+  /* ---------------- 节点 ---------------- */
+
+  const nodes = new Map();     // fp -> node
+  let petScale = 1;
+  /* 我刚进房时，房里本来就有的人不会「走进来」（那样不对，他们早就站在那儿了）。
+     但一声不响也怪，所以只让最先出现的那只朝我挥一下手，不是全体起立。 */
+  let welcomed = false;
+
+  function shortFp(fp) { return String(fp || '').slice(0, 4); }
+
+  function createNode(p) {
+    const root = document.createElement('div');
+    root.className = 'qc-peer';
+    root.dataset.fp = p.fp;
+
+    const scaleBox = document.createElement('div');
+    scaleBox.className = 'qc-peer-scale';
+    scaleBox.style.transform = 'scale(' + petScale + ')';
+
+    const bot = document.createElement('span');
+    bot.className = 'qc-bot';
+    bot.dataset.state = 'idle';
+    bot.innerHTML = Q.mascot.BOT_INNER;
+
+    scaleBox.appendChild(bot);
+    root.appendChild(scaleBox);
+
+    const name = document.createElement('span');
+    name.className = 'qc-name';
+    name.textContent = p.nick || shortFp(p.fp);
+    root.appendChild(name);
+
+    layer.appendChild(root);
+
+    return {
+      fp: p.fp,
+      root: root,
+      scaleBox: scaleBox,
+      bot: bot,
+      name: name,
+      x: null, y: null, tx: 0, ty: 0,
+      entered: false, animating: false, bubbleTimer: null
+    };
+  }
+
+  function applyLook(bot, p) {
+    bot.dataset.skin = p.skin || 'blue';
+    const wear = p.wear || {};
+    for (const k of P.WEAR_SLOTS) {
+      bot.dataset[k] = wear[k] || 'none';
+    }
+    bot.dataset.state = p.st || 'idle';
+    if (p.md) bot.dataset.mood = p.md;
+    else delete bot.dataset.mood;
+  }
+
+  function place(n, x, y) {
+    n.root.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
+  }
+
+  function ctxFor(n) {
+    return {
+      actor: n.scaleBox,
+      bot: n.bot,
+      layer: layer,
+      x: n.x || 0,
+      y: n.y || 0,
+      scale: petScale
+    };
+  }
+
+  /* ---------------- 插值 ---------------- */
+
+  const TAU = 0.120;          // 120ms 指数平滑
+  let raf = 0;
+  let lastT = 0;
+
+  function tick(t) {
+    if (!lastT) lastT = t;
+    const dt = Math.min(0.05, Math.max(0.001, (t - lastT) / 1000));
+    lastT = t;
+
+    let moving = false;
+    for (const n of nodes.values()) {
+      if (n.animating || n.x == null) continue;
+      const dx = n.tx - n.x;
+      const dy = n.ty - n.y;
+      if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) {
+        if (n.x !== n.tx || n.y !== n.ty) {
+          n.x = n.tx; n.y = n.ty;
+          place(n, n.x, n.y);
+        }
+        continue;
+      }
+      const k = 1 - Math.exp(-dt / TAU);
+      n.x += dx * k;
+      n.y += dy * k;
+      place(n, n.x, n.y);
+      moving = true;
+    }
+
+    if (moving) {
+      raf = requestAnimationFrame(tick);
+    } else {
+      raf = 0;
+      lastT = 0;
+    }
+  }
+
+  function kick() {
+    if (!raf) raf = requestAnimationFrame(tick);
+  }
+
+  /* ---------------- 入场队列 ---------------- */
+
+  const queue = [];
+  let running = 0;
+
+  function pickStyle(cfg) {
+    const s = cfg && cfg.entrance;
+    if (['portal','door','edge','comet','beam','bloom'].includes(s)) return s;
+    return ['portal', 'door', 'edge', 'comet', 'beam', 'bloom'][Math.floor(Math.random() * 6)];
+  }
+
+  function enqueue(n, style, onDone) {
+    if (queue.length >= 8) queue.shift();
+    // 入场期间先把昵称牌藏起来，否则牌子会先落在终点，像宠物「掉队」了
+    n.root.dataset.entering = '1';
+    // 排队中的先隐藏：不然它会静态站在终点，轮到它时又「凭空出现」一次。
+    // 用 data 属性而不是内联 opacity —— 内联会压过 [data-lost] 的淡出。
+    n.root.dataset.queue = '1';
+    queue.push({ n: n, style: style, onDone: onDone });
+    pump();
+  }
+
+  function pump() {
+    if (running >= 2 || !queue.length) return;
+    const job = queue.shift();
+    const n = job.n;
+    if (!nodes.has(n.fp)) { setTimeout(pump, 60); return; }
+
+    running += 1;
+    n.animating = true;
+    delete n.root.dataset.queue;
+    Q.director.play(n.fp, 'entrance_' + job.style, ctxFor(n)).then((r) => {
+      n.animating = false;
+      delete n.root.dataset.entering;
+      if (r.status === 'done' && nodes.has(n.fp)) {
+        n.x = n.tx;
+        n.y = n.ty;
+        place(n, n.x, n.y);
+        if (job.onDone) job.onDone();
+      }
+      running -= 1;
+      // 两段之间留 600ms，别让 8 个人一起冲进来
+      setTimeout(pump, 600);
+    });
+  }
+
+  function fadeIn(n) {
+    n.animating = true;
+    Q.director.play(n.fp, 'entrance_fade', ctxFor(n)).then(() => {
+      n.animating = false;
+      n.x = n.tx;
+      n.y = n.ty;
+      place(n, n.x, n.y);
+    });
+  }
+
+  /* ---------------- 打招呼 ---------------- */
+
+  function greet(n) {
+    try { Q.motion.preview(n.bot, 'hello'); } catch (e) {}
+    try { api.peerCommand('greet'); } catch (e) {}
+  }
+
+  /* ---------------- 气泡 ---------------- */
+
+  function sayOn(n, nick, text, ms) {
+    const b = n.bot.querySelector('.qc-bot-bubble');
+    if (!b) return;
+    const t = b.querySelector('.qc-bot-bubble-txt');
+    const line = (nick ? nick + '：' : '') + String(text || '');
+    t.textContent = line;
+    b.title = line;
+    b.dataset.show = '1';
+
+    // 靠近左右边缘时翻边，靠近顶部时挂到下面（复用桌宠自带的选择器）
+    if (n.x < 280) n.bot.dataset.bubble = 'right';
+    else delete n.bot.dataset.bubble;
+    if (n.y < 150) n.bot.dataset.v = 'down';
+    else delete n.bot.dataset.v;
+
+    clearTimeout(n.bubbleTimer);
+    n.bubbleTimer = setTimeout(() => {
+      delete b.dataset.show;
+      n.bubbleTimer = null;
+    }, ms || 4200);
+  }
+
+  /* ---------------- 双人「替身接触」 ----------------
+   * 主窗和访客层没有共享坐标系，两只桌宠本来永远碰不到一起。
+   * 做接触类动作时：把自己的本体临时藏起来（主窗里 opacity:0），
+   * 在访客层放一个自己的替身，两只都在这一层里走位 —— 这样才真的能碰到。
+   * 演完立刻撤替身、恢复本体。
+   *
+   * 三条安全线：
+   *   1. 主进程没确认「已隐藏本体」就整个跳过，绝不出现两只自己
+   *   2. 全程 3.2 秒硬超时，任何异常都走 cleanup 恢复本体
+   *   3. 同一时刻只允许一场
+   */
+  let contactBusy = false;
+  let lastSelf = null;
+  let lastVp = null;
+  let lastCfg = {};
+
+  function starBurst(x, y, s) {
+    const d = document.createElement('div');
+    d.className = 'qc-peer-burst';
+    d.style.left = x + 'px';
+    d.style.top = (y - 72 * s) + "px";    /* 抬到头顶：贴在脚底会被宠物身体挡住 */
+    d.innerHTML = '<b></b><i></i><i></i><i></i><i></i><i></i><i></i>';
+    layer.appendChild(d);
+    setTimeout(function () { d.remove(); }, 1500);
+    return d;
+  }
+
+  function contactDuo(n, id) {
+    if (contactBusy || !lastSelf || !lastVp || !n || n.x == null || n.animating) {
+      return Promise.resolve(false);
+    }
+    contactBusy = true;
+
+    const s = petScale;
+    const p1 = toLocal(P.clamp(lastSelf.nx, 0, 1), P.clamp(lastSelf.ny, 0, 1), lastVp);
+    const p2 = { x: n.x, y: n.y };
+    const keepX = n.x;
+    const keepY = n.y;
+    /* 两只在同一高度碰面：取靠上的那个 y，避免一只站在任务栏底下 */
+    const midY = Math.min(p1.y, p2.y);
+    const midX = (p1.x + p2.x) / 2;
+    const gap = 38 * s;
+    const a1 = { x: midX - gap, y: midY };
+    const a2 = { x: midX + gap, y: midY };
+
+    let selfNode = null;
+    let guard = setTimeout(function () { cleanup(); }, 3200);
+
+    function cleanup() {
+      if (!contactBusy) return;
+      contactBusy = false;
+      clearTimeout(guard);
+      try { selfNode && selfNode.root.remove(); } catch (e) {}
+      try { api.peerCommand('ghost', { on: false }); } catch (e) {}
+      try {
+        n.animating = false;
+        n.x = keepX;
+        n.y = keepY;
+        n.tx = keepX;
+        n.ty = keepY;
+        place(n, keepX, keepY);
+      } catch (e) {}
+    }
+
+    /* 先让主进程藏本体。返回 ok 才继续，否则这一场直接作废。 */
+    return Promise.resolve(api.peerCommand('ghost', { on: true, ms: 3600 }))
+      .then(function (r) {
+        if (!r || !r.ok) { cleanup(); return false; }
+
+        Q.director.cancel(n.fp, 'contact');
+        n.animating = true;
+
+        selfNode = createNode({
+          fp: '__self__',
+          nick: '',
+          skin: lastSelf.skin,
+          wear: lastSelf.wear,
+          st: lastSelf.st || 'idle'
+        });
+        selfNode.root.dataset.self = '1';
+        applyLook(selfNode.bot, {
+          skin: lastSelf.skin, wear: lastSelf.wear,
+          st: lastSelf.st || 'idle', md: lastSelf.md
+        });
+        selfNode.root.style.transform = 'translate3d(' + p1.x + 'px,' + p1.y + 'px,0)';
+
+        const DUR = 2400;
+        const hop = id === 'duo_passball' ? 30 : 22;
+        function keys(from, to) {
+          return [
+            { transform: 'translate3d(' + from.x + 'px,' + from.y + 'px,0)', offset: 0 },
+            { transform: 'translate3d(' + to.x + 'px,' + to.y + 'px,0)', offset: 0.34 },
+            { transform: 'translate3d(' + to.x + 'px,' + (to.y - hop * s) + 'px,0)', offset: 0.48 },
+            { transform: 'translate3d(' + to.x + 'px,' + to.y + 'px,0)', offset: 0.58 },
+            { transform: 'translate3d(' + to.x + 'px,' + to.y + 'px,0)', offset: 0.66 },
+            { transform: 'translate3d(' + from.x + 'px,' + from.y + 'px,0)', offset: 1 }
+          ];
+        }
+        const opt = { duration: DUR, easing: 'cubic-bezier(.35,.02,.25,1)', fill: 'forwards' };
+        const a = selfNode.root.animate(keys(p1, a1), opt);
+        const b = n.root.animate(keys(p2, a2), opt);
+
+        /* 相遇的瞬间炸一圈星，为的是让「碰到」读得出来 */
+        setTimeout(function () {
+          starBurst(midX, midY, s);
+          try { Q.motion.preview(selfNode.bot, 'spring'); } catch (e) {}
+          try { Q.motion.preview(n.bot, 'hello'); } catch (e) {}
+        }, Math.round(DUR * 0.46));
+
+        return Promise.all([
+          a.finished.catch(function () {}),
+          b.finished.catch(function () {})
+        ]).then(function () { cleanup(); return true; });
+      })
+      .catch(function () { cleanup(); return false; });
+  }
+
+  /* 不需要接触的动作：远端由导演播，本地让主窗自己表演 */
+  function fallbackDuo(n, id) {
+    Q.director.play(n.fp, id, ctxFor(n));
+    try { api.peerCommand('duo-local', { id: id }); } catch (e) {}
+  }
+
+  /* ---------------- 事件 ---------------- */
+
+  function playPat(n) {
+    n.root.dataset.pat = '1';
+    try { Q.motion.preview(n.bot, 'nod'); } catch (e) {}
+    setTimeout(() => { delete n.root.dataset.pat; }, 950);
+  }
+
+  /* 对面有提醒响了。只给一个铃铛和抬头动作，不带任何文字 ——
+     提醒标题不过网，这是对方自己的事。 */
+  function playNotice(n) {
+    sayOn(n, '', '🔔 有提醒', 2600);
+    try { Q.motion.preview(n.bot, 'nod'); } catch (e) {}
+    n.root.dataset.notice = '1';
+    setTimeout(() => { delete n.root.dataset.notice; }, 2600);
+  }
+
+  function handleEvent(ev) {
+    if (!ev || !ev.fp) return;
+    /* 这个开关之前只在设置里躺着，从没生效过。
+       「允许摸头 / 跟我说话」关掉就该真的什么都不播。 */
+    if (lastCfg && lastCfg.allowPat === false) return;
+    const n = nodes.get(ev.fp);
+    if (!n) return;
+
+    if (ev.k === 'chat') {
+      sayOn(n, ev.nick, ev.text, ev.ms);
+      if (ev.emoji) { try { Q.motion.preview(n.bot, 'magic'); } catch (e) {} }
+    } else if (ev.k === 'action') {
+      try { Q.motion.preview(n.bot, String(ev.id || 'hello')); } catch (e) {}
+    } else if (ev.k === 'notice') {
+      playNotice(n);
+    } else if (ev.k === 'pat') {
+      playPat(n);
+    } else if (ev.k === 'duo') {
+      const id = String(ev.id || 'duo_wave');
+      /* 击掌 / 传球做成「替身接触」：两只真的走到一起。
+         其余动作（招手、跳舞）仍然各播各的，因为不需要碰到。 */
+      const wantContact = (id === 'duo_highfive' || id === 'duo_passball') &&
+        lastCfg.duoContact !== false && lastSelf && lastVp;
+      if (wantContact) {
+        contactDuo(n, id).then(function (ok) {
+          if (!ok) fallbackDuo(n, id);
+        });
+      } else {
+        fallbackDuo(n, id);
+      }
+    } else if (ev.k === 'prank') {
+      // 视觉级恶作剧：只在这个节点上播，不碰系统
+      const name = 'prank_' + String(ev.kind || 'peek');
+      if (Q.sceneRegistry && Q.sceneRegistry[name]) {
+        Q.director.play(n.fp, name, ctxFor(n));
+      }
+    }
+  }
+
+  /* ---------------- 快照 ---------------- */
+
+  function toLocal(nx, ny, vp) {
+    const a = vp.area;
+    const b = vp.bounds;
+    return {
+      x: (a.x + nx * a.width) - b.x,
+      y: (a.y + ny * a.height) - b.y
+    };
+  }
+
+  /* 多人挤在同一点时摊开。
+     真机 8 人测试发现的：所有人都用默认位置（屏幕右下角）时，
+     7 只远端桌宠的坐标完全一样，会叠成一只，看起来像「房间里只有我」。
+     按指纹排序后左右交替让位，顺序稳定、不会每帧抖。
+     只改「画在哪」，不改对方发来的真实坐标。 */
+  function layoutTargets(peers, vp) {
+    /* 昵称牌在脚底下方 5px、高约 18px：脚底贴到屏幕最下沿时牌子会被裁掉。
+       往上收一点点，肉眼几乎看不出来，但名字能完整显示。 */
+    const maxY = vp.bounds.height - 34;   // 牌子高约 24px，再留 10px 余量
+    const items = peers
+      .filter((p) => p && p.fp)
+      .map((p) => {
+        const t = toLocal(P.clamp(p.nx, 0, 1), P.clamp(p.ny, 0, 1), vp);
+        return { fp: p.fp, target: { x: t.x, y: Math.min(t.y, maxY) } };
+      })
+      .sort((a, b) => (a.fp < b.fp ? -1 : a.fp > b.fp ? 1 : 0));
+
+    const gap = 52 * petScale;
+    const edge = 60;   // 半个身位 + 昵称牌，别让最边上那只被屏幕裁掉
+    const placed = [];
+    const map = new Map();
+
+    for (const it of items) {
+      let x = it.target.x;
+      const base = it.target.x;
+      /* 往屏幕中间让位：靠右的往左排，靠左的往右排，
+         否则站在右下角的用户会被一路推到屏幕外 */
+      const first = base > vp.bounds.width / 2 ? -1 : 1;
+      let tries = 0;
+      while (tries < 10 && placed.some((q) =>
+        Math.abs(q.x - x) < gap && Math.abs(q.y - it.target.y) < gap * 0.7)) {
+        tries += 1;
+        const dir = tries % 2 ? first : -first;
+        x = base + dir * gap * Math.ceil(tries / 2);
+        x = Math.max(edge, Math.min(vp.bounds.width - edge, x));
+      }
+      placed.push({ x: x, y: it.target.y });
+      map.set(it.fp, { x: x, y: it.target.y });
+    }
+    return map;
+  }
+
+  function onData(data) {
+    if (!data || !Array.isArray(data.peers)) return;
+    const cfg = data.cfg || {};
+    const vp = data.viewport;
+    if (!vp || !vp.area || !vp.bounds) return;
+
+    /* 记住自己长什么样、在哪儿：替身接触要用 */
+    lastCfg = cfg;
+    lastVp = vp;
+    if (data.self && typeof data.self.nx === 'number' && typeof data.self.ny === 'number') {
+      lastSelf = data.self;
+    }
+
+    const nextScale = 1.5 * (Number(cfg.petScale) || 1);
+    if (Math.abs(nextScale - petScale) > 0.001) {      petScale = nextScale;
+      for (const n of nodes.values()) n.scaleBox.style.transform = 'scale(' + petScale + ')';
+    }
+
+    const seen = new Set();
+    const posMap = layoutTargets(data.peers, vp);
+
+    for (const p of data.peers) {
+      if (!p || !p.fp) continue;
+      seen.add(p.fp);
+
+      let n = nodes.get(p.fp);
+      const target = posMap.get(p.fp) ||
+        toLocal(P.clamp(p.nx, 0, 1), P.clamp(p.ny, 0, 1), vp);
+      const fresh = !n;
+
+      if (!n) {
+        n = createNode(p);
+        nodes.set(p.fp, n);
+        n.x = target.x;
+        n.y = target.y;
+        n.tx = target.x;
+        n.ty = target.y;
+        place(n, n.x, n.y);
+      }
+
+      n.scaleBox.style.transform = 'scale(' + petScale + ')';
+      applyLook(n.bot, p);
+      n.name.textContent = p.nick || shortFp(p.fp);
+      n.root.dataset.showName = cfg.showName ? '1' : '0';
+      n.root.dataset.lost = (p.state === 'suspect' || p.lost) ? '1' : '0';
+      n.root.dataset.away = p.away ? '1' : '0';
+
+      if (fresh && !n.entered) {
+        n.entered = true;
+        if (p.entering === false || cfg.entrance === 'off') {
+          fadeIn(n);
+          if (cfg.greet && !welcomed) {
+            welcomed = true;
+            setTimeout(function () {
+              if (!nodes.has(n.fp)) return;
+              try { Q.motion.preview(n.bot, 'hello'); } catch (e) {}
+              try { api.peerCommand('greet'); } catch (e) {}
+            }, 700);
+          }
+        } else {
+          enqueue(n, pickStyle(cfg), cfg.greet ? function () { greet(n); } : null);
+        }
+      } else {
+        n.tx = target.x;
+        n.ty = target.y;
+        kick();
+      }
+    }
+
+    // 离场：先播退场，再删节点
+    for (const [fp, n] of Array.from(nodes.entries())) {
+      if (seen.has(fp)) continue;
+      nodes.delete(fp);
+      clearTimeout(n.bubbleTimer);
+      Q.director.play(fp, 'exit_fade', ctxFor(n)).then(() => n.root.remove());
+    }
+    /* 房里没人了就把「已经打过招呼」复位，下次进房重新来一遍 */
+    if (!nodes.size) welcomed = false;
+
+    if (Array.isArray(data.events)) {
+      for (const ev of data.events) handleEvent(ev);
+    }
+  }
+
+  api.onPeerData(onData);
+
+  /* ---------------- 鼠标靠近：它会看你一眼 ---------------- */
+  /* 覆盖层是永久穿透 + forward:true，所以能收到 mousemove，
+     但一个点击都不会吞。只在对方没有表情、也没有在表演时生效。 */
+  let hoverFp = '';
+  let hoverAt = 0;
+
+  window.addEventListener('mousemove', function (e) {
+    const now = performance.now();
+    if (now - hoverAt < 80) return;
+    hoverAt = now;
+
+    let hit = '';
+    let best = 44;
+    for (const n of nodes.values()) {
+      if (n.x == null) continue;
+      const d = Math.hypot(e.clientX - n.x, e.clientY - (n.y - 26 * petScale));
+      if (d < best) { best = d; hit = n.fp; }
+    }
+    if (!hit || hit === hoverFp) { hoverFp = hit; return; }
+    hoverFp = hit;
+
+    const n = nodes.get(hit);
+    if (!n || n.bot.dataset.mood || n.bot.dataset.performance) return;
+    n.bot.dataset.mood = 'look';
+    setTimeout(function () {
+      if (n.bot.dataset.mood === 'look') delete n.bot.dataset.mood;
+    }, 900);
+  }, { passive: true });
+
+  /* 告诉主进程：窗口可以显示了，不会白闪 */
+  try { api.peerCommand('overlay-ready'); } catch (e) {}
+})();

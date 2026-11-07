@@ -6,7 +6,11 @@
 
   const svg = (body, box) => '<svg viewBox="' + box + '" preserveAspectRatio="xMidYMid meet" width="100%" height="100%">' + body + '</svg>';
   const rep = (n, fn) => { let s = ''; for (let i = 0; i < n; i++) s += fn(i); return s; };
-  const seed = (i, n, salt) => ((i * 37 + (salt || 0) * 17) % n);
+  const seed = (i, n, salt = 0) => {
+    let h = Math.imul(i + 1, 374761393) ^ Math.imul(salt + 1, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) % n;
+  };
 
   /* ---------------- 火箭 ---------------- */
   const rocket = {
@@ -217,7 +221,7 @@
           `<i style="--x:${[16, 73][i]}%;--y:${[24, 15][i]}%;--s:${[1, .72][i]}"></i>`) + '</span>' +
         '<span class="breeze">' + rep(3, (i) =>
           `<i style="--i:${i};--y:${[32, 50, 66][i]}%"></i>`) + '</span>' +
-        '<span class="swirls"><i class="w0"></i><i class="w1"></i></span>' +
+        '<span class="swirls"><i class="w0"></i><i class="w1"></i></span><span class="flight-trail">' + svg('<path d="M16 108C70 90 113 18 82 12S3 48 16 108" fill="none" stroke="#d0e8ff" stroke-width="1" stroke-dasharray="3 5"/>', '0 0 120 120') + '</span>' +
         '<span class="puffs">' + rep(6, (i) =>
           `<i style="--x:${[50, 61, 68, 60, 48, 41][i]}%;--y:${[64, 48, 30, 17, 27, 42][i]}%;--d:${1000 + i * 260}ms"></i>`) + '</span>' +
         '<span class="birds">' + rep(3, (i) =>
@@ -254,8 +258,7 @@
         '<span class="balloons">' + rep(3, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
         '<span class="table"></span>',
       front:
-        '<span class="cake">' + svg(CAKE, '0 0 96 86') + '</span>' +
-        '<span class="flames"><i class="f0"></i><i class="f1"></i><i class="f2"></i></span>' +
+        '<span class="cake">' + svg(CAKE, '0 0 96 86') + '<span class="flames"><i class="f0"></i><i class="f1"></i><i class="f2"></i></span></span>' +
         '<span class="smoke">' + rep(3, (i) => `<i class="m${i}"></i>`) + '</span>' +
         '<span class="confetti">' + rep(12, (i) =>
           `<i style="--a:${i * 30}deg;--r:${26 + (i % 4) * 10}px;--s:${2 + (i % 3)}px;--d:${(i % 4) * 90}ms"></i>`) + '</span>' +
@@ -288,6 +291,7 @@
     stage: { mode: 'fit', want: 240 },
     scene: () => ({
       back:
+        '<span class="warm"></span><span class="pendant"><i></i></span>' +
         '<span class="window">' +
           '<span class="rain">' + rep(9, (i) =>
             `<i style="--x:${seed(i, 88, 5) + 4}%;--d:${i * 260}ms;--h:${9 + (i % 3) * 3}px"></i>`) + '</span>' +
@@ -350,11 +354,11 @@
     scene: () => ({
       back:
         '<span class="sky"></span>' +
-        '<span class="cliff"><i class="cap"></i><i class="ledge l0"></i><i class="ledge l1"></i></span>' +
+        '<span class="summit-sun"></span><span class="cliff"><i class="cap"></i><i class="ledge l0"></i><i class="ledge l1"></i></span>' +
         '<span class="fog"><i class="f0"></i><i class="f1"></i></span>',
       front:
         '<span class="rope">' + svg('<path d="M6 0C22 96 54 150 64 278" fill="none" stroke="#e3d3ad" stroke-width="1.6" stroke-dasharray="6 4"/>', '0 0 80 280') + '</span>' +
-        '<span class="axe">' + svg('<path d="M15 2v44" stroke="#8a6a4a" stroke-width="4" stroke-linecap="round"/><path d="M4 6h22l-4 8H8Z" fill="#c9d8e6" stroke="#eef6ff"/><path d="M4 6 0 10l6 2Z" fill="#aebfce"/>', '0 0 30 50') + '</span>' +
+        '<span class="climber-tool"><span class="axe">' + svg('<path d="M15 2v44" stroke="#8a6a4a" stroke-width="4" stroke-linecap="round"/><path d="M4 6h22l-4 8H8Z" fill="#c9d8e6" stroke="#eef6ff"/><path d="M4 6 0 10l6 2Z" fill="#aebfce"/>', '0 0 30 50') + '</span></span>' +
         '<span class="pebbles">' + rep(6, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
         '<span class="snow">' + rep(9, (i) => `<i style="--i:${i};--d:${i * 320}ms;--s:${2 + (i % 3)}px"></i>`) + '</span>' +
         '<span class="summit"></span>' +
@@ -414,9 +418,7 @@
       front:
         '<span class="ripples"><i class="r1"></i><i class="r2"></i><i class="r3"></i></span>' +
         '<span class="splash">' + rep(5, (i) => `<i style="--i:${i}"></i>`) + '</span>' +
-        '<span class="rod">' + svg('<path d="M2 96C22 70 40 40 50 4" fill="none" stroke="#8a6a4a" stroke-width="3" stroke-linecap="round"/><circle cx="51" cy="4" r="2" fill="#e8d6b0"/>', '0 0 56 100') + '</span>' +
-        '<span class="line"><i class="bobber"></i></span>' +
-        '<span class="fish">' + svg(FISH, '0 0 34 20') + '</span>' +
+        '<span class="rod">' + svg('<path d="M2 96C22 70 40 40 50 4" fill="none" stroke="#8a6a4a" stroke-width="3" stroke-linecap="round"/><circle cx="51" cy="4" r="2" fill="#e8d6b0"/>', '0 0 56 100') + '<span class="line"><i class="bobber"></i><span class="fish">' + svg(FISH, '0 0 34 20') + '</span></span></span>' +
         '<span class="flies"><i style="--i:0"></i><i style="--i:1"></i></span>'
     })
   };
@@ -750,9 +752,9 @@
     .qc-epic[data-id="birthday"] .smoke i{width:3px;height:3px;border-radius:50%;
       background:radial-gradient(#e8e3ee80,transparent 72%);opacity:0;
       animation:ep-bd-smoke 2.4s ease-out both;}
-    .qc-epic[data-id="birthday"] .smoke .m0{left:calc(73% - 12px);bottom:68px;animation-delay:3.1s;}
-    .qc-epic[data-id="birthday"] .smoke .m1{left:calc(73% - 2px);bottom:71px;animation-delay:3.26s;}
-    .qc-epic[data-id="birthday"] .smoke .m2{left:calc(73% + 8px);bottom:67px;animation-delay:3.42s;}
+    .qc-epic[data-id="birthday"] .smoke .m0{left:calc(73% - 12px);bottom:68px;animation-delay:calc(var(--act-ms) * .49);}
+    .qc-epic[data-id="birthday"] .smoke .m1{left:calc(73% - 2px);bottom:71px;animation-delay:calc(var(--act-ms) * .49 + .16s);}
+    .qc-epic[data-id="birthday"] .smoke .m2{left:calc(73% + 8px);bottom:67px;animation-delay:calc(var(--act-ms) * .49 + .32s);}
     @keyframes ep-bd-smoke{0%{opacity:0;transform:translateY(0) scale(.6)}
       22%{opacity:.6}100%{opacity:0;transform:translate(6px,-54px) scale(2.6)}}
     .qc-epic[data-id="birthday"] .confetti i{left:73%;bottom:56px;width:var(--s);height:calc(var(--s) * 1.6);
@@ -1044,7 +1046,7 @@
       opacity:0;animation:ep-summit var(--act-ms) cubic-bezier(.3,.85,.4,1) both;}
     @keyframes ep-summit{0%,66%{opacity:0;transform:translateY(104%)}
       76%{opacity:1;transform:translateY(7%)}
-      84%,100%{opacity:1;transform:translateY(0)}}
+      84%,90%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(104%)}}
     .qc-epic[data-id="climb"] .flag{left:calc(50% + 14px);bottom:30px;top:auto;width:32px;height:52px;transform-origin:2px 100%;
       opacity:0;animation:ep-plant var(--act-ms) ease-out both;}
     @keyframes ep-plant{0%,74%{opacity:0;transform:translateY(26px) rotate(-8deg)}
@@ -1069,7 +1071,7 @@
       76%{transform:translateY(-30px)}
       84%{transform:translateY(-28px) scale(1.04,.95)}
       90%{transform:translateY(-34px) scale(.98,1.03)}
-      96%,100%{transform:translateY(-31px)}}
+      92%{transform:translateY(-31px)}96%{transform:translateY(-12px)}100%{transform:none}}
 
     /* ---- 守卫城堡：箭雨、盾牌、火花，最后把旗子举起来 ---- */
     .qc-epic[data-id="castle"] .sky{inset:0;background:
@@ -1178,7 +1180,7 @@
       8%{opacity:1;transform:rotate(-46deg)}
       16%{transform:rotate(16deg)}
       22%{transform:rotate(6deg)}
-      34%,58%{transform:rotate(12deg)}
+      34%,58%{transform:rotate(0deg)}
       66%{transform:rotate(-24deg)}
       74%,100%{transform:rotate(-14deg)}}
     .qc-epic[data-id="fishing"] .line{left:calc(50% + 62px);bottom:12%;width:1px;height:30%;
@@ -1275,5 +1277,34 @@
       82%{transform:translateY(-6px) rotate(360deg)}
       92%{transform:translateY(1px) rotate(360deg) scale(1.03,.96)}
       100%{transform:translateY(0) rotate(360deg)}}
+
+    /* Physical attachment points: don't let percentage-sized stage coordinates
+       separate an accessory from a 40px character or a 100px fishing rod. */
+    .qc-epic[data-id="orbit"] .jet{inset:auto;left:calc(50% - 25px);bottom:8px;width:50px;height:40px;transform-origin:50% 60%;animation:ep-orbit-body var(--act-ms) ease-in-out both;}
+    .qc-epic[data-id="orbit"] .jet i{bottom:-12px;}
+    .qc-epic[data-id="orbit"] .jet{opacity:0;animation:ep-orbit-body var(--act-ms) ease-in-out both,ep-engine-envelope var(--act-ms) linear both;}
+    @keyframes ep-engine-envelope{0%,7%{opacity:0}16%,80%{opacity:1}94%,100%{opacity:0}}
+    .qc-epic[data-id="birthday"] .cake .flames .f0{left:26px;bottom:57px;}
+    .qc-epic[data-id="birthday"] .cake .flames .f1{left:35.5px;bottom:60px;}
+    .qc-epic[data-id="birthday"] .cake .flames .f2{left:45px;bottom:56px;}
+    .qc-epic[data-id="fishing"] .rod .line{left:51px;top:4px;bottom:auto;height:86px;transform-origin:50% 0;animation:ep-line var(--act-ms) linear both,ep-reel var(--act-ms) ease-in-out both;}
+    @keyframes ep-reel{0%,58%{height:86px}76%,90%{height:50px}100%{height:86px}}
+    .qc-epic[data-id="fishing"] .water{left:58%;right:0;bottom:8px;height:48px;border-radius:50% 25% 0 0;background:linear-gradient(#459cabaa,#183f5266);box-shadow:inset 0 2px 0 #b5e9ec66;}
+    .qc-epic[data-id="fishing"] .dock{left:12%;right:40%;bottom:4px;height:7px;}
+    .qc-epic[data-id="climb"] .flag{animation:ep-plant var(--act-ms) ease-out both,ep-summit-end var(--act-ms) ease-in both;}
+    @keyframes ep-summit-end{0%,90%{opacity:1}100%{opacity:0;translate:0 31px}}
+    .qc-epic[data-id="climb"] .summit-sun{right:18%;top:15%;width:30px;height:30px;border-radius:50%;background:radial-gradient(circle,#fff9dc,#ffe0a6 50%,transparent 72%);box-shadow:0 0 22px #ffdf9f44;animation:ep-sunrise var(--act-ms) ease-out both;}
+    @keyframes ep-sunrise{0%,55%{opacity:0;transform:translateY(20px)}80%,92%{opacity:1;transform:none}100%{opacity:0}}
+    .qc-epic[data-id="cocoa"] .pendant{right:18%;top:5%;width:30px;height:45px;border-top:1px solid #dbc49e66;}
+    .qc-epic[data-id="cocoa"] .pendant::before{content:"";position:absolute;left:14px;top:0;height:22px;border-left:1px solid #d3baa4;}
+    .qc-epic[data-id="cocoa"] .pendant i{left:0;top:21px;width:30px;height:14px;border-radius:50% 50% 12% 12%;background:linear-gradient(#ddb88b,#ab815e);box-shadow:0 8px 16px #ffd58b44;}
+    .qc-epic[data-id="paperplane"] .flight-trail{left:calc(50% - 42px);bottom:52px;width:120px;height:120px;animation:ep-flight-trail var(--act-ms) ease both;}
+    @keyframes ep-flight-trail{0%,20%{opacity:0;clip-path:inset(85% 0 0)}55%{opacity:.4;clip-path:inset(0)}80%,100%{opacity:0;clip-path:inset(0)}}
+    .qc-epic[data-id="paperplane"] .kite{left:auto;right:7%;width:28px;height:60px;opacity:.65;}
+    .qc-epic[data-id="fishing"] .rod .fish{inset:auto;left:-17px;bottom:-18px;width:34px;height:20px;animation:ep-hooked var(--act-ms) ease-in-out both;}
+    @keyframes ep-hooked{0%,66%{opacity:0;transform:scale(.6)}72%{opacity:1;transform:rotate(-12deg)}80%{transform:rotate(10deg)}88%{transform:rotate(-8deg)}96%{opacity:1;transform:none}100%{opacity:0}}
+    .qc-epic[data-id="climb"] .climber-tool{left:calc(50% - 25px);bottom:8px;width:50px;height:40px;transform-origin:50% 100%;animation:ep-climb var(--act-ms) ease-in-out both;}
+    .qc-epic[data-id="castle"] .arrows i{left:100%;right:auto;}
+    @keyframes ep-arrow{0%{opacity:0;transform:none}12%{opacity:1}78%{opacity:1;transform:translateX(calc(var(--scene-w) * -.5 + 28px))}100%{opacity:0;transform:translate(calc(var(--scene-w) * -.5 + 38px),18px) rotate(-25deg)}}
   `);
 })();

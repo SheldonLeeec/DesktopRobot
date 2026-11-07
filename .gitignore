@@ -30,6 +30,9 @@ lab/quiz-frame.html
 # 依赖
 node_modules/
 
+# 发布签名私钥：只在本地保留，绝不提交
+desktop-pet/tools/*.local.json
+
 # 系统
 .DS_Store
 Thumbs.db

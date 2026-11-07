@@ -474,6 +474,76 @@
     <h2>更新日志</h2>
     <p>每个版本改了什么，完整版见仓库根目录的 <code>CHANGELOG.md</code>。下面是最新的几条。</p>
     <details open>
+      <summary>桌宠 0.22.0 · 2026-11-07</summary>
+      <ul>
+        <li><b>新增</b>：右键「表演一下」的史诗动画，对方屏幕上也能看到（播在他那只桌宠身上）</li>
+        <li><b>新增</b>：你这边提醒响了，对方那只头顶会冒「🔔 有提醒」（不含提醒内容）</li>
+        <li><b>修复</b>：「允许摸头 / 跟我说话」开关以前没有真正生效</li>
+      </ul>
+    </details>
+    <details>
+      <summary>桌宠 0.21.3 · 2026-11-07</summary>
+      <ul>
+        <li><b>修复</b>：两人同时开机时，两边都不播入场动画（传送门/推门/边缘走进来）</li>
+        <li><b>修复</b>：新人进多人房会刷一串「某某加入了房间」，现在只显示「你加入了房间」</li>
+        <li><b>新增</b>：刚进房时，房里先到的那只会朝你挥一下手</li>
+      </ul>
+    </details>
+    <details>
+      <summary>桌宠 0.21.2 · 2026-11-07</summary>
+      <ul>
+        <li><b>新增</b>：自己发的话也会从自己桌宠头顶冒气泡，同时进右侧聊天记录</li>
+        <li><b>修复</b>：面板里刚发出的消息要等几秒才出现</li>
+      </ul>
+    </details>
+    <details>
+      <summary>桌宠 0.21.1 · 2026-11-07</summary>
+      <ul>
+        <li><b>修复</b>：右键「表演一下」播到一半会中断——鼠标停在桌宠身上触发的表情把动画取消了</li>
+      </ul>
+    </details>
+    <details>
+      <summary>桌宠 0.21.0 · 2026-11-07</summary>
+      <ul>
+        <li><b>新增</b>：独立的「好友与联机」面板——左边成员、右边聊天，<code>Ctrl + Alt + M</code> 一步打开</li>
+        <li><b>新增</b>：互动页签集中了击掌 / 跳舞 / 传球 / 摸一下和六级恶作剧，每项都写明需要什么授权</li>
+        <li><b>新增</b>：聊天有历史，能看到谁进来、谁离开</li>
+        <li><b>变更</b>：联机设置从主设置页搬到面板里；右键菜单的联机子菜单收成一项</li>
+      </ul>
+    </details>
+    <details>
+      <summary>桌宠 0.20.0 · 2026-11-06</summary>
+      <ul>
+        <li><b>新增</b>：击掌 / 传球改成「替身接触」——两只真的走到一起，中间炸一圈星芒（设置里可关）</li>
+        <li><b>新增</b>：设置页「网络进阶」——可填自定义信令中继和 TURN 服务器，双方网络都很严格时靠它连通</li>
+        <li><b>优化</b>：从屏幕边缘入场改成只从左右两侧走进来，不再「从任务栏冒出来」</li>
+        <li><b>修复</b>：自动更新替换失败也会显示成功；等待退出可能卡死；TURN 配置填了不生效</li>
+      </ul>
+    </details>
+    <details>
+      <summary>桌宠 0.19.0 · 2026-11-06</summary>
+      <ul>
+        <li><b>新增</b>：恶作剧三级——巨人踩踏 / 横穿屏幕 / 假光标 / 探头；晃窗口和抢鼠标要对方单独授权</li>
+        <li><b>新增</b>：<code>Ctrl + Alt + Shift + X</code> 紧急停止，终止效果并断开 30 分钟</li>
+        <li><b>新增</b>：自动更新——每小时查 GitHub，只下载程序文件（几百 KB），签名校验，可回滚</li>
+      </ul>
+    </details>
+    <details>
+      <summary>桌宠 0.18.0 · 2026-11-06</summary>
+      <ul>
+        <li><b>新增</b>：互联网好友房——两台电脑进同一个房间就能互相看见，三种入场动画（传送门 / 推门 / 从屏幕边缘走进来）</li>
+        <li><b>新增</b>：<code>Ctrl + Alt + M</code> 聊天窗，文字和 12 个表情会冒在对方那只桌宠的头顶</li>
+        <li><b>新增</b>：设置页第四个分页「联机」；<code>Ctrl + Alt + O</code> 让客人回避（共享屏幕前按一下）</li>
+        <li><b>说明</b>：走公共中继 + P2P，不经过我们的服务器；对方网络太严格时可能连不上，这是 P2P 的限制</li>
+      </ul>
+    </details>
+    <details>
+      <summary>桌宠 0.17.0 · 2026-11-06</summary>
+      <ul>
+        <li><b>新增</b>：饮食详情页底部画出最近 30 次体重折线</li>
+      </ul>
+    </details>
+    <details>
       <summary>桌宠 0.16.0 · 2026-11-05</summary>
       <ul>
         <li><b>新增</b>：攀登雪山、守卫城堡、湖边垂钓、星际漂流，4 个 7~8 秒的史诗表演</li>
@@ -691,6 +761,27 @@
     <div class="note">
       <b>上架前想清楚。</b>「自动替人答题」这类用途在商店审核里风险很高，很可能被拒；公开传播也会把「协助作弊」的争议放大。
       小范围用，或者把源码给信任的人看，比上架稳妥。
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>桌宠怎么发给朋友</h2>
+    <p>桌宠（Electron 那个）<b>不能只发 <code>desktop-pet</code> 一个文件夹</b>：它用相对路径读同级的
+      <code>quiz-copilot/content</code>，运行时又在 <code>node_modules/electron</code> 里（约 380 MB）。
+      所以打一个整包：</p>
+    <pre><code>cd desktop-pet
+node tools/pack-dist.js</code></pre>
+    <p>产物是 <code>dist/quizcopilot-pet-&lt;版本&gt;-win-x64.zip</code>，约 156 MB。里面已经摆好三样东西：</p>
+    <ul>
+      <li><code>desktop-pet/</code> —— 双击 <code>launch.vbs</code> 启动</li>
+      <li><code>quiz-copilot/</code> —— 桌宠的贴图与台词从这里读</li>
+      <li><code>开始使用.txt</code> —— 给朋友看的一页说明（启动、邀请码、快捷键、数据位置）</li>
+    </ul>
+    <p>对方解压到任意目录就能跑，<b>不用装 Node，不用 npm install</b>。
+      别放 <code>C:\Program Files</code>，那里没有写权限，自动更新会装不上。</p>
+    <div class="note">
+      <b>包里有私钥吗？</b>没有。<code>tools/</code> 整个目录都被排除了，发布签名私钥不会跟着发出去。
+      之后有新版本也不用重发整包——自动更新只下载几百 KB 的程序文件。
     </div>
   </div>
 

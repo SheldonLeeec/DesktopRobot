@@ -32,6 +32,7 @@
     console.error('[pet] 挂载失败：Q.mascot.mount() 返回空');
     return;
   }
+  let ghostTimer = 0;   // 替身接触期间隐藏本体的兜底计时器
 
   // 扩展样式里是 right/bottom 定位，这里改成坐标定位。
   // 气泡左右两侧现在都放得下，翻边交给扩展原本的 [data-bubble] 规则
@@ -139,7 +140,15 @@
           return;
         }
         if (cmd.type === 'perform') {
-          if (!Q.motion.perform(cmd.id)) Q.mascot.say('等我忙完，再给你表演。',2400,false);
+          const played = Q.motion.perform(cmd.id);
+          if (!played) Q.mascot.say('等我忙完，再给你表演。',2400,false);
+          // 用户主动点的表演才上行；origin=remote 是别人触发的，回传会形成镜像环
+          if (played && cmd.origin !== 'remote' && Q.peer) {
+            // 「随便来一个」没带 id，实际播了什么要看节点上记的 performance
+            const el = Q.mascot.getEl && Q.mascot.getEl();
+            const id = cmd.id || (el && el.dataset.performance);
+            if (id) Q.peer.command({ action: 'act', id: id });
+          }
           return;
         }
         if (cmd.type === 'solve') {
@@ -188,8 +197,26 @@
           if (Q.wardrobePanel && Q.wardrobePanel.isOpen && Q.wardrobePanel.isOpen()) Q.wardrobePanel.close();
           return;
         }
+        if (cmd.type === 'ghost') {
+          /* 访客层要在覆盖层里放「我的替身」做击掌，本体得先让位。
+             万一对面崩了没发恢复命令，ms 到点自动回来。 */
+          clearTimeout(ghostTimer);
+          el.style.opacity = cmd.on ? '0' : '';
+          el.style.pointerEvents = cmd.on ? 'none' : '';
+          if (cmd.on) {
+            ghostTimer = setTimeout(function () {
+              el.style.opacity = '';
+              el.style.pointerEvents = '';
+            }, Number(cmd.ms) || 3600);
+          }
+          return;
+        }
         if (cmd.type === 'wardrobe') {
           if (Q.wardrobePanel) Q.wardrobePanel.open();
+          return;
+        }
+        if (cmd.type === 'peer') {
+          if (Q.peer) Q.peer.command(cmd);
           return;
         }
         if (cmd.type !== 'pomo') return;

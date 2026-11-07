@@ -61,6 +61,26 @@ contextBridge.exposeInMainWorld('petAPI', {
   noteDragStart: () => ipcRenderer.send('note:dragStart'),
   noteDragEnd: () => ipcRenderer.send('note:dragEnd'),
 
+  // 联机
+  peerCommand: (action, arg) => ipcRenderer.invoke('peer:command', action, arg),
+  /* 自己发出去的话在本机桌宠头顶冒一次泡（对面由对方那边负责） */
+  sayLocal: (text, ms) => ipcRenderer.invoke('peer:say-local', { text: text, ms: ms }),
+  sendPeerFrame: (snap) => ipcRenderer.send('peer:frame', snap),
+  sendPeerLog: (line) => ipcRenderer.send('peer:log', line),
+  onPeerData: (cb) => ipcRenderer.on('peer:data', (_e, d) => cb(d)),
+  onPeerCmd: (cb) => ipcRenderer.on('peer:cmd', (_e, c) => cb(c)),
+  onAnchor: (cb) => ipcRenderer.on('pet:anchor', (_e, a) => cb(a)),
+  openPeerPanel: () => ipcRenderer.invoke('peer-panel:open'),
+  closePeerPanel: () => ipcRenderer.send('peer-panel:close'),
+
+  // 更新
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  updateCheck: (force) => ipcRenderer.invoke('update:check', !!force),
+  updateInstall: () => ipcRenderer.invoke('update:install'),
+  updateApply: () => ipcRenderer.invoke('update:apply'),
+  updateRollback: () => ipcRenderer.invoke('update:rollback'),
+  onUpdate: (cb) => ipcRenderer.on('update:state', (_e, s) => cb(s)),
+
   // 聊天 / 设置
   chatSend: (messages) => ipcRenderer.invoke('chat:send', messages),
   focusWindow: () => ipcRenderer.send('pet:focus'),

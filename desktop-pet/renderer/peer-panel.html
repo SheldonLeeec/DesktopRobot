@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>好友与联机</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    font: 13px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    color: #e8ecf4; user-select: none;
+  }
+  * { box-sizing: border-box; }
+  /* .log / .composer 自己写了 display:flex，会盖掉 hidden 属性的 display:none */
+  [hidden] { display: none !important; }
+  .app {
+    height: 100%; display: flex; flex-direction: column;
+    background: rgba(20, 24, 33, .98);
+    border: 1px solid rgba(255, 255, 255, .09);
+    border-radius: 14px;
+    box-shadow: 0 22px 60px rgba(0, 0, 0, .55);
+    overflow: hidden;
+  }
+
+  /* ---------------- 顶栏 ---------------- */
+  .hd {
+    height: 46px; flex: 0 0 46px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 8px 0 16px;
+    border-bottom: 1px solid rgba(255, 255, 255, .07);
+    -webkit-app-region: drag;
+  }
+  .hd .ttl { font-size: 13.5px; font-weight: 600; letter-spacing: .2px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 22px; padding: 0 9px; border-radius: 999px;
+    background: rgba(255, 255, 255, .06);
+    font-size: 11.5px; color: #9aa4b6;
+  }
+  .pill i {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: #6b7383; box-shadow: 0 0 0 3px rgba(255, 255, 255, .04);
+  }
+  .pill.on i { background: #56d68b; box-shadow: 0 0 0 3px rgba(86, 214, 139, .16); }
+  .pill.on { color: #b9e7cc; background: rgba(86, 214, 139, .10); }
+  .grow { flex: 1; }
+  .icon {
+    -webkit-app-region: no-drag;
+    width: 30px; height: 30px; border-radius: 8px; border: 0;
+    background: transparent; color: #939daf; font-size: 15px; cursor: pointer;
+  }
+  .icon:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+
+  /* ---------------- 主体 ---------------- */
+  .main { flex: 1; display: flex; min-height: 0; }
+
+  .side {
+    width: 168px; flex: 0 0 168px;
+    border-right: 1px solid rgba(255, 255, 255, .07);
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(255, 255, 255, .015);
+  }
+  .side-hd {
+    padding: 12px 14px 6px; font-size: 11px; color: #7d8798;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .side-hd b { color: #b9c2d2; font-weight: 600; }
+  .members { flex: 1; overflow: auto; padding: 2px 8px 8px; }
+  .mrow {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 8px; border-radius: 8px;
+  }
+  .mrow:hover { background: rgba(255, 255, 255, .05); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: #6b7383; }
+  .dot.on { background: #56d68b; }
+  .dot.away { background: #e0b45c; }
+  .dot.lost { background: #e08a8a; }
+  .mbody { min-width: 0; flex: 1; }
+  .mname {
+    font-size: 12.5px; color: #dfe5ef;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .msub { font-size: 10.5px; color: #748092; }
+  .me { color: #8fb0ff; }
+  .side-ft { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+
+  .btn {
+    border: 1px solid rgba(255, 255, 255, .12);
+    background: rgba(255, 255, 255, .055);
+    color: #dfe5ef; border-radius: 9px; height: 32px;
+    font-size: 12.5px; cursor: pointer; padding: 0 12px;
+  }
+  .btn:hover { background: rgba(255, 255, 255, .10); }
+  .btn.primary {
+    border: 0; color: #fff;
+    background: linear-gradient(180deg, #5b8dff, #3f6fe0);
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.ghost { background: transparent; border-color: rgba(255, 255, 255, .08); color: #9aa4b6; }
+  .btn.ghost:hover { color: #e0e6f0; border-color: rgba(255, 255, 255, .18); }
+  .btn.wide { width: 100%; }
+  .btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+  .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .tabs {
+    display: flex; gap: 2px; padding: 8px 10px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, .07);
+  }
+  .tabs button {
+    border: 0; background: transparent; color: #8b95a7;
+    height: 30px; padding: 0 12px; border-radius: 8px 8px 0 0;
+    font-size: 12.5px; cursor: pointer; position: relative;
+  }
+  .tabs button:hover { color: #dfe5ef; }
+  .tabs button.on { color: #fff; background: rgba(255, 255, 255, .05); }
+  .tabs button.on::after {
+    content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px;
+    height: 2px; border-radius: 2px; background: #5b8dff;
+  }
+
+  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .body[hidden] { display: none; }
+
+  /* ---------------- 聊天 ---------------- */
+  .log { flex: 1; overflow: auto; padding: 12px 14px 6px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+  .msg { max-width: 84%; display: flex; flex-direction: column; gap: 2px; }
+  .msg .who { font-size: 10.5px; color: #7f8a9c; padding: 0 2px; }
+  .bubble {
+    padding: 7px 10px; border-radius: 10px;
+    background: rgba(255, 255, 255, .07);
+    font-size: 12.5px; line-height: 1.5; word-break: break-word;
+    user-select: text;
+  }
+  .msg.self { align-self: flex-end; align-items: flex-end; }
+  .msg.self .bubble { background: linear-gradient(180deg, #4a7bf0, #3c66cf); color: #fff; }
+  .msg.sys { align-self: center; max-width: 90%; }
+  .msg.sys .bubble { background: transparent; color: #748092; font-size: 11px; padding: 2px 0; }
+  .msg.emoji .bubble { font-size: 26px; line-height: 1.2; padding: 4px 8px; background: transparent; }
+
+  .composer { border-top: 1px solid rgba(255, 255, 255, .07); padding: 8px 12px 12px; }
+  .emoji { display: flex; gap: 3px; margin-bottom: 7px; }
+  .emoji button {
+    flex: 1; height: 26px; border-radius: 7px; cursor: pointer;
+    background: transparent; border: 1px solid transparent; font-size: 15px; line-height: 1; padding: 0;
+  }
+  .emoji button:hover { background: rgba(255, 255, 255, .09); border-color: rgba(255, 255, 255, .08); }
+  .inputrow { display: flex; gap: 8px; }
+  .inputrow input {
+    flex: 1; min-width: 0; height: 34px;
+    background: rgba(255, 255, 255, .055);
+    border: 1px solid rgba(255, 255, 255, .10);
+    border-radius: 9px; padding: 0 11px; color: #eef2f8; font-size: 12.5px; outline: none;
+    -webkit-user-select: text; user-select: text;
+  }
+  .inputrow input:focus { border-color: rgba(110, 160, 255, .6); }
+  .inputrow input::placeholder { color: #6d7789; }
+
+  /* ---------------- 引导 ---------------- */
+  .onboard { flex: 1; overflow: auto; padding: 22px 20px; }
+  .onboard h2 { margin: 6px 0 6px; font-size: 17px; font-weight: 600; }
+  .onboard p { margin: 0 0 18px; color: #8b95a7; font-size: 12.5px; line-height: 1.6; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 11.5px; color: #8b95a7; margin-bottom: 5px; }
+  .field input {
+    width: 100%; height: 34px; border-radius: 9px;
+    background: rgba(255, 255, 255, .055);
+    border: 1px solid rgba(255, 255, 255, .10);
+    color: #eef2f8; padding: 0 11px; font-size: 12.5px; outline: none;
+    -webkit-user-select: text; user-select: text;
+  }
+  .field input:focus { border-color: rgba(110, 160, 255, .6); }
+  .or { display: flex; align-items: center; gap: 10px; color: #626d80; font-size: 11px; margin: 16px 0; }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: rgba(255, 255, 255, .08); }
+  .tip { font-size: 11px; color: #6f7a8c; line-height: 1.6; }
+
+  /* ---------------- 互动 ---------------- */
+  .play { flex: 1; overflow: auto; padding: 14px; }
+  .grp-t { font-size: 11px; color: #7d8798; margin: 4px 2px 8px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+  .card {
+    display: flex; gap: 9px; align-items: flex-start;
+    padding: 10px 11px; border-radius: 10px; cursor: pointer;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .07);
+    text-align: left;
+  }
+  .card:hover { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .14); }
+  .card[disabled] { opacity: .45; cursor: not-allowed; }
+  .card .ico { font-size: 19px; line-height: 1.2; }
+  .card b { display: block; font-size: 12.5px; font-weight: 600; color: #e2e8f2; }
+  .card span { display: block; font-size: 10.5px; color: #7b8698; margin-top: 1px; }
+
+  /* ---------------- 设置 ---------------- */
+  .set { flex: 1; overflow: auto; padding: 14px 16px 18px; }
+  .sec { margin-bottom: 18px; }
+  .sec-t { font-size: 11px; color: #7d8798; margin-bottom: 8px; }
+  .row2 { display: flex; gap: 10px; }
+  .row2 > * { flex: 1; min-width: 0; }
+  .set label { display: block; font-size: 11.5px; color: #8b95a7; margin-bottom: 5px; }
+  .set input[type=text], .set select, .set textarea {
+    width: 100%; background: rgba(255, 255, 255, .055);
+    border: 1px solid rgba(255, 255, 255, .10);
+    border-radius: 8px; color: #e8ecf4; font-size: 12.5px;
+    padding: 7px 9px; outline: none; font-family: inherit;
+    -webkit-user-select: text; user-select: text;
+  }
+  .set textarea { resize: vertical; min-height: 46px; line-height: 1.5; }
+  .set select option { background: #1b2233; }
+  .swrow {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, .05);
+  }
+  .swrow:last-child { border-bottom: 0; }
+  .swtxt { flex: 1; min-width: 0; }
+  .swtxt b { display: block; font-size: 12.5px; font-weight: 500; color: #dfe5ef; }
+  .swtxt span { display: block; font-size: 10.5px; color: #758092; margin-top: 1px; }
+  .sw {
+    width: 38px; height: 21px; border-radius: 999px; border: 0; cursor: pointer;
+    background: rgba(255, 255, 255, .14); position: relative; flex: 0 0 38px;
+    transition: background .16s;
+  }
+  .sw::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px;
+    border-radius: 50%; background: #fff; transition: transform .16s;
+  }
+  .sw.on { background: #3f6fe0; }
+  .sw.on::after { transform: translateX(17px); }
+  .savebar {
+    flex: 0 0 auto; padding: 10px 16px;
+    border-top: 1px solid rgba(255, 255, 255, .07);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .savebar .msg { flex: 1; font-size: 11.5px; color: #6f7a8c; min-height: 16px; }
+  .savebar .msg.ok { color: #6fd39a; }
+  .savebar .msg.bad { color: #e08a8a; }
+
+  /* ---------------- 弹窗 ---------------- */
+  .modal {
+    position: absolute; inset: 0; background: rgba(8, 10, 14, .62);
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .modal[hidden] { display: none; }
+  .sheet {
+    width: 100%; background: #1b2130;
+    border: 1px solid rgba(255, 255, 255, .10);
+    border-radius: 12px; padding: 16px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, .5);
+  }
+  .sheet h3 { margin: 0 0 6px; font-size: 14px; }
+  .sheet p { margin: 0 0 10px; font-size: 11.5px; color: #8b95a7; }
+  .sheet textarea {
+    width: 100%; height: 62px; resize: none;
+    background: rgba(255, 255, 255, .05);
+    border: 1px solid rgba(255, 255, 255, .12);
+    border-radius: 8px; color: #cfe0ff; padding: 8px; font-size: 11.5px;
+    font-family: ui-monospace, Consolas, monospace; outline: none;
+    -webkit-user-select: text; user-select: text;
+  }
+  .sheet .row { display: flex; gap: 8px; margin-top: 12px; }
+  .sheet .row .btn { flex: 1; }
+
+  /* 滚动条 */
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .12); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .2); }
+
+  .app{background:radial-gradient(ellipse at 90% 0,#34426655,transparent 50%),#121a2a;}
+  .hd{background:linear-gradient(110deg,#283759,#1b253d);border-bottom:1px solid #a9bfff25;}
+  .ttl{letter-spacing:.5px;color:#edf3ff;}
+  .side{background:#111a2b99;}
+  .tabs{gap:6px;padding:10px 14px;background:#15203766;}
+  .tabs button{border-radius:10px;transition:background .18s,color .18s;}
+  .tabs button.on{background:linear-gradient(120deg,#4268bc,#6857aa);color:#fff;box-shadow:0 3px 12px #080e2433;}
+  .play-intro{padding:16px;margin-bottom:18px;border:1px solid #acbdff26;border-radius:14px;background:linear-gradient(120deg,#546da22b,#8264a31c);}
+  .play-intro b{font-size:17px;color:#ecf2ff;}.play-intro p{font-size:12px;color:#b6c5df;line-height:1.7;margin:7px 0 0;}
+  .card{border-radius:14px;min-height:86px;background:linear-gradient(140deg,#34466a44,#22304b55);border:1px solid #adc7ff24;transition:transform .18s,border-color .18s,background .18s;}
+  .card:not(:disabled):hover{transform:translateY(-2px);border-color:#a6bbff88;background:#45609244;}
+  .card .ico{background:#9db7ff12;border-radius:12px;padding:8px;}
+  .card[data-level="2"],.card[data-level="3"]{border-color:#dca67544;background:#80502a18;}
+  .card:disabled{opacity:.4;cursor:not-allowed;}
+  .grp-t{color:#c5d2ec;letter-spacing:.3px;}
+  .sec{border:1px solid #9bb4e322;border-radius:12px;padding:14px;background:#1f2d4522;}
+  .btn.primary{background:linear-gradient(120deg,#4779df,#7564d6);box-shadow:0 4px 12px #172c6733;}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #b9ceff;outline-offset:3px;}
+  @media(prefers-reduced-motion:reduce){.card,.tabs button{transition:none}.card:not(:disabled):hover{transform:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hd">
+    <div class="ttl">好友与联机</div>
+    <div class="pill" id="pill"><i></i><span id="pillText">未连接</span></div>
+    <div class="grow"></div>
+    <button class="icon" id="btnClose" title="关闭（Esc）">×</button>
+  </header>
+
+  <div class="main">
+    <aside class="side">
+      <div class="side-hd">成员 <b id="memberCount">0</b></div>
+      <div class="members" id="members"></div>
+      <div class="side-ft">
+        <button class="btn primary wide" id="btnInvite">邀请朋友</button>
+        <button class="btn ghost wide" id="btnLeave">离开房间</button>
+      </div>
+    </aside>
+
+    <section class="pane">
+      <nav class="tabs">
+        <button data-tab="chat" class="on">聊天</button>
+        <button data-tab="play">互动</button>
+        <button data-tab="set">设置</button>
+      </nav>
+
+      <!-- 聊天 -->
+      <div class="body" id="tab-chat">
+        <div class="onboard" id="onboard">
+          <h2>和朋友一起养</h2>
+          <p>同一个房间的桌宠会走到你的桌面上，可以聊天、摸头、击掌。<br>加入同一房间后才能互相看见；关闭此面板不会退出房间。</p>
+          <div class="field">
+            <label>你的昵称</label>
+            <input id="obNick" maxlength="24" placeholder="朋友看到的名字" autocomplete="off">
+          </div>
+          <button class="btn primary wide" id="obCreate">创建房间</button>
+          <div class="or">或者加入朋友的房间</div>
+          <div class="field">
+            <input id="obCode" placeholder="粘贴邀请码 QC2.…" spellcheck="false">
+          </div>
+          <button class="btn wide" id="obJoin">加入</button>
+          <p class="tip" style="margin-top:14px">房间码就是钥匙，别贴在公开群里。</p>
+        </div>
+
+        <div class="log" id="log" hidden></div>
+        <div class="composer" id="composer" hidden>
+          <div class="emoji" id="emoji"></div>
+          <div class="inputrow">
+            <input id="text" maxlength="60" placeholder="说点什么…（回车发送）" autocomplete="off">
+            <button class="btn primary" id="btnSend" style="height:34px">发送</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 互动 -->
+      <div class="body" id="tab-play" hidden>
+        <div class="play"><div class="play-intro"><b>给朋友一个小惊喜</b><p>选择下面的动作发送到房间。系统级效果需要对方单独授权。</p></div>
+          <div class="grp-t">一起玩 · 对方屏幕上也会发生</div>
+          <div class="grid">
+            <button class="card" data-act="duo_highfive"><span class="ico">🤝</span><span><b>击掌</b><span>两只走到一起，炸一圈星</span></span></button>
+            <button class="card" data-act="duo_dance"><span class="ico">💃</span><span><b>一起跳舞</b><span>各跳各的，但节拍一致</span></span></button>
+            <button class="card" data-act="duo_passball"><span class="ico">🏀</span><span><b>传球</b><span>球从你这边飞过去</span></span></button>
+            <button class="card" data-act="duo_gift"><span class="ico">🎁</span><span><b>惊喜礼物</b><span>朋友身边出现礼盒与星光</span></span></button><button class="card" data-act="duo_constellation"><span class="ico">🌌</span><span><b>星光祝福</b><span>星环展开，送朋友一片星光</span></span></button><button class="card" data-act="pat"><span class="ico">👋</span><span><b>摸一下</b><span>它会点头回应</span></span></button>
+          </div>
+
+          <div class="grp-t">恶作剧 · 默认只允许纯视觉</div>
+          <div class="grid">
+            <button class="card" data-prank="giant" data-level="1"><span class="ico">🦶</span><span><b>巨人踩踏</b><span>放大三倍，踩出尘土</span></span></button>
+            <button class="card" data-prank="runby" data-level="1"><span class="ico">💨</span><span><b>横穿屏幕</b><span>从一边冲到另一边</span></span></button>
+            <button class="card" data-prank="cursor" data-level="1"><span class="ico">🖱️</span><span><b>假光标</b><span>演一个不听话的鼠标</span></span></button>
+            <button class="card" data-prank="peek" data-level="1"><span class="ico">👀</span><span><b>探头</b><span>从屏幕边缘探出来</span></span></button>
+            <button class="card" data-prank="shake" data-level="2" id="prankShake"><span class="ico">🪟</span><span><b>晃他窗口</b><span>需要对方授权第 2 级</span></span></button>
+            <button class="card" data-prank="steal" data-level="3" id="prankSteal"><span class="ico">🎯</span><span><b>抢鼠标</b><span>需要对方授权第 3 级</span></span></button>
+          </div>
+          <p class="tip">对方按 <b>Ctrl+Alt+Shift+X</b> 可以立刻喊停，并断开 30 分钟。</p>
+        </div>
+      </div>
+
+      <!-- 设置 -->
+      <div class="body" id="tab-set" hidden>
+        <div class="set">
+          <div class="sec">
+            <div class="sec-t">房间</div>
+            <div class="row2">
+              <div>
+                <label>昵称</label>
+                <input type="text" id="sNick" maxlength="24" placeholder="朋友看到的名字">
+              </div>
+              <div>
+                <label>人数上限</label>
+                <select id="sMax">
+                  <option value="2">2 人</option>
+                  <option value="4">4 人</option>
+                  <option value="6">6 人</option>
+                  <option value="8">8 人</option>
+                </select>
+              </div>
+            </div>
+            <label style="margin-top:10px">当前邀请码</label>
+            <textarea id="sInvite" readonly style="height:52px"></textarea>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <button class="btn" id="sCopy" style="flex:1">复制邀请码</button>
+              <button class="btn ghost" id="sLeave" style="flex:1">离开房间</button>
+            </div>
+          </div>
+
+          <div class="sec">
+            <div class="sec-t">显示与互动</div>
+            <div class="swrow">
+              <div class="swtxt"><b>显示昵称牌</b><span>在对方桌宠脚下显示名字</span></div>
+              <button class="sw on" id="swShowName" role="switch"></button>
+            </div>
+            <div class="swrow">
+              <div class="swtxt"><b>入场动画</b><span>传送门 / 推门 / 从屏幕边缘走进来</span></div>
+              <select id="sEntrance" style="width:110px;flex:0 0 110px">
+                <option value="random">随机</option>
+                <option value="portal">传送门</option>
+                <option value="door">推门</option>
+                <option value="edge">边缘走入</option><option value="comet">彗星降落 · 带着星光到来</option><option value="beam">光束传送 · 扫描后现身</option><option value="bloom">花瓣召唤 · 花雨中出现</option>
+              </select>
+            </div>
+            <div class="swrow">
+              <div class="swtxt"><b>到场打招呼</b><span>别人进来时，本地桌宠回应一下</span></div>
+              <button class="sw on" id="swGreet" role="switch"></button>
+            </div>
+            <div class="swrow">
+              <div class="swtxt"><b>击掌时藏起我的桌宠</b><span>藏起来才能放替身，两只真的碰到一起</span></div>
+              <button class="sw on" id="swContact" role="switch"></button>
+            </div>
+            <div class="swrow">
+              <div class="swtxt"><b>允许摸头 / 跟我说话</b><span>关掉之后，别人的动作和消息一律不播</span></div>
+              <button class="sw on" id="swPat" role="switch"></button>
+            </div>
+            <div class="swrow">
+              <div class="swtxt"><b>提醒响时告诉朋友</b><span>对方只会看到一个铃铛，看不到提醒写了什么</span></div>
+              <button class="sw on" id="swNotice" role="switch"></button>
+            </div>
+            <div class="swrow">
+              <div class="swtxt"><b>客人不进截图</b><span>录屏和共享屏幕时看不到别人家的桌宠</span></div>
+              <button class="sw on" id="swNoCap" role="switch"></button>
+            </div>
+            <div class="swrow">
+              <div class="swtxt"><b>前台全屏时回避</b><span>OBS / PPT / 会议在前台时先藏起来</span></div>
+              <button class="sw on" id="swIdle" role="switch"></button>
+            </div>
+          </div>
+
+          <div class="sec">
+            <div class="sec-t">恶作剧授权（我这边允许别人做到哪一步）</div>
+            <select id="sPrank">
+              <option value="0">0 级：不接收任何恶作剧</option>
+              <option value="1">1 级：只播放动画，不操作窗口和鼠标（推荐）</option>
+              <option value="2">2 级：视觉玩笑 + 晃动我的窗口</option>
+              <option value="3">3 级：上述效果 + 移动我的真实鼠标</option>
+            </select>
+            <p class="tip" style="margin-top:6px">这是别人对你生效的权限，不是你能对别人做什么。高等级包含低等级；超过你允许范围的请求会改成较低等级效果。修改后请点击保存。</p>
+          </div>
+
+          <div class="sec">
+            <div class="sec-t">网络进阶（连不上时才需要改）</div>
+            <label>自定义信令中继</label>
+            <textarea id="sRelay" placeholder="wss://relay.example.com（每行一个，留空用内置）"></textarea>
+            <label style="margin-top:8px">TURN 服务器</label>
+            <textarea id="sTurn" placeholder="turn:turn.example.com:3478|用户名|密码"></textarea>
+          </div>
+
+          <div class="sec">
+            <div class="sec-t">自动更新</div>
+            <div class="row2">
+              <div>
+                <label>更新方式</label>
+                <select id="sUpdMode">
+                  <option value="notify">只提示</option>
+                  <option value="auto">自动下载，退出时安装</option>
+                  <option value="off">关闭</option>
+                </select>
+              </div>
+              <div>
+                <label>检查频率</label>
+                <select id="sUpdEvery">
+                  <option value="15">15 分钟</option>
+                  <option value="60">1 小时</option>
+                  <option value="180">3 小时</option>
+                  <option value="1440">每天</option>
+                  <option value="0">不自动检查</option>
+                </select>
+              </div>
+            </div>
+            <p class="tip" id="updStatus" style="margin:8px 0">当前版本 —</p>
+            <div style="display:flex;gap:8px">
+              <button class="btn" id="updCheck" style="flex:1">立即检查</button>
+              <button class="btn" id="updInstall" style="flex:1">下载并安装</button>
+              <button class="btn ghost" id="updRollback" style="flex:1">回滚</button>
+            </div>
+          </div>
+        </div>
+        <div class="savebar">
+          <span class="msg" id="saveMsg"></span>
+          <button class="btn primary" id="btnSave">保存</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal" id="modal" hidden>
+    <div class="sheet">
+      <h3 id="mTitle">邀请朋友</h3>
+      <p id="mText">把这个邀请码发给他，粘进「加入房间」就行。</p>
+      <textarea id="mCode" readonly></textarea>
+      <div class="row">
+        <button class="btn" id="mCopy">复制</button>
+        <button class="btn primary" id="mOk">知道了</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="./peer-panel.js"></script>
+</body>
+</html>

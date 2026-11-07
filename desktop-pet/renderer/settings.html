@@ -62,15 +62,16 @@
   .body > section { display: flex; flex-direction: column; gap: 12px; }
   .body > section[hidden] { display: none; }
   label { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: #9aa3b4; }
-  input, select {
+  input, select, textarea {
     background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
     border-radius: 8px; padding: 8px 10px; color: #e8eaef;
     font-family: inherit; font-size: 12.5px; outline: none;
     -webkit-user-select: text; user-select: text;
   }
+  textarea { resize: vertical; min-height: 52px; line-height: 1.5; }
   select { padding: 7px 8px; cursor: pointer; }
   select option { background: #1b2233; color: #e8eaef; }
-  input:focus, select:focus { border-color: rgba(110,160,255,.55); }
+  input:focus, select:focus, textarea:focus { border-color: rgba(110,160,255,.55); }
   .row { display: flex; gap: 10px; }
   .row label { flex: 1 1 0; }
   .tip { font-size: 11px; color: #6f7787; line-height: 1.6; }
@@ -374,6 +375,8 @@
         </div>
       </div>
       </section>
+
+
     </div>
 
     <div class="foot">

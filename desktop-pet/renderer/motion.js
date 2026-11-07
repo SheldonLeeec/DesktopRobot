@@ -242,8 +242,25 @@
   }
 
   function watch(node, a) {
-    const observer = new MutationObserver(() => {
-      if (blocked(node) || (node.dataset.mood && !node.dataset.moodOut)) cancel(node);
+    /* 只对「真正影响播放」的属性做反应。
+       之前是任何属性变化都重新算一遍 blocked + mood：
+       focus-client 每 500ms 重写一次 data-focus（值没变也会触发观察器），
+       只要此时桌宠带着心情（比如光标停在它身上触发的 look），
+       就会被这次无关写入顺带取消 —— 史诗演到一半断掉就是这么来的。 */
+    const HARD = ['data-state', 'data-dragging', 'data-travel', 'data-form', 'data-pull', 'data-walk', 'data-focus'];
+    const observer = new MutationObserver((records) => {
+      const names = records.map((r) => r.attributeName);
+
+      /* 心情：表演期间一律不理（右键选完菜单，光标还在桌宠身上，
+         1 秒后就会触发 look，一次 9 秒的表演不该被这个打断） */
+      if (names.indexOf('data-mood') >= 0 &&
+          node.dataset.mood && !node.dataset.moodOut && !node.dataset.performance) {
+        cancel(node);
+        return;
+      }
+
+      /* 状态类：拖拽、答题中、走开、番茄钟专注 —— 这些才该让表演让位 */
+      if (names.some((n) => HARD.indexOf(n) >= 0) && blocked(node)) cancel(node);
     });
     observer.observe(node, { attributes: true, attributeFilter: ['data-state','data-dragging','data-travel','data-form','data-pull','data-walk','data-focus','data-mood'] });
     active.set(node, { observer, stage: false, timer: setTimeout(() => cancel(node), a.ms + 330) });

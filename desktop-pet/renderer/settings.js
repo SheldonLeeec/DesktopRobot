@@ -130,6 +130,8 @@
     $('visionBaseUrl').value = cfg.visionBaseUrl || '';
     $('visionApiKey').value = cfg.visionApiKey || '';
 
+    /* 联机 */
+
     // 启动时如果这个键被别的软件占了，主进程会留空；别显示成「已生效」
     if ('hotkeyActive' in cfg && cfg.answerHotkey && !cfg.hotkeyActive) {
       msg('这个快捷键可能被别的软件占用了，换一个再保存');
@@ -195,7 +197,10 @@
     msg('正在保存…');
     try {
       const r = await api.saveConfig(cfg);
-      if (!r || !r.ok) { msg('保存失败，检查文件权限'); return; }
+      if (!r || !r.ok) {
+        msg('保存失败，检查文件权限');
+        return;
+      }
 
       // 快捷键被别的软件占了：保留原来的键，并说清楚，不假装保存成功
       if (r.hotkey && r.hotkey.ok === false) {
@@ -267,6 +272,7 @@
 
   $('swHide').addEventListener('click', () => setSw($('swHide'), !swOn($('swHide'))));
   $('swShot').addEventListener('click', () => setSw($('swShot'), !swOn($('swShot'))));
+
 
   ['swDWater', 'swDFruit', 'swDVeg', 'swDProtein', 'swDLog'].forEach((id) => {
     const el = $(id);

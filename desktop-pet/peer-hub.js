@@ -1,0 +1,379 @@
+/* ============================================================
+ * 联机 · 窗口与快照（主进程）
+ * ------------------------------------------------------------
+ * 只做三件事：
+ *   1. 把全屏透明访客层摆到桌宠所在那块屏
+ *   2. 把渲染层推来的成员快照按 50ms 合并后转给访客层
+ *   3. 在合适的时候显示/隐藏它（不销毁，避免反复建窗）
+ *
+ * 协议、网络、系统调用都不在这里。
+ * ============================================================ */
+'use strict';
+
+const { BrowserWindow, screen } = require('electron');
+const path = require('path');
+const { EventEmitter } = require('events');
+const proto = require('./peer-proto');
+
+const FRAME_MS = 50;   // 20Hz 合并，渲染层自己插值
+
+class PeerHub extends EventEmitter {
+  constructor(opts) {
+    super();
+    const o = opts || {};
+    this.getPetWin = o.getPetWin || (() => null);
+    this.petAnchor = o.petAnchor || (() => null);
+    this.getConfig = o.getConfig || (() => ({}));
+    this.preload = o.preload;
+
+    this.overlay = null;
+    this.ready = false;
+    this.pending = null;
+    this.timer = null;
+    this.anchor = null;
+    this.muted = false;
+    this.lastSnap = null;
+    this.relays = { ok: 0, total: 0 };
+    this.roomLabel = '';
+    this.fakeTimer = null;
+  }
+
+  start() {
+    this.touchAnchor(true);
+    this._ensure();
+    if (process.env.PEER_FAKE) this._startFake();
+  }
+
+  /* ---------------- 显示器与锚点 ---------------- */
+
+  _display() {
+    const a = this.petAnchor();
+    const p = a ? { x: Math.round(a.x), y: Math.round(a.y) } : screen.getCursorScreenPoint();
+    return screen.getDisplayNearestPoint(p);
+  }
+
+  /* 脚底中点的归一化坐标。夹边界时用宠物完整尺寸，
+     不能拍脑袋写 0.02 —— 高帽子和盾牌会超出本体。
+     拖拽时 moveWindow 每 8ms 调一次，这里节流到 100ms。 */
+  touchAnchor(force) {
+    const now = Date.now();
+    if (!force && now - (this._anchorAt || 0) < 100) return this.anchor;
+    this._anchorAt = now;
+
+    const a = this.petAnchor();
+    if (!a) return null;
+    const d = screen.getDisplayNearestPoint({ x: Math.round(a.x), y: Math.round(a.y) });
+    const area = d.workArea;
+    const n = proto.normalizeAnchor(a, area);
+    const halfW = area.width > 0 ? (a.w / 2) / area.width : 0.02;
+    const fullH = area.height > 0 ? a.h / area.height : 0.02;
+    this.anchor = {
+      nx: proto.clamp(n.nx, halfW + 0.004, 1 - halfW - 0.004),
+      ny: proto.clamp(n.ny, fullH + 0.004, 1 - 0.004),
+      area: area,
+      display: d
+    };
+    this.emit('anchor', this.anchor);
+    return this.anchor;
+  }
+
+  /* ---------------- 窗口 ---------------- */
+
+  _ensure() {
+    if (this.overlay && !this.overlay.isDestroyed()) return this.overlay;
+    const d = this._display();
+    const b = d.bounds;
+
+    const win = new BrowserWindow({
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      hasShadow: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      focusable: false,          // 永不抢焦点
+      alwaysOnTop: true,
+      show: false,
+      webPreferences: {
+        preload: this.preload,
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false
+      }
+    });
+
+    win.setMenuBarVisibility(false);
+    win.setAlwaysOnTop(true);
+    win.setIgnoreMouseEvents(true, { forward: true });   // 永远不关
+    try { win.setSkipTaskbar(true); } catch (e) {}
+
+    try {
+      if (this.getConfig().peerNoCapture !== false) win.setContentProtection(true);
+    } catch (e) { /* 老系统没有这个能力，忽略 */ }
+
+    win.loadFile(path.join(__dirname, 'renderer', 'peers.html'));
+
+    win.webContents.on('did-finish-load', () => {
+      this.ready = true;
+      if (this.pending && !win.isDestroyed()) {
+        try { win.webContents.send('peer:data', this.pending); } catch (e) {}
+      }
+    });
+
+    win.on('closed', () => {
+      this.overlay = null;
+      this.ready = false;
+    });
+
+    this.overlay = win;
+    return win;
+  }
+
+  _show(payload) {
+    const win = this._ensure();
+    if (this.ready) {
+      try { win.webContents.send('peer:data', payload); } catch (e) {}
+    }
+    if (!win.isVisible()) win.showInactive();
+
+    // Windows 上 setAlwaysOnTop(level) 的 level 无效，层级只能靠 raise 顺序
+    win.setAlwaysOnTop(true);
+    const pw = this.getPetWin();
+    if (pw && !pw.isDestroyed()) pw.moveTop();
+  }
+
+  _hide() {
+    if (this.overlay && !this.overlay.isDestroyed() && this.overlay.isVisible()) {
+      this.overlay.hide();
+    }
+  }
+
+  /* ---------------- 快照 ---------------- */
+
+  /**
+   * 渲染层推来的快照，latest-wins。
+   * 拖拽时主窗可能 8ms 推一次，排队会越积越多，所以只留最新一份。
+   */
+  setSnapshot(snap) {
+    this.lastSnap = snap || null;
+    this.joined = !!(snap && snap.joined);
+    if (snap && Array.isArray(snap.peers)) {
+      this.roomLabel = String(snap.room || this.roomLabel || '');
+      if (snap.relays) this.relays = snap.relays;
+    }
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this._flush();
+    }, FRAME_MS);
+  }
+
+  /* 主进程主动塞一条事件给访客层（恶作剧、系统提示都走这里）。
+     不能直接改 lastSnap —— 那份每 50ms 会被渲染层覆盖。 */
+  pushEvent(ev) {
+    if (!ev) return;
+    if (!this.extra) this.extra = [];
+    this.extra.push(ev);
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this._flush();
+    }, 30);
+  }
+
+  _flush() {
+    const cfg = this.getConfig();
+    const peers = (this.lastSnap && Array.isArray(this.lastSnap.peers)) ? this.lastSnap.peers : [];
+    const fromSnap = (this.lastSnap && Array.isArray(this.lastSnap.events)) ? this.lastSnap.events : [];
+    const extra = this.extra ? this.extra.splice(0, this.extra.length) : [];
+    const events = fromSnap.concat(extra);
+    const d = this._display();
+    const area = d.workArea;
+    const bounds = (this.overlay && !this.overlay.isDestroyed())
+      ? this.overlay.getBounds()
+      : d.bounds;
+
+    const payload = {
+      peers: peers,
+      events: events,
+      /* 面板要的聊天记录；访客层用不到，忽略即可 */
+      chat: (this.lastSnap && Array.isArray(this.lastSnap.chat)) ? this.lastSnap.chat : [],
+      /* 自己的外观和位置：访客层做「替身接触」时要画一个自己 */
+      self: (this.lastSnap && this.lastSnap.self) || null,
+      cfg: {
+        petScale: Number(cfg.petScale) || 1,
+        showName: cfg.peerShowName !== false,
+        entrance: process.env.PEER_FAKE_ENTRANCE || cfg.peerEntrance || 'random',
+        greet: cfg.peerGreet !== false,
+        duoContact: cfg.peerDuoContact !== false,
+        /* 「允许摸头 / 跟我说话」的总闸：关掉后别人的动作和消息都不播 */
+        allowPat: cfg.peerAllowPat !== false
+      },
+      viewport: { area: area, bounds: bounds },
+      at: Date.now()
+    };
+    this.pending = payload;
+
+    const want = cfg.peerShowPeers !== false && !this.muted && peers.length > 0;
+    if (want) this._show(payload);
+    else this._hide();
+  }
+
+  /* ---------------- 对外 ---------------- */
+
+  reposition() {
+    this.touchAnchor(true);
+    const d = this._display();
+    const b = d.bounds;
+    if (this.overlay && !this.overlay.isDestroyed()) {
+      this.overlay.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+      this.overlay.setAlwaysOnTop(true);
+    }
+    this._flush();
+  }
+
+  setMuted(v) {
+    this.muted = !!v;
+    this._flush();
+    return this.muted;
+  }
+
+  setReady() {
+    this.ready = true;
+    if (this.overlay && this.pending && this.overlay.isVisible()) {
+      try { this.overlay.webContents.send('peer:data', this.pending); } catch (e) {}
+    }
+  }
+
+  /* IPC 来源校验用：只认这个 webContents 发来的联机命令 */
+  overlayWin() {
+    return (this.overlay && !this.overlay.isDestroyed()) ? this.overlay.webContents : null;
+  }
+
+  status() {
+    const peers = (this.lastSnap && Array.isArray(this.lastSnap.peers)) ? this.lastSnap.peers : [];
+    return {
+      on: peers.length > 0,
+      joined: !!this.joined,
+      room: this.roomLabel,
+      count: peers.length,
+      peers: peers.map((p) => ({
+        fp: p.fp,
+        nick: p.nick,
+        state: p.state,
+        lost: !!p.lost,
+        conn: p.conn || 'unknown',
+        via: p.via || '',
+        rtt: p.rtt || 0
+      })),
+      relays: this.relays,
+      chat: (this.lastSnap && Array.isArray(this.lastSnap.chat)) ? this.lastSnap.chat : [],
+      overlay: !!(this.overlay && !this.overlay.isDestroyed() && this.overlay.isVisible()),
+      muted: this.muted
+    };
+  }
+
+  close() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.fakeTimer) { clearInterval(this.fakeTimer); this.fakeTimer = null; }
+    if (this.overlay && !this.overlay.isDestroyed()) {
+      try { this.overlay.destroy(); } catch (e) {}
+    }
+    this.overlay = null;
+    this.ready = false;
+  }
+
+  /* ---------------- 离线假数据：只给截图和 UI 验收用 ---------------- */
+  _startFake() {
+    const t0 = Date.now();
+    /* PEER_FAKE_COUNT 用来压满房：8 只是协议上限，验收时得真画一遍 */
+    const count = Math.max(1, Math.min(8, Number(process.env.PEER_FAKE_COUNT) || 3));
+    const allNames = ['阿满', '甲乙', '老陈', '小满', '阿黎', '老周', '小鹿', '阿岚'];
+    const allSkins = ['blue', 'mint', 'peach', 'ink', 'blue', 'mint', 'peach', 'ink'];
+    const allHats = ['none', 'crown', 'beanie', 'none', 'crown', 'beanie', 'none', 'crown'];
+    const names = allNames.slice(0, count);
+    const skins = allSkins.slice(0, count);
+    const hats = allHats.slice(0, count);
+    let prankSent = false;
+    let duoSent = false;
+    let actSent = false;
+    let noticeSent = false;
+    /* 假数据也要有「自己」，否则替身接触这条路径永远走不到 */
+    const fakeSelf = {
+      skin: 'ink',
+      wear: { hat: 'none', ears: 'none', neck: 'none', outfit: 'none', prop: 'none' },
+      st: 'idle', md: '',
+      nx: 0.12, ny: 0.9
+    };
+    /* 面板验收用：一段像样的聊天记录（含系统消息） */
+    const t0msg = Date.now();
+    const fakeChat = [
+      { at: t0msg - 240000, sys: true, text: '甲乙 加入了房间' },
+      { at: t0msg - 200000, fp: 'FAKE1', nick: '甲乙', text: '在吗，今天一起自习？' },
+      { at: t0msg - 150000, fp: 'self', nick: '阿满', text: '在，刚开电脑', self: true },
+      { at: t0msg - 120000, fp: 'FAKE2', nick: '老陈', text: '我也来', },
+      { at: t0msg - 60000, fp: 'FAKE0', nick: '阿满', text: '🎉', emoji: true }
+    ];
+    if (this.fakeTimer) clearInterval(this.fakeTimer);
+    this.fakeTimer = setInterval(() => {
+      const t = (Date.now() - t0) / 1000;
+      const peers = names.map((nick, i) => ({
+        fp: 'FAKE' + i,
+        nick: nick,
+        skin: skins[i],
+        wear: { hat: hats[i], ears: 'none', neck: 'none', outfit: 'none', prop: 'none' },
+        /* 横向均分 0.12–0.88：8 只也不会跑到屏幕外或叠在一起。
+           PEER_FAKE_SAME=1 时所有人挤在同一格，用来验证「重叠会被摊开」。 */
+        nx: process.env.PEER_FAKE_SAME === '1'
+          ? 0.88
+          : 0.12 + i * (count > 1 ? 0.76 / (count - 1) : 0) + Math.sin(t * 0.9 + i) * 0.012,
+        ny: process.env.PEER_FAKE_SAME === '1' ? 0.99 : 0.84 + Math.cos(t * 1.1 + i) * 0.03,
+        st: 'idle',
+        md: '',
+        mv: 1,
+        away: 0,
+        state: 'present',
+        entering: true,
+        conn: i === 2 ? 'failed' : 'connected',
+        via: 'host',
+        rtt: 20 + i * 30
+      }));
+      this.roomLabel = 'QC2 演示房间';
+      this.setSnapshot({
+        peers: peers, events: [], chat: fakeChat, joined: true,
+        self: fakeSelf, room: this.roomLabel, relays: { ok: 2, total: 3 }
+      });
+
+      // 截图用：2 秒后让第一只播一个表演（默认史诗，验证访客层能不能演）
+      if (!actSent && t > 2 && process.env.PEER_FAKE_ACT) {
+        actSent = true;
+        this.pushEvent({ k: 'action', fp: 'FAKE0', id: process.env.PEER_FAKE_ACT });
+      }
+      // 截图用：2 秒后给第一只塞一次「他那边有提醒」
+      if (!noticeSent && t > 2 && process.env.PEER_FAKE_NOTICE) {
+        noticeSent = true;
+        this.pushEvent({ k: 'notice', fp: 'FAKE1' });
+      }
+      // 截图用：2 秒后给第二只塞一次视觉恶作剧
+      if (!prankSent && t > 2 && process.env.PEER_FAKE_PRANK) {
+        prankSent = true;
+        this.pushEvent({ k: 'prank', fp: 'FAKE1', kind: process.env.PEER_FAKE_PRANK });
+      }
+      // 截图用：2 秒后让第一只发起一次双人动作（验证替身接触）
+      if (!duoSent && t > 2 && process.env.PEER_FAKE_DUO) {
+        duoSent = true;
+        this.pushEvent({ k: 'duo', fp: 'FAKE0', id: process.env.PEER_FAKE_DUO });
+      }
+    }, 100);
+  }
+}
+
+module.exports = { PeerHub, FRAME_MS };

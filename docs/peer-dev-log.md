@@ -1,0 +1,878 @@
+# 桌宠联机 · 开发日志
+
+> 用途：每做一件事记一条，出问题时按时间回查。
+> 格式固定：**目标 → 做法 → 涉及文件 → 验证 → 踩坑**。
+> 只记有长期价值的事实，不记临时路径和一次性命令输出。
+
+---
+
+## 2026-11-06
+
+### 19:31 · 方案调研与选型
+
+**目标**：给桌宠加联机，先确定开源方案。
+
+**做法**：
+- 读清现有架构：Electron 45.2.1、纯 CommonJS、无打包器、无 TS；依赖只有 `ws`。
+- 桌宠本体是 `quiz-copilot/content/80-mascot.js`（153KB 单实例闭包），被扩展和桌宠共用，**不能改**。
+- 对比了 Colyseus、Nakama、Socket.IO 自建中继、Supabase Realtime、PeerJS、libp2p/hyperswarm、Trystero。
+- 结论：**Trystero 0.26.0（WebRTC mesh + 公共 Nostr 信令）**，MIT、44KB、`joinRoom + makeAction` 正好是「房间 + 光标同步」的形状。
+- 三个同类开源项目（DesktopFriends、Bongo Cat Multiplayer、Habii）都是自建 Socket.IO 中继，是反面参照。
+
+**结论**：不是「完全没有服务器」，是「没有**我们要维护**的服务器」。信令借公共中继、打洞借公共 STUN、数据走 DTLS 端到端加密。
+
+---
+
+### 19:35 · 关键代码事实核实
+
+**目标**：确认「远端桌宠可以纯 DOM 复制」这条路可行。
+
+**发现**：
+- `Q.mascot` 导出了 `BOT_INNER`（自包含 DOM 字符串）、`CSS`、`WEAR_SLOTS`、`getEl()`。
+- `renderer/wardrobe.js:70-72` 已经证明：不调 `mount()` 也能渲染完整桌宠。
+- `Q.motion` 导出 `preview(node, id)`：**可以在任意节点上播 22 个快速动作**，不申请扩窗、不调 `say`（`motion.js:252-286`、`333`）。
+- `ensureStyle()` 只在 `mount()` 里调用（`80-mascot.js:2542-2548`），所以访客层必须自己注入 `Q.mascot.CSS`。
+- `BOT_INNER` 里已经有一个 `<span class="qc-door">`（桌宠自带的任意门道具），后面踩了坑。
+
+---
+
+### 19:41 · 修订稿评审
+
+**目标**：用户重写了方案，做批判性评审。
+
+**做法**：逐条核对 14 条纠错，确认 13 条成立，其中 7 条是原方案的硬错误：
+
+| 原判断 | 错在哪 |
+|---|---|
+| 8 人稳态 400B/s | 漏了 mesh 扇出 ×(N-1)，实际 ≈14KB/s |
+| 随机 uid 当权限身份 | 房内任何人可冒用，必须用公钥指纹 |
+| 哈希足够支撑更新 | manifest 和包同源，可以一起被换 |
+| 收到后各等 300ms 就同步 | 仍差一个网络时延 |
+| 用 `p.st` 变化判断动作丢失 | 动作不一定改业务状态 |
+| 两个窗口永远碰不到 | 替身演员可以 |
+| 18 个配置键 | 实际列了 19 个 |
+
+**补的 5 处缺口**：替身租约期间的点击穿透、跨屏 duo 归属、协调者换 epoch 的 token 续签、P0 失败后的退路、bootstrap 迁移时序。
+
+---
+
+### 20:00 · peer-schema.js
+
+**目标**：把联机配置收敛成一份可校验的 schema，避免设置页和主进程两套字段。
+
+**做法**：
+- 用 `FIELDS` 描述每个字段的 type / min / max / values / default / secret。
+- `DEFAULT_PEER_CONFIG` 由 FIELDS 派生并 `Object.freeze`。
+- `validatePatch()`：未知键只记录不报错（兼容旧设置页），已知键类型/范围/枚举不对则整份拒绝。
+- `publicSnapshot()` 去掉 `peerLastRoom`、`peerTurn` 两个密钥字段。
+- `pickPeerFields()` 只挑 `peer*`，避免把 `apiKey` 卷进联机逻辑。
+- UMD 包装：Node 和渲染层都能加载。
+
+**文件**：`desktop-pet/peer-schema.js`
+**验证**：`tests/peer-schema.test.js` 10 条全过。
+
+**踩坑**：昵称长度必须按**字素**算，否则 `👨‍👩‍👧‍👦` 会被切成半个。用了 `Intl.Segmenter`。
+
+---
+
+### 20:02 · peer-proto.js
+
+**目标**：协议纯逻辑，不碰 Electron/DOM，能直接单测。
+
+**做法**：
+- 信封校验：`v/type/roomEpoch/sessionId/seq/payload` 白名单 + 限长 + 限深 + 禁 `__proto__`。
+- `SeqWindow`：按 `sessionId|type` 维护单调线，重连换 session 清零。
+- `EventDeduper`：Map 插入顺序即 LRU，命中时**刷新时间**再挪到队尾。
+- `RateLimiter`：令牌桶，`p`=1 `a`=4 `chat`=8 `prank`=8 `hb`=0。
+- `PeerTable`：add/apply/sweep，12s 标 suspect、20s 移除。
+- 坐标归一化/还原、`compareVersion`、`sanitizeText`。
+
+**文件**：`desktop-pet/peer-proto.js`
+**验证**：`tests/peer-proto.test.js` 20 条全过。
+
+**踩坑**：`EventDeduper` 最初命中时保留旧时间戳，导致 `prune()` 的 `break` 提前停，过期项删不掉。改成命中时刷新时间，保证 Map 的插入顺序始终等于时间顺序。
+
+---
+
+### 20:04 · peer-identity.js
+
+**目标**：身份与邀请码，私钥只在主进程。
+
+**做法**：
+- Ed25519 密钥对，JWK 形式；私钥用 `safeStorage` 加密后写 `peer-identity.json`。
+- `safeStorage` 不可用时**只保留内存身份**，`persistent:false`，绝不写明文。
+- 指纹 = `base64url(sha256(公钥原始 32 字节))[0..21]`。
+- 邀请码 v2：`QC2.<房间钥匙>.<口令>.<协调者指纹>`，三段各 22 字符 base64url。
+- `roomId = hash(房间钥匙)`，口令单独参与信令加密 —— 诊断里露出 roomId 不会泄露口令。
+- `deriveEpoch(roomKey)`：同一把钥匙永远算出同一个值，重启不会把成员全踢掉。
+- `canonicalChallenge`：按指纹字典序排列，双方算出的字节串一致。
+
+**文件**：`desktop-pet/peer-identity.js`
+**验证**：`tests/peer-identity.test.js` 12 条全过。
+
+**踩坑 1**：Electron 45 把 `isEncryptionAvailable` / `encryptString` 标成 deprecated，每次启动刷两条警告。改成 `isAsyncEncryptionAvailable` / `encryptStringAsync` / `decryptStringAsync`，`loadOrCreate()` 变 async，测试和 main 都跟着改。
+**踩坑 2**：测试里断言「文件里没有私钥明文」，用假 safeStorage 时加密只是加前缀，所以断言的是「原始文件文本不包含 `jwk.d`」。
+
+---
+
+### 20:06 · 打包 trystero
+
+**目标**：`file://` 下 ESM 会被 CORS 拦，必须打成 IIFE。
+
+**做法**：
+- `npm i -D trystero@0.26.0 esbuild@0.25.10`。
+- `tools/vendor-trystero.js` 用 esbuild API：`format=iife`、`globalName=Trystero`、`platform=browser`、`minify`。
+- 产物 `renderer/vendor/trystero.js` 入库，头注释写版本、许可、sha256。
+- 自检：产物里不能有 `require(`，必须包含 `joinRoom`。
+
+**结果**：74.2 KB，sha256 `272d37ca…9086b`。
+**文件**：`desktop-pet/tools/vendor-trystero.js`、`renderer/vendor/trystero.js`
+
+---
+
+### 20:08 · 动画导演与场景库
+
+**目标**：入场动画要能被取消、能排队、能降级，不能各写各的。
+
+**做法**：
+- `scene-registry.js`：纯数据，声明 `ms / priority / interrupt / fallback`。
+- `scene-director.js`：一个演员同一时刻只归一个场景；`play()` 返回 `{status:'done'|'cancelled'|'skipped'}`；`cancel` 幂等；硬超时 `ms+120` 兜底；`prefers-reduced-motion` 时只设最终帧。
+- `peer-scenes.js`：只产出「道具 DOM + 关键帧」，不自己调度。三种入场：
+  - `entrance_portal`：三层光环 + 核心 + 6 颗火花，宠物 0.12 倍旋转放大；
+  - `entrance_door`：门框/门板/门把手，门板 `rotateY(-86deg)` 打开后保持；
+  - `entrance_edge`：从最近屏幕边缘走进，10 段关键帧带走路上下浮动。
+- 坐标约定：`ctx.x/ctx.y` 是脚底中点在覆盖层里的 CSS 坐标；静止帧永远是 `translate3d(0,0,0) scale(s)`。
+
+**文件**：`renderer/scene-registry.js`、`renderer/scene-director.js`、`renderer/peer-scenes.js`、`renderer/peers.css`
+
+**踩坑（最贵的一个）**：道具类名用了 `.qc-door`，和 `BOT_INNER` 自带的任意门撞了。`80-mascot.js:523-525` 给 `.qc-door` 写了 `opacity: 0`，所以门完全看不见，只有 glow 子元素透出来。表现是「宠物周围有一团光但没有门」。全部改成 `qc-peer-portal` / `qc-peer-door` / `qc-peer-dust` 后正常。
+**踩坑 2**：道具 `z-index: 2`、宠物没有 z-index，门把宠物整个盖住。改成宠物 2、道具 1。
+**踩坑 3**：排队中的第 3 只已经静态站在终点，轮到它时又「凭空出现」一次。加 `data-queue="1"` 隐藏，轮到自己再淡入。
+**踩坑 4**：入场期间昵称牌提前落在终点，像宠物掉队。加 `data-entering="1"` 隐藏牌子，动画结束再显示。
+**踩坑 5**：想用内联 `opacity` 控制排队隐藏，会压过 `[data-lost]` 的淡出。改用 data 属性。
+
+---
+
+### 20:10 · peer-hub.js
+
+**目标**：主进程只做窗口和快照，不碰协议。
+
+**做法**：
+- 全屏透明窗口，`focusable:false`、`skipTaskbar`、`setIgnoreMouseEvents(true,{forward:true})` **永不关**、`setContentProtection(true)`。
+- 窗口覆盖**桌宠所在那块屏**（`getDisplayNearestPoint`），不是主屏。
+- `setSnapshot` 50ms latest-wins，拖拽时 8ms 推一次也不会积压。
+- `touchAnchor()` 100ms 节流；夹边界用宠物完整尺寸，不写死 0.02。
+- `_show()` 后 `setAlwaysOnTop(true)` → `主窗.moveTop()`：Windows 上 `setAlwaysOnTop(flag, level)` 的 level 无效，层级只能靠 raise 顺序。
+- `PEER_FAKE=1` 内置三个假成员做圆周运动，用于离线截图。
+
+**文件**：`desktop-pet/peer-hub.js`
+
+---
+
+### 20:12 · peer-net.js
+
+**目标**：网络客户端，跑在主窗渲染层（它握着 `Q.mascot` 的全部状态）。
+
+**做法**：
+- `Net` 薄壳：只有这里认识 `window.Trystero`；以后换 ws-relay 只改这一段。
+- 上行：`MutationObserver` 盯 `data-skin/hat/ears/neck/outfit/prop`；位置由主进程推 `pet:anchor`。
+- 位姿泵用 `setInterval(100)`，**不用 rAF**（窗口藏起来 rAF 会停）。
+- 发送前过 `validateEnvelope`，不合格直接丢。
+- 收到 `hello` 先验签：主进程 `PeerIdentity.verify(pub, canonical, sig)`，并核对指纹；验不过的成员不进快照。
+- 入站：seq → 去重 → 令牌桶 → PeerTable.apply → 事件入队。
+
+**文件**：`desktop-pet/renderer/peer-net.js`
+
+**踩坑**：`peer-net.js` 跑在主窗，那里没有 `scene-registry.js`（只在访客层加载），所以 `Q.sceneRegistry[id]` 恒为 undefined，击掌命令被自己的校验挡掉。改成按命名规则 `/^duo_[a-z]{2,16}$/` 校验。
+
+---
+
+### 20:14 · 接线 main / preload / pet
+
+**目标**：把新模块挂进现有外壳，保证 `npm start` 始终能跑。
+
+**改动**：
+- `main.js`：4 个 require、`petAnchor()`、`DEFAULT_CONFIG` 展开 `DEFAULT_PEER_CONFIG`、`moveWindow` 末尾 `touchAnchor`、托盘「联机」子菜单、`settings:save` 改合并策略、`peer:*` IPC、whenReady 实例化、disconnect/quit/display 钩子。
+- `preload.js`：7 个联机 API + `closePeerChat`。
+- `index.html`：`vendor/trystero.js` → `../peer-proto.js` → `peer-net.js`。
+- `pet.js`：`type==='peer'` 分发；`perform` 时镜像上行，`origin==='remote'` 不回传。
+
+**踩坑 1**：`peer-proto.js` 在项目根，`index.html` / `peers.html` 在 `renderer/` 下，路径必须是 `../peer-proto.js`。第一次写成 `./`，访客层 `peers-count: -1`（脚本没加载，`Q.proto` 不存在，`peers.js` 提前 return）。
+**踩坑 2**：环境里有 `ELECTRON_RUN_AS_NODE`，`electron .` 会退化成 Node 跑，报 `ipcMain undefined`。启动前必须 `unset ELECTRON_RUN_AS_NODE`（项目的 `start.cmd` 就是干这个的）。
+**踩坑 3**：`settings:save` 原来是 `Object.assign({}, DEFAULT_CONFIG, cfg)`，渲染层没提交的字段会被冲回默认。改成 `DEFAULT_CONFIG + prev + cfg + 校验后的 peer 补丁`，没提交的字段保持上次值。
+
+---
+
+### 20:16 · 设置页联机分页
+
+**目标**：创建/加入房间、成员状态、六项开关、入场选择。
+
+**做法**：
+- `settings.html` 加第 4 个 tab，`.tabs button` 是 `flex:1`，4 个在 480px 下不换行。
+- `settings.js` 的 `peerPatch()` 集中收集联机字段，`save()` 和创建/加入按钮共用，避免两套逻辑。
+- 创建房间后自动复制邀请码；加入失败按 `reason` 给具体文案（legacy/version/format/room/secret/fp），不写笼统的「失败」。
+- 成员列表 2.5s 轮询 `peer:command('status')`，用 `textContent` 渲染，不拼 HTML。
+
+**文件**：`renderer/settings.html`、`renderer/settings.js`
+
+---
+
+### 20:17 · 聊天窗
+
+**目标**：主窗整窗穿透，没法输入，聊天必须有自己的窗口。
+
+**做法**：
+- 420×178 透明小窗，贴着桌宠上方，越界自动夹回屏内。
+- 对象选择（所有人/单人）、输入框、发送、12 个表情。
+- `Ctrl+Alt+M` 打开；回车发送，Esc 关闭。
+- 消息走 `peer:command('say')` → 主进程转给主窗 → `peer-net` 发 `chat`。
+- 接收端在**对方那只桌宠**头顶画气泡，带昵称前缀；靠左右边缘自动翻边，靠顶部挂到下面。
+
+**文件**：`renderer/peer-chat.html`、`renderer/peer-chat.js`、`main.js`（`openPeerChat`）
+
+**踩坑**：气泡默认 4.2 秒后消失，第一次验证截图定在 14 秒，完美错过。改成 11.8 秒才拍到。
+
+---
+
+### 20:19 · 真机双开验证
+
+**目标**：验证公共信令可达 + WebRTC 打洞 + 握手验签 + 位置同步 + 消息 + 协同。
+
+**做法**：
+- 用 `peer-identity.js` 离线生成一个邀请码，分别写进两个 `%TEMP%/quizcopilot-neta|netb/config.json`，`peerAutoJoin:true`。
+- 两个实例同时启动，`PEERS_SHOT` 定时截图后退出。
+
+**结果**：
+- A 看到「甲乙」、B 看到「阿满」，两边 `peers-count:1`、`stats.played:1 settled:1`。
+- A 发「联机自测」，B 屏上出现「阿满：联机自测」气泡。
+- A 触发击掌，B 的 `stats.played` 变 2，远端桌宠跳到半空。
+- 渲染层 `__petErrors` 全为空。
+
+**结论**：方案里风险最高的一步通过。**但只验证了同机双开，跨网络仍未验证。**
+
+---
+
+### 20:21 · 归档与文档
+
+**做法**：
+- 截图移到 `docs/verification/2026-11-06/`，编号 01–10，配 README 写环境、命令、每张图的验收点、未验证清单。
+- `CHANGELOG.md` 加 `桌宠 0.18.0`，按「新增/变更/已知限制/回归」分组。
+- `README.md` 隐私段补「联机（只在你自己开房间时才发生）」，新增「联机怎么用」。
+- `安装说明.html` 更新日志加 0.18.0 / 0.17.0 两条。
+- `package.json` 版本 0.18.0，加 `scripts.vendor`。
+
+**验证**：`npm test` 134 条全绿。
+
+---
+
+### 20:27 · 恶作剧 L1：视觉层
+
+**目标**：先做零风险的四种视觉玩笑，不碰系统。
+
+**做法**：
+- `peer-scenes.js` 加四个场景，全部返回静止帧，结尾回到 `rest(s)`，避免动画取消时「啪」地跳回去：
+  - `prank_giant`：缩放到 3 倍，跺两下，脚下三圈尘土环（`qc-peer-ring`）
+  - `prank_runby`：向屏幕远端跑 62% 再跑回来，带尘土
+  - `prank_fakecursor`：一只大号假光标出现在宠物旁边，宠物蹦两下，光标滑走并淡出
+  - `prank_peek`：朝最近的边缘探头两次再缩回
+- `scene-registry.js` 注册四个场景，`priority: 70`（高于 duo 的 60，低于离场 50？注意：数值越大越强势，离场 50 会被 70 抢占，这里故意让恶作剧优先于离场，用户点了就该看到）。
+- 协议复用已有的 `prank` 类型，`payload: {kind, level}`。
+- 接收端不在渲染层判断授权，一律转发 `peer:command('prank-in')` 给主进程。
+
+**文件**：`renderer/peer-scenes.js`、`renderer/scene-registry.js`、`renderer/peers.css`、`renderer/peer-net.js`、`renderer/peers.js`
+
+**验证**：`PEER_FAKE=1 PEER_FAKE_PRANK=giant` 截图 `11-prank-giant.png`，绿色桌宠放大到约 3 倍、脚下有扩散尘土环。
+
+**踩坑**：`prank_runby` 一开始想「跑到屏幕外淡出」，但动画取消后 actor 会瞬间回到原位，出现可见的「闪现」。改成跑出去再跑回来，结尾一定是静止帧。
+
+---
+
+### 20:30 · 恶作剧 L2/L3：系统层
+
+**目标**：晃窗口、移鼠标，但把「被整的人」放在控制位。
+
+**做法**：
+- `peer-prank.js` 的 `PrankRunner`：
+  - `canRun(level, fp, now)`：先看 `peerPrankFrom`、`peerPrankLevel`、30 分钟 panic 窗口、同一人 120s/5 次限额；请求等级高于授权时**降级**而不是拒绝。
+  - `run()`：L1 直接返回 `{ok, level:1}`，由主进程推给访客层；L2/L3 走 PowerShell。
+  - 脚本只接受两个数字参数（`-Dx`、`-Times`）和一个状态文件路径，**不接收进程名、窗口句柄、路径**。
+  - 前台进程黑名单写死在脚本里（密码管理器/远程桌面/银行/会议/Office），命中 `exit 2`。
+  - L2：`GetForegroundWindow` → `GetWindowRect` → 12 次 `SetWindowPos` 偏移 ±8px → `finally` 归位。回座前先读状态文件，如果上次被打断没归位，用当时的原始坐标当基准，避免累计漂移。
+  - L3：`Cursor::Position` 分 20 步移动，每步检查实际位置；用户自己动了鼠标就 `exit 6` 并且**不强拉回去**。
+  - `panic()`：kill 当前子进程、清状态文件、30 分钟内全拒。
+- 主进程：`Ctrl+Alt+Shift+X` 紧急停止 + 断开房间；托盘菜单加四个恶作剧入口。
+- 授权日志进 `PrankRunner.logs`，设置页通过 `prankStatus` 可查。
+
+**文件**：`desktop-pet/peer-prank.js`、`main.js`、`renderer/peer-net.js`
+
+**验证**：`tests/peer-prank.test.js` 9 条（降级、等级 0、`none`、120s 冷却、5 次/小时、panic、L1 不起进程、日志上限）。
+
+**未验证**：L2/L3 没有在真机上跑过 —— 会晃到当前前台窗口，测试时可能干扰正在用的软件。脚本逻辑和风控有单测，实际执行路径只做了静态检查。
+
+---
+
+### 20:33 · 自动更新：签名与事务
+
+**目标**：每小时查 GitHub，只替换程序文件，可回滚。
+
+**做法**：
+- 先明确不用 electron-updater：它面向 NSIS 安装包，而我们是「拷文件夹」绿色分发。
+- `tools/make-release-key.js` 生成 Ed25519 密钥，私钥写 `tools/release-key.local.json`（已加进 `.gitignore`），公钥粘进 `peer-update.js` 的 `PUB_KEY`。
+- `tools/release-pet.js`：
+  - 收集根目录 `*.js/*.vbs/*.cmd/*.json`（排除 `package-lock`、`*.local.json`）+ `renderer/**`
+  - 复制到 `dist/stage-<ver>/`，逐文件算 sha256
+  - `Compress-Archive` 打 zip，算 `zipSha256`
+  - 写 manifest（`schemaVersion/version/platform/arch/electronRange/files[]`）
+  - 对 manifest **原始字节**签名，输出 base64url 的 `.sig`
+- `peer-update.js`：
+  - `check()`：GitHub Releases API，过滤 `pet-v*` 和预发布，ETag 304 缓存，403/429 退避
+  - `stage()`：下载 manifest + sig → `crypto.verify` 验签 → 校验版本/平台/Electron 主版本 → 下载 zip → 比对哈希 → PowerShell 解压 → 逐文件比对 size 和 sha256
+  - 解压脚本用 .NET `ZipArchive` 先枚举再校验：拒绝 `../`、绝对路径、盘符、`:`（ADS）、条目数 >2000、解压后总大小 >200MB
+  - `applyOnQuit()`：写一个 `update-<ts>.cmd`，等待当前 PID 消失 → robocopy 备份（排除 node_modules/tests/tools/dist/.git）→ 覆盖 → 写 `update-done.flag` → 启动 `launch.vbs`
+  - `rollback()`：反向 robocopy
+  - 默认 `notify`；`auto` 才在退出时自动装
+- 设置页「联机」分页底部加「自动更新」区：方式、频率、当前版本、立即检查、回滚。
+
+**文件**：`desktop-pet/peer-update.js`、`tools/release-pet.js`、`tools/make-release-key.js`、`main.js`、`preload.js`、`renderer/settings.html`、`renderer/settings.js`
+
+**验证**：
+- `npm test` 里 `peer-update.test.js` 13 条：路径安全、manifest 校验、电子版本区间、check 的 available/latest/rate/skip
+- 本地模拟 GitHub：`node tools/release-pet.js` 产出 55 文件 / 268.9 KB；起一个 18777 端口的假服务，`check` → `staged`，staging 下 22 个顶层条目，全部哈希匹配
+- 故障注入：把 zip 第 100 字节取反，`check` 返回 `{ok:false, reason:'zip-hash'}`
+
+**踩坑**：`verifyManifest` 里用 `process.versions.electron` 判断主版本，在纯 Node 测试环境里是 undefined，导致三条测试全挂在 `'electron'`。给函数加第四个参数 `electronVersion`，测试显式传 `'45.2.1'`，生产仍用真实值。
+
+**未验证**：`auto` 模式的强制退出/磁盘满/文件占用矩阵没跑；`applyOnQuit` 只生成了 cmd，没有真的替换过正在运行的目录。
+
+---
+
+### 20:36 · 版本与文档收尾
+
+**做法**：
+- 版本升到 `0.19.0`，CHANGELOG 拆成 0.19.0（恶作剧 + 更新）和 0.18.0（联机）两段。
+- 验证截图补齐：`11-prank-giant.png`、`12-settings-update.png`。
+- 本文档补记 20:27–20:36 的全部工作。
+
+**结果**：`npm test` 155 条全绿（新增恶作剧 9 条、更新 13 条）。
+
+---
+
+### 21:05 · 网络进阶：中继与 TURN 打通
+
+**目标**：跨网络连不上时，用户能自己填中继和 TURN，而不是只能等新版本。
+
+**做法**：
+- 设置页「联机」加「网络进阶」区：自定义信令中继、TURN 服务器两个多行输入框。
+- 格式定成人能读的：中继每行一个 `ws://` / `wss://`；TURN 是 `turn:host:port|用户名|密码`。
+- `peer-proto.js` 加 `parseRelayUrls` / `parseTurnServers`：严格校验、去重、上限 6 / 4。
+  认不出的直接丢 —— 这两样填错时最难受：不报错，只是连不上。
+- `peer-net.js` 按 0.26 的类型声明传参：中继是 `relayConfig.urls`，
+  TURN 是 `{urls,username,credential}[]`。
+
+**文件**：`peer-proto.js`、`renderer/peer-net.js`、`renderer/settings.html`、`renderer/settings.js`、`peer-schema.js`、`main.js`、`tests/peer-proto.test.js`
+
+**验证**：新增 6 条单测（协议解析、去重、上限、无凭据、拒 https）；设置页截图 `15-settings-network.png`。
+
+**踩坑**：原实现把 `cfg.peerTurn` 字符串直接塞进 `turnConfig`。类型声明里它是
+`TurnServerConfig[]`，传字符串不会报错，只会被静默忽略 —— 也就是「设置里填了却不生效」。
+中继的字段名也不是 `relayUrls`，而是 `relayConfig.urls`。
+
+---
+
+### 21:20 · 自动更新：真实替换与回滚
+
+**目标**：补上 0.19.0 里唯一没验的部分 —— 真的替换一次运行中的目录。
+
+**做法**：
+- 在 `%TEMP%/qc-upd-e2e/` 造一份「旧程序」+「新版暂存区」，
+  用一个假 `launch.vbs` 写回执（不真的启动 Electron），跑 `applyOnQuit()` 后退出。
+- 检查四项：版本文件变成新版、旧文件进备份、`update-done.flag` 写入、`launched.txt` 存在。
+- 再跑 `rollback()`，确认文件倒回旧版。
+
+**结果**：替换和回滚都通过。过程中修掉三个隐患：
+1. 等进程退出用 `find "<pid>"`，`tasklist` 的内存列也可能含这串数字 —— 改成 CSV + 带引号 PID。
+2. `robocopy` 失败仍会写成功标记 —— 改查 `errorlevel 8`，失败倒回备份并写 `update-failed.flag`。
+3. 等待死亡没有上限 —— 加 120 秒上限。
+
+**文件**：`peer-update.js`
+
+---
+
+### 21:40 · 双人替身接触
+
+**目标**：让「击掌」真的碰到一起，而不是各演各的。
+
+**做法**：
+- 网络层每帧带上自己的外观和归一化位置（`self`），主进程转给访客层。
+- 收到 `duo_highfive` / `duo_passball` 时：
+  1. 先让主进程隐藏本地桌宠（新 `ghost` 命令：`opacity:0` + `pointer-events:none`，带 3.6 秒兜底）
+  2. 主进程回 `ok` 才继续；没确认就退回原来的「各演各的」，绝不出现两只自己
+  3. 在访客层创建一个自己的替身，两只用同一套关键帧走向中点、跳一下、再回去
+  4. 中点炸一圈星芒（6 根 + 中心光核）
+  5. 结束撤替身、恢复本体；3.2 秒硬超时兜底
+- 设置页加开关 `击掌时把我的桌宠临时藏起来`（`peerDuoContact`，默认开）。
+
+**文件**：`renderer/peers.js`、`renderer/peers.css`、`renderer/peer-net.js`、`peer-hub.js`、`renderer/pet.js`、`main.js`、`peer-schema.js`、`renderer/settings.html`、`renderer/settings.js`
+
+**验证**：
+- 接触中读主窗：`.qc-bot` 的 `opacity` 是 `0`，访客层存在 `[data-self]` 节点，两只动画都在 909/2400ms
+- 接触结束后读主窗：`opacity` 回到 `1`、内联样式已清空
+- 截图 `14-duo-contact.png`：两只并排、中间偏上有黄色星芒
+
+**踩坑**：
+- 星芒一开始完全看不见，以为没画出来。查了半天计算样式、祖先链、层叠都正常，
+  最后用「提前 1.8 秒往页面里塞一个蓝块」做对照才确认：`capturePage` 抓的是稍早的合成帧，
+  刚插入的元素还没进这一帧。**不是代码问题，是截图方式的问题** —— 这个结论也写进了验证文档。
+- 星芒最初贴在脚底，被宠物身体挡住，抬到头顶才读得出来。
+
+---
+
+### 21:55 · 边缘入场修正
+
+**问题**：边缘入场的截图里，宠物几乎原地冒出来。
+
+**根因**：`edgeStart` 按「最近的一条边」选方向。桌宠通常待在屏幕底部，
+离底边只有几十像素，于是它选择从底边进来 —— 位移 70px，看起来像从任务栏弹出来。
+
+**修法**：只从左右两侧走进来；速度 0.55px/ms，最短 1.1 秒。
+
+**验证**：`13-entrance-edge.png` 里两只分别从左侧和右侧走进来，位置在半途。
+
+---
+
+### 22:00 · 版本收尾
+
+- 版本升到 `0.20.0`，CHANGELOG 补 0.20.0 段。
+- `npm test` 161 条全绿。
+- 验证截图补 `13-entrance-edge.png`、`14-duo-contact.png`、`15-settings-network.png`。
+
+---
+
+### 22:12 · 恶作剧脚本的真实执行（能验的都验了）
+
+**目标**：脚本里内嵌的 C# 只有真跑起来才会暴露编译错误，补上这一环。
+
+**做法**：
+- 用 `PrankRunner._ensureFiles()` 把 `shake.ps1` / `cursor.ps1` 落到临时目录。
+- `shake.ps1 -Dx 0 -Times 0`：循环 0 次，只编译 C#、读前台窗口、写/删状态文件。
+- `cursor.ps1 -Dx 0 -Dy 0`：走完 20 步但坐标不变，最后恢复原位。
+
+**结果**：
+- `cursor.ps1`：**完整跑通**，退出码 0，耗时 1247ms，光标回到原坐标（789,795）。
+  这条验证了 Add-Type、`Cursor::Position`、`finally` 恢复都正常。
+- `shake.ps1`：C# 编译通过、`GetForegroundWindow` / `IsZoomed` 正常，
+  但测试进程的前台窗口是最大化状态，脚本在保护检查处 `exit 4` 退出，
+  **`SetWindowPos` 循环没有执行**。
+- 想用记事本当目标窗口，但 COM（WScript.Shell）和 Add-Type 都被本机安全策略拦下，
+  没法在不打扰用户的前提下把某个窗口调到前台。这一步留到开着一个普通窗口时再验。
+
+**结论**：L3 已真机验证；L2 验到编译和前置检查，实际位移仍未验。
+
+---
+
+### 22:16 · 版本收尾（第二轮）
+
+- 版本升到 `0.20.0`，CHANGELOG、安装说明、验证文档同步。
+- 更新包重打：`dist/desktop-pet-0.20.0.zip`（55 个文件 / 281 KB）+ manifest + 签名。
+- `npm test` 161 条全绿；主窗冒烟截图无渲染错误。
+
+---
+
+### 22:35 · L2 晃窗口真机自测（顺带挖出一个编码 bug）
+
+**目标**：把「恶作剧 L2 没有真跑过」这件事补上。不能拿用户正在用的窗口做实验，
+所以改成晃**我们自己的桌宠窗口**。
+
+**做法**：
+- `shake.ps1` 加两个能力：
+  - `-Hwnd <句柄>`：指定要晃的窗口（生产不传，仍然晃前台窗口）
+  - 每步 `SetWindowPos` 后**回读 `GetWindowRect`**，统计实际位移；
+    结束再回读一次确认归位，输出 `QC_SHAKE moved=… restored=…`
+- 主进程加 `PEER_SHAKE_SELFTEST=1`：取 `win.getNativeWindowHandle()`，
+  用它跑一遍脚本，打完日志退出。
+
+**结果**：`QC_SHAKE moved=8 restored=True`。窗口真的动了 8px，也真的回到了原位。
+
+**踩坑（重要）**：
+- 第一次跑：`moved=0 restored=False`，报「无法把 Int64 转成 IntPtr」。
+  以为是 `-Hwnd` 的类型问题，改成 `[IntPtr]` 参数后又变成「无法把字符串转成 IntPtr」。
+- 真正原因是**脚本文件没有 BOM**。`ensureScript` 原来写纯 UTF-8，
+  而 PowerShell 5.1 在中文 Windows 上按 GBK 读 `.ps1`，
+  脚本里的中文注释被读成乱码，把后面的代码解析错位 —— 报出来的类型错误只是症状。
+- 修法：落盘时加 `\uFEFF`。加完立刻变成 `moved=8 restored=True`。
+- 这个 bug 意味着**在中文系统上，恶作剧的 L2/L3 可能一直静默失败**，
+  而单测和静态检查都发现不了。只有把命令真的执行一次才会暴露。
+
+---
+
+### 22:40 · 8 人满房渲染
+
+**做法**：假数据支持 `PEER_FAKE_COUNT`（1–8），横向按 `0.12 + i*(0.76/(n-1))` 均分。
+
+**结果**：`peers-count: 8`，12 秒时全部入场（`queue:0 entering:0 settled:8`），
+间距均匀、昵称可读、无重叠、无越界，`__petErrors` 为空。
+7 秒时还能看到 2 只在排队，说明「两两入场、间隔 600ms」的错峰是生效的。
+
+**文件**：`peer-hub.js`；截图 `16-full-room-8.png`
+
+---
+
+### 22:45 · 收尾
+
+- 方案文档归档进仓库：`docs/peer-online-plan.md`（1405 行，和 `diet-assistant-plan.md` 并列）。
+- CHANGELOG 补 BOM 修复与 L2/满房验证结论。
+- 更新包按最终代码重打 0.20.0。
+
+---
+
+### 22:55 · 真实 8 实例联机（发现两个只有真机才暴露的问题）
+
+**目标**：假数据只能验渲染，真协议能不能扛住 8 个人是另一回事。
+
+**做法**：8 个独立档案（`PET_TMP_PROFILE=mesh0..7`）写同一个邀请码、`peerMaxPeople: 8`，
+同时启动，22 秒后各自截图并统计成员数。
+
+**结果**：
+- 每个实例都看到 **7 名成员**，`peers-errors: []`，8 节点全网状连接成立。
+- 但也看到两个问题：
+
+**问题 1：所有人默认位置相同，远端桌宠完全重叠**
+8 个实例的远端桌宠坐标全是 `x=1663, y≈894` —— 大家都用默认的「右下角」，
+于是 7 只叠成 1 只，看起来像房间里只有自己。
+
+修法：`layoutTargets()` 按指纹排序后朝屏幕中间方向依次让位（间距 52×缩放），
+只改「画在哪」，不改对方发来的真实坐标。顺序由指纹决定，所以每帧稳定不抖。
+复验：4 真实实例下 x 分别是 1507 / 1585 / 1663，间隔 78px，完全一致地摊开。
+
+**问题 2：桌宠贴底时昵称牌被裁掉**
+昵称牌在脚底下方 5px、高约 24px，脚底贴到屏幕最下沿就出画。
+真机截图里名字只剩上半截。
+
+修法：布局时把 y 夹到 `屏高 - 34`。复验时 y 从 894 变成 878，牌子完整、下面还留了空隙。
+
+**文件**：`renderer/peers.js`、`peer-hub.js`（`PEER_FAKE_SAME=1` 用来复现重叠）
+**截图**：`17-overlap-spread.png`、`18-mesh-4-real.png`
+
+**教训**：假数据把位置铺开，正好绕过了「大家都用默认位置」这个最常见的真实场景。
+验收数据要包含「最坏情况」，不是「好看的情况」。
+
+---
+
+### 11:00 · 换装实时同步（用户提问：对面换装我这边会变吗）
+
+**结论先给**：以前**不会**。协议里定义了 `appearance`、成员表也支持更新外观，
+但从头到尾没有任何地方发过它 —— 外观只在进房时的 `hello` 里带一次。
+
+**做法**：
+- `renderer/peer-net.js` 加 `lookState()` 和 `pumpLook()`：
+  读挂载后的 `dataset`（skin + 五个穿戴槽 + petScale），拼成一个 key。
+- `sendHello()` 时记住当时的 key，之后 400ms 轮询一次，只有 key 变了才发 `appearance`。
+  - 用轮询而不是 MutationObserver：一次换装可能连改好几个 dataset，
+    轮询天然合并；也不会漏掉任何写法的改动。
+- 接收端本来就会 `apply()` + `flushFrame()`，覆盖层每帧按 `skin/wear` 重画，不用改。
+
+**验证**：
+- 两个真实实例，A 在第 8 秒把自己的 `skin` 改成 `mint`、`hat` 改成 `crown`；
+  B 那边读到 `sk:"mint", hat:"crown"`，截图 `19-appearance-sync.png`。
+- 新增协议单测：`appearance` 能改皮肤/配饰/缩放，且不会把成员状态打回 `arriving`。
+  （第一次写这条测试时正好踩到：只发 hello 不发 state，状态还是 `arriving`，
+   测试帮我确认了这个状态机顺序。）
+- `npm test` 162 条全绿。
+
+**顺带修掉**：定时器里的 `hb` 心跳。协议类型表没有 `hb`，每条都被
+`validateEnvelope` 丢掉 —— 等于从来没发出去过。位置同步本身有 3 秒 keepalive，
+所以没出问题，但确实在空转。已删。
+
+**文件**：`renderer/peer-net.js`、`tests/peer-proto.test.js`、`main.js`（调试钩子 `PEER_LOOK_TEST`）
+
+---
+
+### 11:10 · 补上「手动下载并安装」
+
+**起因**：讲自动更新逻辑时发现，`notify` 模式（默认）发现新版本只提示
+「改成自动下载就会装」，设置页没有安装按钮 —— 而 `update:apply` 这个 IPC 写好了却没人调。
+
+**做法**：
+- `check(opts)` 支持 `opts.stage`：即使模式是 `notify`，也允许被用户手动推进到下载。
+- 新增 IPC `update:install`：`check({force:true, stage:true})` → 成功则 `applyOnQuit()` → 退出。
+- 设置页加「下载并安装」按钮，失败时把 `signature` / `zip-hash` / `rate` 翻成人话。
+
+**验证**：本地假 GitHub，`notify` 模式下
+`PLAIN → available`、`STAGE → staged`，staging 落地 22 个顶层条目；
+按钮排版截图确认三个按钮不换行。`npm test` 162 条全绿。
+
+**文件**：`peer-update.js`、`main.js`、`preload.js`、`renderer/settings.html`、`renderer/settings.js`
+
+---
+
+### 11:10 · 补上「手动下载并安装」
+
+**起因**：讲自动更新逻辑时发现，`notify` 模式（默认）发现新版本只提示
+「改成自动下载就会装」，设置页没有安装按钮 —— 而 `update:apply` 这个 IPC 写好了却没人调。
+
+**做法**：
+- `check(opts)` 支持 `opts.stage`：即使模式是 `notify`，也允许被用户手动推进到下载。
+- 新增 IPC `update:install`：`check({force:true, stage:true})` → 成功则 `applyOnQuit()` → 退出。
+- 设置页加「下载并安装」按钮，失败时把 `signature` / `zip-hash` / `rate` 翻成人话。
+
+**验证**：本地假 GitHub，`notify` 模式下
+`PLAIN → available`、`STAGE → staged`，staging 落地 22 个顶层条目；
+按钮排版截图确认三个按钮不换行。`npm test` 162 条全绿。
+
+**文件**：`peer-update.js`、`main.js`、`preload.js`、`renderer/settings.html`、`renderer/settings.js`
+
+---
+
+### 11:40 · 联机界面重做（面板化）
+
+**起因**：用户反馈「联机界面简陋、不明确，所有东西堆在设置的一个子栏，
+发句话要点三层，联机还和表演/换装挤在同一层菜单」。
+
+**调研**：Discord 和 Steam 好友窗的结构高度一致 —— 左栏放人、右栏放对话、
+输入框贴底、设置收进一个齿轮/页签。两边都没有把「进房配置」放在全局设置里。
+
+**做法**：
+- 新增 `renderer/peer-panel.html/js`：560×660 独立窗口
+  - 左栏：成员（在线点、延迟、谁是「你」）、邀请、离开
+  - 右栏：聊天 / 互动 / 设置 三个页签
+  - 未进房时右栏是引导页：昵称 + 创建房间 + 粘贴邀请码
+  - 聊天有历史（最近 60 条，含系统消息），互动页集中所有动作与恶作剧，
+    设置页把原「设置 → 联机」整块搬了过来
+- `peer-net.js` 维护 `chatLog`：收发改动都记，加入/离开记系统消息；
+  随快照一起给主进程
+- `peer-hub.js` 把 `chat` 和 `joined` 暴露在 status 里
+- 右键菜单的联机子菜单收成一项「好友与联机…」，`Ctrl+Alt+M` 直接开面板
+- 删除旧的「对朋友说」小窗，设置页去掉联机分栏（只剩三栏）
+
+**验证**：双实例真机互发；A 自己能看到右侧蓝色气泡，B 能看到 A 的消息；
+6 张截图归档在 `docs/verification/2026-11-07/`；`npm test` 162 条全绿。
+
+**踩坑**：
+- 引导页被压成一半高：`.log { display:flex }` 盖掉 `hidden` 的 `display:none`。
+- 发送后自己看不到：60ms 合帧导致立刻拉状态还是旧的，改为 250ms 后再拉。
+- 单实例时输入框禁用但文案写「说句话试试」，容易误判。
+
+**文件**：`renderer/peer-panel.html`、`renderer/peer-panel.js`、`renderer/peer-net.js`、
+`peer-hub.js`、`main.js`、`preload.js`、`renderer/settings.html`、`renderer/settings.js`
+
+---
+
+### 11:52 · 修「表演到一半中断」
+
+**现象**：右键 → 表演一下 → 选一个史诗，播到一两秒就断。
+
+**定位**：
+- 先加 `PERF_TEST` 追踪：每 500ms 采样 `dataset.performance`，并打印舞台收回事件。
+  干净环境下火箭能完整播 9.2 秒，说明不是时长或舞台 TTL 的问题。
+- 再用 `PERF_MOOD=look` 在 2 秒时注入心情 → 表演立刻消失。
+- 但第一版修法（表演期间忽略 mood 变化）没生效，加 `[motion] mut` 日志才看到真相：
+  期间有大量 `data-focus` 变更 —— `focus-client` 每 500ms 重写一次
+  `data-focus`，**值没变也会触发 MutationObserver**。
+  而观察器对任何属性变化都重新判断「当前有心情就取消」，
+  于是 mood 设上之后，下一次无关的 `data-focus` 写入把它带走了。
+
+**修法**：`watch()` 改成按属性分类处理。
+- `data-mood`：只在没有表演时打断；表演期间忽略
+- `data-state / dragging / travel / form / pull / walk / focus`：变了且 `blocked()` 才打断
+
+**验证**：
+- `PERF_TEST=rocket PERF_MOOD=look` → 完整播到 9.2 秒
+- `PERF_TEST=rocket PERF_FOCUS=1` → 2 秒处立刻收（该断的还断）
+- `npm test` 163 条
+
+**教训**：MutationObserver 对「同值写入」也会回调，别在里面无条件重算全局状态。
+
+**文件**：`renderer/motion.js`、`main.js`（调试钩子）
+
+---
+
+### 11:52 · 修「表演到一半中断」
+
+**现象**：右键 → 表演一下 → 选一个史诗，播到一两秒就断。
+
+**定位**：
+- 先加 `PERF_TEST` 追踪：每 500ms 采样 `dataset.performance`，并打印舞台收回事件。
+  干净环境下火箭能完整播 9.2 秒，说明不是时长或舞台 TTL 的问题。
+- 再用 `PERF_MOOD=look` 在 2 秒时注入心情 → 表演立刻消失。
+- 但第一版修法（表演期间忽略 mood 变化）没生效，加 `[motion] mut` 日志才看到真相：
+  期间有大量 `data-focus` 变更 —— `focus-client` 每 500ms 重写一次
+  `data-focus`，**值没变也会触发 MutationObserver**。
+  而观察器对任何属性变化都重新判断「当前有心情就取消」，
+  于是 mood 设上之后，下一次无关的 `data-focus` 写入把它带走了。
+
+**修法**：`watch()` 改成按属性分类处理。
+- `data-mood`：只在没有表演时打断；表演期间忽略
+- `data-state / dragging / travel / form / pull / walk / focus`：变了且 `blocked()` 才打断
+
+**验证**：
+- `PERF_TEST=rocket PERF_MOOD=look` → 完整播到 9.2 秒
+- `PERF_TEST=rocket PERF_FOCUS=1` → 2 秒处立刻收（该断的还断）
+- `npm test` 163 条
+
+**教训**：MutationObserver 对「同值写入」也会回调，别在里面无条件重算全局状态。
+
+**文件**：`renderer/motion.js`、`main.js`（调试钩子）
+
+---
+
+### 11:49 · 自己发的话也要从自己桌宠头顶冒出来
+
+**问题（用户提问）**：在面板里打字，消息是不是以气泡形式从「我的机器人」里冒出来？
+查完发现：**不是**。只有面板记录 + 对方桌宠冒泡，自己那只毫无反应。
+
+**做法**：
+- `preload.js` 加 `sayLocal(text, ms)` → IPC `peer:say-local`
+- `main.js` 校验发送方（主窗 / 联机面板），转成 `pet:cmd { type:'say' }` 给主窗，
+  复用 `pet.js` 里已有的 say 分支，不碰共享的 `80-mascot.js`
+- `peer-net.js` 在 `send('chat')` **成功后**才调，没进房时不冒（避免自说自话）
+
+**顺带修的时序 bug**：自己发的消息不走 `onMessage`，因此不会触发 `flushFrame()`，
+面板要等对面下一次心跳（最长 3 秒）才能看到刚说的话。现在发送成功后主动推一帧，
+60ms 内就到面板。
+
+**验证**：
+- `say-bubble: {"show":"1","txt":"我这边也要冒泡"}`（读主窗 `.qc-bot-bubble` 的 `data-show`）
+- 截图 `07-chat-self-bubble.png`：气泡在桌宠旁边，未越出窗口
+- 附件 `08-panel-self-echo.png`：A 面板里系统消息 + 自己的蓝色气泡
+- `09-panel-peer-received.png`：B 面板左侧收到同一条，带昵称「阿满」和时间
+- `npm test` 163 条全绿
+
+**版本**：0.21.2
+
+---
+
+### 11:53 · 成员进房：两边看到的不一样（并修掉「同时开机不演入场」）
+
+**用户提问**：别人加入我的房间时，我这边看到开门进来一只新的，那那边显示什么？一样吗？
+
+**查证**：不一样。
+- 房主：`entering=true` → 播入场（传送门/推门/边缘），入场结束再互相打招呼
+- 新人：`entering=false` → 房里的老成员只是淡入，不演入场
+
+这个不对称本身是对的（老成员本来就站在那儿，不该再「走进来」），
+但用一个真机实验发现了更严重的问题：**两人同时开机，两边都不演入场**。
+
+**根因**：`late = performance.now() - S.sessionStart > 5000`。
+握手本身要 3～5 秒，同时开机时对方的 hello 永远落在 5 秒窗口内，
+于是双方都认为「他早就在房里」，两只桌宠都只是淡入 —— 而这正好是用户最初要的场景
+（「两台电脑一开，两个桌宠从传送门里出来」）。
+
+**修法**：
+- hello 里带 `joinedAt`（各自的墙上进房时刻）
+- 收到 hello 时比较：`theirs < mine - 8000` → 他本来就在；否则（晚到或同时到）→ 播入场
+- 老版本没带这个字段 → 按「同时到」处理，照常播（降级不丢功能）
+- 老成员不会在新人那儿刷「X 加入了房间」；新人自己看到一条「你加入了房间」
+- 新人进房时，最先出现的那只老成员朝他挥手（`Q.motion.preview(bot,'hello')` +
+  本地 `greet`），只挥一只，不是全体起立
+
+**验证**（真机双实例，四组读数）：
+```
+先后进房 · 房主 A：[enter] 甲乙 entering=true
+先后进房 · 新人 B：[enter] 阿满 entering=false
+同时开机   · A：[enter] 甲乙 entering=true
+同时开机   · B：[enter] 阿满 entering=true
+```
+新人面板只显示「你加入了房间」（截图 `11-join-newcomer-view.png`），
+房主面板正常显示「甲乙 加入了房间」（`10-join-host-view.png`）。
+`npm test` 163 条全绿。
+
+**教训**：判断「对方是不是本来就在」不能拿自己的运行时长当代理指标 ——
+握手耗时、冷启动耗时都会把窗口吃掉。要让对方自己报时间。
+
+---
+
+### 12:00 · 表演与提醒能不能被对面看到
+
+**用户问**：我给我的桌宠放动画，他那边会显示吗？我这边有提醒，他那边会显示吗？
+
+**查证结论**：
+- 表演：**发得出去，但对面播不出来**。`pet.js` 会把 `perform` 的 id 通过 `act` 上行，
+  可 `peers.html` 没加载 `motion-epic.js`，访客层的 `Q.motion.actions` 只有 22 个快速动作，
+  `preview('rocket')` 直接 `return false`。对面看到的是「你的桌宠站着不动」。
+- 提醒：**完全不过网**。便签窗口、走过去、气泡全在主进程本地。
+
+**做法**：
+- `peers.html` 加载 `motion-epic.js`（必须在 `peers.js` 之前，`injectCss` 会往
+  `Q.mascot.CSS` 追加，访客层的 `<style>` 是从这份快照复制的）
+- 「随便来一个」没有 id：`perform` 之后读 `el.dataset.performance` 拿实际抽中的再上行
+- 提醒：`enqueueWalk()` 里 `peerSend({ action:'notice' })` → `effect {k:'notice'}`
+  → 访客层 `playNotice()`：气泡「🔔 有提醒」+ 点头，**一个字都不带**
+- 配置 `peerShareNotice`（默认开），面板设置里可关
+
+**踩坑**：
+- 第一次截图什么都没有，但 `epicNodes: 2`、`perf: "rocket"` 都在 —— 又是
+  `capturePage` 抓到旧合成帧。把截图时间从 4.2s 挪到 4.5s 就看到了。
+- 入站 `case 'effect'` 只认 `pat`，`notice` 被静默丢掉。加分支后才通。
+- 顺带发现「允许摸头 / 跟我说话」这个开关从上线起就没有任何代码读它，
+  已接到 `handleEvent()` 的总闸上。
+
+**验证**：
+- `12-performance-sync.png`：远端骑火箭 + 烟柱
+- `13-reminder-bell.png`：「🔔 有提醒」
+- 真机：A 触发 → B 访客层日志 `[notice] rlSfakd2QDWqAfnMmFDkK8`
+- `npm test` 163 条
+
+**版本**：0.22.0
+
+---
+
+### 12:16 · 给朋友一个能直接跑的整包
+
+**用户问**：想让对方下载我的桌宠，怎么给他？
+
+**现状**：之前只有「源代码文件夹 + 装 Node 跑 npm start」这一条路，等于没法给别人。
+而且桌宠有三个隐藏依赖，只发 desktop-pet 会直接白屏：
+
+1. 渲染层用 `../../quiz-copilot/content/80-mascot.js` 这种相对路径读共享贴图
+2. 运行时是 `node_modules/electron`（357 MB，electron.exe 一个就 249 MB）
+3. 主进程还读 `../quiz-copilot/icons/icon32.png`
+
+**做法**：`tools/pack-dist.js`
+- 摆成 `desktop-pet/` + `quiz-copilot/` 兄弟目录，再加一份 `开始使用.txt`
+- 排除 `tests/ tools/ dist/`、`*.local.json`（**私钥绝不能进包**）、临时截图
+- 排除开发期依赖：`@esbuild`（11 MB）、`@types`、`@trystero-p2p` / `trystero`
+  （打包产物 `renderer/vendor/trystero.js` 已经在仓库里，运行时不需要这个包）
+- 用 .NET 的 `ZipFile.CreateFromDirectory` 压缩（系统自带的 Compress-Archive
+  处理 380 MB 太慢）
+
+**产物**：`dist/quizcopilot-pet-0.22.0-win-x64.zip`，156 MB，解压 380 MB。
+
+**验证**（不是「应该能跑」）：
+- 把 zip 解压到临时目录，检查四项：`launch.vbs` 在、`electron.exe` 在、
+  `80-mascot.js` 在、`tools/release-key.local.json` **不在**
+- 直接在解压目录里跑 `node_modules/electron/dist/electron.exe .`，
+  桌宠正常出现、冒了「我到桌面上了」、`renderer-errors: []`
+
+**说明**：朋友不需要 Node / npm；第一次启动可能遇到 SmartScreen，
+点「更多信息 → 仍要运行」。之后更新不用重发整包。
+
+---
+
+## 与方案的偏差（明确记录，不是遗漏）
+### 1. 没有做 `bootstrap/` + `releases/<ver>/` 目录布局
+
+方案 §14 设想把程序放进 `releases/<ver>/`，由稳定的 `bootstrap/launcher.js` 按
+`active.json` 启动，更新时解压到新目录再切指针，天然原子。
+
+**实际选择**：退出时「备份 → 原地覆盖 → 失败倒回」的原地替换。
+
+**理由**：
+- 这套软件是「拷文件夹」分发，用户可能从任意目录启动；一旦 `active.json` 损坏或
+  路径写错，程序直接打不开，而更新器本身也在被替换的文件里，没有自救能力。
+- 原地替换虽然不原子，但有备份 + 失败回滚 + 健康标记，最坏情况是「这次没更上」，
+  不会「打不开」。对桌宠这种非关键应用，可用性比原子性重要。
+- 目录迁移必须动 `launch.vbs` 和用户快捷方式，我在这个环境里无法验证用户的真实安装。
+
+**以后要做的话**：先在文件夹副本上验证启动与 `node_modules` 向上解析，
+再让新版本**同时**支持两种布局（有 `active.json` 走 releases，没有就走根目录），
+最后才迁移，避免一次性切换。
+
+### 2. 多显示器只覆盖桌宠所在那块屏
+
+远端桌宠只有一个归一化坐标，画到所有屏幕上会出现「同一只宠物分身」。
+所以按桌宠所在显示器建一个覆盖层；把桌宠拖到另一块屏时，覆盖层跟着走。
+
+### 3. 跨网络实测仍未做
+
+同一台机器双开已通过（公共 Nostr 信令 + WebRTC 打洞）。手机热点 ↔ 家用 WiFi
+这类跨 NAT 场景需要第二台机器，我这边没有条件，已写进验证文档的未验证清单。
