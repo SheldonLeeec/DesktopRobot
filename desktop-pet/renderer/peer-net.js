@@ -298,8 +298,12 @@
       return;
     }
     const canonical = ['QC2-HELLO', env.roomEpoch, env.sessionId, pub].join('\n');
+    const sid = S.sessionId;
     Promise.resolve(api.peerCommand('verify', { pub: pub, canonical: canonical, sig: sig }))
       .then((r) => {
+        /* 验签是异步的：这期间可能已经离开房间或换了会话，
+           不认会话就会把刚清空的表又写脏（退房后还冒出「X 加入了房间」）。 */
+        if (sid !== S.sessionId || !S.on) return;
         if (!r || !r.ok || r.fp !== fp) {
           log('verify-fail');
           onLeave(peerId);
@@ -499,7 +503,8 @@
     S.sessionId = String(cfg.sessionId || eid());
     S.sessionStart = performance.now();
     S.joinedAt = Date.now();
-    S.table = new P.PeerTable({ max: S.maxPeople });
+    /* 上限算的是「房间总人数」，PeerTable 里只有远端成员，所以减 1 */
+    S.table = new P.PeerTable({ max: Math.max(1, S.maxPeople - 1) });
     S.seq.clear();
     S.seqWin.reset();
     S.dedupe.clear();
@@ -531,6 +536,23 @@
     if (S.lookTimer) clearInterval(S.lookTimer);
     S.lookTimer = setInterval(pumpLook, 400);
 
+    /* 连接没断但人没了（进程崩溃、拔网线）：12 秒标 suspect，20 秒移走。
+       注意表里记的是 performance.now()，必须用同一个时钟。 */
+    if (S.sweepTimer) clearInterval(S.sweepTimer);
+    S.sweepTimer = setInterval(() => {
+      if (!S.on || !S.table) return;
+      const r = S.table.sweep(performance.now());
+      if (!r || (!r.lost.length && !r.removed.length)) return;
+      for (const id of r.removed) {
+        const fp = S.peerFp.get(id);
+        S.peerFp.delete(id);
+        S.verified.delete(id);
+        S.helloAt.delete(id);
+        if (fp) { S.peerIds.delete(fp); S.entering.delete(fp); }
+      }
+      flushFrame();
+    }, 2000);
+
     /* 我这边的第一条系统消息应该是「我进房了」，
        而不是房里每个人的「X 加入了房间」（那对我是反的）。 */
     pushChat({ sys: true, text: '你加入了房间' });
@@ -545,6 +567,7 @@
     S.net = null;
     if (S.stateTimer) { clearInterval(S.stateTimer); S.stateTimer = 0; }
     if (S.lookTimer) { clearInterval(S.lookTimer); S.lookTimer = 0; }
+    if (S.sweepTimer) { clearInterval(S.sweepTimer); S.sweepTimer = 0; }
     S.lastLookKey = '';
     if (S.table) S.table.clear();
     S.verified.clear();

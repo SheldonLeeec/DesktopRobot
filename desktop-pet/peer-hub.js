@@ -63,6 +63,17 @@ class PeerHub extends EventEmitter {
     const a = this.petAnchor();
     if (!a) return null;
     const d = screen.getDisplayNearestPoint({ x: Math.round(a.x), y: Math.round(a.y) });
+
+    /* 拖到另一块屏了：覆盖层还停在旧屏，而 area 已经换成新屏，
+       toLocal 会整体偏一个屏幕宽，远端桌宠全部画到窗口外。
+       这里补一次重定位（reposition 内部会再调 touchAnchor(true)，用标志位防递归）。 */
+    if (!this._movingDisplay && this._displayId && d.id !== this._displayId) {
+      this._displayId = d.id;
+      this._movingDisplay = true;
+      setTimeout(() => { this._movingDisplay = false; this.reposition(); }, 0);
+      return this.anchor;
+    }
+    this._displayId = d.id;
     const area = d.workArea;
     const n = proto.normalizeAnchor(a, area);
     const halfW = area.width > 0 ? (a.w / 2) / area.width : 0.02;
@@ -193,8 +204,18 @@ class PeerHub extends EventEmitter {
     const cfg = this.getConfig();
     const peers = (this.lastSnap && Array.isArray(this.lastSnap.peers)) ? this.lastSnap.peers : [];
     const fromSnap = (this.lastSnap && Array.isArray(this.lastSnap.events)) ? this.lastSnap.events : [];
+    /* 取走就清空：setMuted / reposition / pushEvent 都会触发 _flush，
+       不清就会把上一条聊天、上一次击掌重放一遍。 */
+    if (this.lastSnap && Array.isArray(this.lastSnap.events)) this.lastSnap.events = [];
     const extra = this.extra ? this.extra.splice(0, this.extra.length) : [];
     const events = fromSnap.concat(extra);
+    /* 「客人不进截图」以前只在建窗时读一次，改了要重启才生效 */
+    const noCap = cfg.peerNoCapture !== false;
+    if (this._noCap !== noCap) {
+      this._noCap = noCap;
+      try { if (this.overlay && !this.overlay.isDestroyed()) this.overlay.setContentProtection(noCap); } catch (e) {}
+    }
+
     const d = this._display();
     const area = d.workArea;
     const bounds = (this.overlay && !this.overlay.isDestroyed())
@@ -368,7 +389,9 @@ class PeerHub extends EventEmitter {
         this.pushEvent({ k: 'prank', fp: 'FAKE1', kind: process.env.PEER_FAKE_PRANK });
       }
       // 截图用：2 秒后让第一只发起一次双人动作（验证替身接触）
-      if (!duoSent && t > 2 && process.env.PEER_FAKE_DUO) {
+      /* 入场动画没播完时，替身接触会被守卫挡掉（这是对的），
+         所以截图脚本可以用 PEER_FAKE_DUO_AT 把它往后挪 */
+      if (!duoSent && t > Number(process.env.PEER_FAKE_DUO_AT || 2) && process.env.PEER_FAKE_DUO) {
         duoSent = true;
         this.pushEvent({ k: 'duo', fp: 'FAKE0', id: process.env.PEER_FAKE_DUO });
       }

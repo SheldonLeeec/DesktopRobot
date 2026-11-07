@@ -170,7 +170,7 @@ class PrankRunner extends EventEmitter {
     this.shakeFile = '';
     this.cursorFile = '';
     this.stateFile = path.join(this.dir, 'rect-state.json');
-    this.child = null;
+    this.children = new Set();
     this.panicUntil = 0;
     this.history = [];
     this.rate = new Map();      // fp -> [timestamps]
@@ -223,12 +223,16 @@ class PrankRunner extends EventEmitter {
         { windowsHide: true, timeout: timeout || 5000 },
         (err, stdout, stderr) => {
           done = true;
-          this.child = null;
+          this.children.delete(child);
           const code = err && typeof err.code === 'number' ? err.code : (err ? -1 : 0);
-          resolve({ code: code, err: err ? String(err.message || err).slice(0, 160) : '' });
+          resolve({
+            code: code,
+            out: String(stdout || ''),
+            err: err ? String(err.message || err).slice(0, 160) : ''
+          });
         }
       );
-      this.child = child;
+      this.children.add(child);
       // execFile 的 timeout 会 kill，但 finally 不一定跑；这里只做兜底清理
       setTimeout(() => {
         if (!done) { try { child.kill(); } catch (e) {} }
@@ -262,12 +266,16 @@ class PrankRunner extends EventEmitter {
 
     if (level === 2) {
       const r = await this._ps(this.shakeFile, ['-Dx', '8', '-Times', '12', '-StateFile', this.stateFile], 4000);
-      const m = this._map(r, ['ok', 'blocked', 'no-window', 'maximized', 'rect-fail']);
+      const m = this._map(r, { 2: 'blocked', 3: 'no-window', 4: 'maximized', 5: 'rect-fail' });
       result = { ok: m.ok, level: level, why: m.why };
+      /* 脚本自己回读过窗口位置，restored=False 说明没能归位，别报成功 */
+      if (result.ok && /restored=False/i.test(r.out || '')) {
+        result = { ok: false, level: level, why: 'restore-failed' };
+      }
     } else {
       const dy = req.dy === 0 ? 0 : -90;
       const r = await this._ps(this.cursorFile, ['-Dx', '120', '-Dy', String(dy)], 4000);
-      const m = this._map(r, ['ok', 'blocked', 'taken', '', '', 'taken']);
+      const m = this._map(r, { 2: 'blocked', 6: 'taken' });
       result = { ok: m.ok, level: level, why: m.why };
     }
 
@@ -277,7 +285,7 @@ class PrankRunner extends EventEmitter {
 
   _map(r, reasons) {
     if (r.code === 0) return { ok: true, level: 0, why: '' };
-    const why = reasons[r.code] || ('exit-' + r.code);
+    const why = (reasons && reasons[r.code]) || ('exit-' + r.code);
     return { ok: false, level: 0, why: why };
   }
 
@@ -297,8 +305,30 @@ class PrankRunner extends EventEmitter {
 
   panic() {
     this.panicUntil = Date.now() + 30 * 60 * 1000;
-    if (this.child) { try { this.child.kill(); } catch (e) {} this.child = null; }
-    try { if (fs.existsSync(this.stateFile)) fs.unlinkSync(this.stateFile); } catch (e) {}
+
+    /* 杀进程不会执行脚本的 finally，窗口会停在偏移位置。
+       所以先记下状态文件里的原始坐标，再用脚本让它自己归位。
+       以前这里直接把状态文件删了 —— 等于把唯一的恢复依据扔掉。 */
+    let restore = null;
+    try {
+      if (fs.existsSync(this.stateFile)) {
+        restore = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      }
+    } catch (e) { restore = null; }
+
+    for (const c of Array.from(this.children)) {
+      try { c.kill(); } catch (e) {}
+    }
+    this.children.clear();
+
+    if (restore && restore.h) {
+      /* Times=0：不晃，只按记录归位，脚本结束时会自己删掉状态文件 */
+      this._ps(this.shakeFile, ['-Hwnd', String(restore.h), '-Dx', '0', '-Times', '0',
+        '-StateFile', this.stateFile], 6000).catch(() => {});
+    } else {
+      try { if (fs.existsSync(this.stateFile)) fs.unlinkSync(this.stateFile); } catch (e) {}
+    }
+
     this.emit('panic', { until: this.panicUntil });
     return { ok: true, until: this.panicUntil };
   }

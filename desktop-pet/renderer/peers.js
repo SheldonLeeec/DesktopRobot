@@ -93,8 +93,10 @@
       bot.dataset[k] = wear[k] || 'none';
     }
     bot.dataset.state = p.st || 'idle';
-    if (p.md) bot.dataset.mood = p.md;
-    else delete bot.dataset.mood;
+    /* 只在「远端表情真的变了」时写。原来无条件 delete，
+       鼠标靠近的 look 活不过一个帧间隔（20Hz），等于没接上。 */
+    if (p.md) { if (bot.dataset.mood !== p.md) bot.dataset.mood = p.md; }
+    else if (bot.dataset.mood && bot.dataset.mood !== 'look') delete bot.dataset.mood;
   }
 
   function place(n, x, y) {
@@ -287,12 +289,22 @@
     const a2 = { x: midX + gap, y: midY };
 
     let selfNode = null;
-    let guard = setTimeout(function () { cleanup(); }, 3200);
+    let animA = null;
+    let animB = null;
+    let guard = 0;
+    let cleaned = false;
 
+    /* 只清一次。原来用 contactBusy 当「已清过」的标记，
+       守卫计时器先跑到就会把后来的清理全部挡掉，替身会永久留在屏幕上。 */
     function cleanup() {
-      if (!contactBusy) return;
+      if (cleaned) return;
+      cleaned = true;
       contactBusy = false;
-      clearTimeout(guard);
+      if (guard) clearTimeout(guard);
+      /* fill:'forwards' 的动画结束后仍然压着 style.transform，
+         不 cancel 的话这只桌宠从此再也动不了。 */
+      try { animA && animA.cancel(); } catch (e) {}
+      try { animB && animB.cancel(); } catch (e) {}
       try { selfNode && selfNode.root.remove(); } catch (e) {}
       try { api.peerCommand('ghost', { on: false }); } catch (e) {}
       try {
@@ -312,6 +324,7 @@
 
         Q.director.cancel(n.fp, 'contact');
         n.animating = true;
+        guard = setTimeout(function () { cleanup(); }, 3200);
 
         selfNode = createNode({
           fp: '__self__',
@@ -340,8 +353,8 @@
           ];
         }
         const opt = { duration: DUR, easing: 'cubic-bezier(.35,.02,.25,1)', fill: 'forwards' };
-        const a = selfNode.root.animate(keys(p1, a1), opt);
-        const b = n.root.animate(keys(p2, a2), opt);
+        animA = selfNode.root.animate(keys(p1, a1), opt);
+        animB = n.root.animate(keys(p2, a2), opt);
 
         /* 相遇的瞬间炸一圈星，为的是让「碰到」读得出来 */
         setTimeout(function () {
@@ -351,8 +364,8 @@
         }, Math.round(DUR * 0.46));
 
         return Promise.all([
-          a.finished.catch(function () {}),
-          b.finished.catch(function () {})
+          animA.finished.catch(function () {}),
+          animB.finished.catch(function () {})
         ]).then(function () { cleanup(); return true; });
       })
       .catch(function () { cleanup(); return false; });

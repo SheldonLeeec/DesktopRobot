@@ -134,12 +134,19 @@ class PetUpdater extends EventEmitter {
     this.stateFile = path.join(this.dir, 'update-state.json');
     this.state = { etag: '', lastCheck: 0, skip: '', staged: '', version: '', notes: '' };
     this.busy = false;
+    this.applying = false;       // 只能有一次替换在飞
     this.timer = null;
     this.lastError = '';
   }
 
   start() {
     this._load();
+    /* 上次替换失败会留下这个标记。以前写了没人读，用户只看到桌宠「不见了」。 */
+    try {
+      if (fs.existsSync(path.join(this.app.getPath('userData'), 'update-failed.flag'))) {
+        this.lastError = 'update-failed';
+      }
+    } catch (e) {}
     this._first();
   }
 
@@ -243,6 +250,8 @@ class PetUpdater extends EventEmitter {
       }
 
       const ver = String(rel.tag_name).slice(5);
+      /* 版本号会进路径（staging/<ver>）和脚本，只认三段数字 */
+      if (!/^\d+\.\d+\.\d+$/.test(ver)) return { ok: false, reason: 'version' };
       if (compareVersion(ver, cur) <= 0) {
         this.emit('state', { state: 'latest', version: cur });
         return { ok: true, state: 'latest', version: cur };
@@ -284,6 +293,9 @@ class PetUpdater extends EventEmitter {
       signal: AbortSignal.timeout(30000)
     });
     if (!res.ok) throw new Error('http-' + res.status);
+    /* 先看声明长度：被劫持的下载源返回 2GB 时，等 arrayBuffer 读完就 OOM 了 */
+    const len = Number(res.headers.get('content-length'));
+    if (Number.isFinite(len) && len > cap) throw new Error('too-large');
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length > cap) throw new Error('too-large');
     return buf;
@@ -362,90 +374,137 @@ class PetUpdater extends EventEmitter {
     }
   }
 
-  _runCmd(lines) {
-    const file = path.join(this.dir, 'update-' + Date.now() + '.cmd');
-    fs.writeFileSync(file, lines.join('\r\n') + '\r\n', 'utf8');
-    const child = spawn('cmd.exe', ['/c', file], {
+  /* 生成脚本并后台启动。两个文件配合，各自解决一个问题：
+     1. update-xxx.ps1 —— 所有路径都在这里，用 UTF-8 BOM 落盘。
+        批处理按 OEM 代码页读文件，中文用户名（C:\Users\张三\...）会被读成乱码，
+        这个运行时认 BOM，所以真正的活交给它干。
+     2. update-xxx.cmd —— 只有 ASCII，靠 %~dp0 定位同目录的 ps1，
+        所以文件夹叫什么名字都不会乱码；它负责把脚本拉起来。
+     为什么不让 Node 直接起那个运行时：实测 detached 启动会立刻退出
+     （DETACHED_PROCESS 下没有控制台），不 detached 又会在父进程退出时被一起带走。
+     cmd 中转两个问题都没有。 */
+  _runScript(lines) {
+    const stamp = Date.now();
+    const ps1 = path.join(this.dir, 'update-' + stamp + '.ps1');
+    const cmd = path.join(this.dir, 'update-' + stamp + '.cmd');
+    fs.writeFileSync(ps1, '\uFEFF' + lines.join('\r\n') + '\r\n', 'utf8');
+    fs.writeFileSync(cmd,
+      '@echo off\r\n' +
+      'start "" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0update-' +
+      stamp + '.ps1' + '"\r\n' +
+      'exit /b 0\r\n',
+      'ascii');
+    const child = spawn('cmd.exe', ['/c', cmd], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true
     });
     child.unref();
-    return file;
+    return ps1;
   }
 
-  /* 等自己这个 PID 消失的批处理片段。
-     不能用 find "1234" —— tasklist 的内存列里也可能出现 1234，
-     会让脚本永远等下去。改用 CSV + 带引号的 "PID"。 */
+  /* 等自己这个 PID 消失。最多等 2 分钟，超时就照常往下走。 */
   _waitSelf() {
     return [
-      'set n=0',
-      ':wait',
-      'tasklist /FI "PID eq ' + process.pid + '" /FO CSV /NH 2>nul | find "\\"' + process.pid + '\\"" >nul',
-      'if errorlevel 1 goto go',
-      'set /a n+=1',
-      'if %n% GEQ 120 goto fail',
-      'timeout /t 1 /nobreak >nul',
-      'goto wait',
-      ':go'
+      '$pid0 = ' + process.pid,
+      'for ($i = 0; $i -lt 150; $i++) {',
+      '  if (-not (Get-Process -Id $pid0 -ErrorAction SilentlyContinue)) { break }',
+      '  Start-Sleep -Milliseconds 800',
+      '}'
     ];
   }
 
-  /* 退出时应用。写入一个等进程退出的 cmd，然后返回 true 让调用方 quit。 */
+  /* PowerShell 单引号字符串：内部单引号要写两遍 */
+  _q(v) {
+    return "'" + String(v).replace(/'/g, "''") + "'";
+  }
+
+  /* 退出时应用。写一个等进程退出的 ps1，然后返回 true 让调用方 quit。 */
   applyOnQuit() {
+    if (this.applying) return false;
     if (!this.state.staged || !fs.existsSync(this.state.staged)) return false;
     if (!this._writable()) {
       this.lastError = 'not-writable';
       return false;
     }
+    this.applying = true;
 
     const bak = path.join(this.dir, 'backup');
     const flag = path.join(this.app.getPath('userData'), 'update-done.flag');
     const fail = path.join(this.app.getPath('userData'), 'update-failed.flag');
+    const vbs = path.join(this.appDir, 'launch.vbs');
     const lines = [
-      '@echo off',
-      'setlocal',
+      '$ErrorActionPreference = "SilentlyContinue"',
+      '$app = ' + this._q(this.appDir),
+      '$bak = ' + this._q(bak),
+      '$stage = ' + this._q(this.state.staged),
+      '$flag = ' + this._q(flag),
+      '$fail = ' + this._q(fail),
+      '$vbs = ' + this._q(vbs),
       ...this._waitSelf(),
-      'if exist "' + bak + '" rd /s /q "' + bak + '"',
-      'robocopy "' + this.appDir + '" "' + bak + '" /E /XD node_modules tests tools dist .git /NFL /NDL /NJH /NJS >nul',
-      'robocopy "' + this.state.staged + '" "' + this.appDir + '" /E /NFL /NDL /NJH /NJS >nul',
-      'if errorlevel 8 goto fail',
-      'if exist "' + fail + '" del /q "' + fail + '"',
-      'echo %DATE% %TIME% > "' + flag + '"',
-      'start "" /D "' + this.appDir + '" "' + path.join(this.appDir, 'launch.vbs') + '"',
-      'exit /b 0',
-      ':fail',
+      'if (Test-Path $bak) { Remove-Item -Recurse -Force $bak -ErrorAction SilentlyContinue }',
+      /* 备份必须成功才动程序：备份残缺时升级，出问题就没得回滚 */
+      'robocopy $app $bak /E /XD node_modules tests tools dist .git /NFL /NDL /NJH /NJS | Out-Null',
+      'if ($LASTEXITCODE -ge 8) {',
+      '  Set-Content -Path $fail -Value ("backup-failed " + (Get-Date).ToString("s")) -Encoding UTF8',
+      '  Start-Process -FilePath $vbs',
+      '  exit 1',
+      '}',
+      'robocopy $stage $app /E /NFL /NDL /NJH /NJS | Out-Null',
+      'if ($LASTEXITCODE -ge 8) {',
       /* 复制失败就把备份倒回去，别留一个半新半旧的目录 */
-      'robocopy "' + bak + '" "' + this.appDir + '" /E /NFL /NDL /NJH /NJS >nul',
-      'echo %DATE% %TIME% robocopy failed > "' + fail + '"',
-      'exit /b 1'
+      '  robocopy $bak $app /E /NFL /NDL /NJH /NJS | Out-Null',
+      '  Set-Content -Path $fail -Value ("copy-failed " + (Get-Date).ToString("s")) -Encoding UTF8',
+      '  Start-Process -FilePath $vbs',
+      '  exit 1',
+      '}',
+      'if (Test-Path $fail) { Remove-Item $fail -Force -ErrorAction SilentlyContinue }',
+      'Set-Content -Path $flag -Value ((Get-Date).ToString("s")) -Encoding UTF8',
+      'Start-Process -FilePath $vbs',
+      'exit 0'
     ];
     try {
-      this._runCmd(lines);
+      this._runScript(lines);
+      /* 已经交给脚本了，别让 will-quit 再起一个 */
+      this.state.staged = '';
+      this.state.version = '';
+      this._save();
       return true;
     } catch (e) {
+      this.applying = false;
       this.lastError = 'spawn';
       return false;
     }
   }
 
   rollback() {
+    if (this.applying) return { ok: false, reason: 'busy' };
     const bak = path.join(this.dir, 'backup');
     if (!fs.existsSync(bak)) return { ok: false, reason: 'no-backup' };
     if (!this._writable()) return { ok: false, reason: 'not-writable' };
+    this.applying = true;
+
+    const vbs = path.join(this.appDir, 'launch.vbs');
     const lines = [
-      '@echo off',
-      'setlocal',
+      '$ErrorActionPreference = "SilentlyContinue"',
+      '$app = ' + this._q(this.appDir),
+      '$bak = ' + this._q(bak),
+      '$vbs = ' + this._q(vbs),
       ...this._waitSelf(),
-      'robocopy "' + bak + '" "' + this.appDir + '" /E /NFL /NDL /NJH /NJS >nul',
-      'if errorlevel 8 exit /b 1',
-      'start "" /D "' + this.appDir + '" "' + path.join(this.appDir, 'launch.vbs') + '"',
-      'exit /b 0'
+      'robocopy $bak $app /E /NFL /NDL /NJH /NJS | Out-Null',
+      'if ($LASTEXITCODE -ge 8) { exit 1 }',
+      'Start-Process -FilePath $vbs',
+      'exit 0'
     ];
     try {
-      this._runCmd(lines);
+      this._runScript(lines);
+      /* 回滚之后把暂存清掉：否则下次退出又会把坏版本装回来 */
+      this.state.staged = '';
+      this.state.version = '';
+      this._save();
       return { ok: true };
     } catch (e) {
+      this.applying = false;
       return { ok: false, reason: 'spawn' };
     }
   }

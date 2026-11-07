@@ -666,8 +666,20 @@ ipcMain.handle('chat:send', async (e, messages) => {
   }
 });
 
-ipcMain.handle('settings:get', () => Object.assign({}, loadConfig(), { hotkeyActive: answerHotkey }));
+/* 配置里有 apiKey / visionApiKey / bridgeToken，只给真正需要的几个窗口。
+   以前这两个通道谁都能调：访客层拿到 Key 之后，再改 baseUrl 就能把它寄走。 */
+function configSenderOk(e) {
+  return isSettingsSender(e) || isPeerPanelSender(e) ||
+    !!(win && !win.isDestroyed() && e.sender === win.webContents);
+}
+
+ipcMain.handle('settings:get', (e) => {
+  if (!configSenderOk(e)) return {};
+  return Object.assign({}, loadConfig(), { hotkeyActive: answerHotkey });
+});
+
 ipcMain.handle('settings:save', async (e, cfg) => {
+  if (!configSenderOk(e)) return { ok: false, reason: 'bad-sender' };
   const prev = loadConfig();
 
   /* 联机字段先过白名单：类型或范围不对就整份拒绝，别写进磁盘。
@@ -827,14 +839,16 @@ function openPeerPanel() {
     ? screen.getDisplayNearestPoint({ x: Math.round(a.x), y: Math.round(a.y) })
     : screen.getPrimaryDisplay();
   const area = d.workArea;
+  /* 实际高度可能被工作区压小，夹取必须用实际值，否则小屏上标题栏会跑到屏幕外 */
+  const H_real = Math.min(H, area.height - 16);
   let x = a ? Math.round(a.x - W + 90) : area.x + Math.round((area.width - W) / 2);
-  let y = a ? Math.round(a.y - H - 24) : area.y + Math.round((area.height - H) / 2);
+  let y = a ? Math.round(a.y - H_real - 24) : area.y + Math.round((area.height - H_real) / 2);
   x = Math.min(Math.max(x, area.x + 8), area.x + area.width - W - 8);
-  y = Math.min(Math.max(y, area.y + 8), area.y + area.height - H - 8);
+  y = Math.min(Math.max(y, area.y + 8), area.y + area.height - H_real - 8);
 
   peerPanelWin = new BrowserWindow({
     width: W,
-    height: Math.min(H, area.height - 16),
+    height: H_real,
     x: x,
     y: y,
     frame: false,
@@ -856,28 +870,43 @@ function openPeerPanel() {
     }
   });
 
-  peerPanelWin.setMenuBarVisibility(false);
-  peerPanelWin.loadFile(path.join(__dirname, 'renderer', 'peer-panel.html'));
-  peerPanelWin.once('ready-to-show', () => { peerPanelWin.show(); });
-  peerPanelWin.on('closed', () => { peerPanelWin = null; });
-  return peerPanelWin;
+  const w = peerPanelWin;
+  w.setMenuBarVisibility(false);
+  w.loadFile(path.join(__dirname, 'renderer', 'peer-panel.html'));
+  w.once('ready-to-show', () => { if (!w.isDestroyed()) w.show(); });
+  /* 只清自己：关掉后立刻重开，旧窗口的 closed 回调可能晚于新窗口创建，
+     无条件 peerPanelWin = null 会把新窗口的引用抹掉（多开 + 所有 IPC 变成 bad-sender）。 */
+  w.on('closed', () => { if (peerPanelWin === w) peerPanelWin = null; });
+  return w;
 }
 
 function closePeerPanel() {
-  if (peerPanelWin && !peerPanelWin.isDestroyed()) peerPanelWin.close();
+  const w = peerPanelWin;
   peerPanelWin = null;
+  if (w && !w.isDestroyed()) w.close();
 }
 
 function isPeerPanelSender(e) {
   return !!(peerPanelWin && !peerPanelWin.isDestroyed() && e.sender === peerPanelWin.webContents);
 }
 
+/* 覆盖层只画远端内容，不需要建房、改配置、拿密钥或执行系统动作。
+   给它一份白名单，别让一个渲染远端数据的页面握着 root 级权限。 */
+const OVERLAY_ALLOWED = new Set([
+  'greet', 'ghost', 'duo-local', 'overlay-ready', 'status', 'prank-in'
+]);
+
 ipcMain.handle('peer:command', async (e, action, arg) => {
   const a = String(action || '');
-  const fromMain = !!(win && e.sender === win.webContents);
+  const fromMain = !!(win && !win.isDestroyed() && e.sender === win.webContents);
   const fromOverlay = !!(peerHub && peerHub.overlayWin() === e.sender);
-  if (!fromMain && !fromOverlay && !isSettingsSender(e) && !isPeerPanelSender(e)) {
+  const fromPanel = isPeerPanelSender(e);
+  const fromSettings = isSettingsSender(e);
+  if (!fromMain && !fromOverlay && !fromSettings && !fromPanel) {
     return { ok: false, reason: 'bad-sender' };
+  }
+  if (fromOverlay && !fromMain && !OVERLAY_ALLOWED.has(a)) {
+    return { ok: false, reason: 'not-allowed' };
   }
 
   if (a === 'identity') {
@@ -893,10 +922,18 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     return { ok: ok, fp: ok ? fingerprintOf(String(q.pub)) : '' };
   }
   if (a === 'createRoom') return createRoom();
-  if (a === 'joinRoom') return joinRoom(arg);
+  /* 面板传的是 { invite }，开机自动进房传的是字符串，两种都要认。
+     以前直接把对象丢给 parseInvite，String({}) 得到 "[object Object]"，
+     手动加入永远报「邀请码不对」—— 自动进房能通，正好把这个挡住了。 */
+  if (a === 'joinRoom') {
+    const text = (arg && typeof arg === 'object') ? arg.invite : arg;
+    return joinRoom(text);
+  }
   if (a === 'invite') return { ok: true, invite: loadConfig().peerLastRoom || '' };
   if (a === 'copyInvite') {
-    try { clipboard.writeText(String(arg || '')); return { ok: true }; } catch (e) { return { ok: false }; }
+    const text = (arg && typeof arg === 'object') ? (arg.text || arg.invite || '') : arg;
+    if (!text) return { ok: false, reason: 'empty' };
+    try { clipboard.writeText(String(text)); return { ok: true }; } catch (e) { return { ok: false }; }
   }
   if (a === 'config') return { ok: true, cfg: publicSnapshot(loadConfig()) };
   /* 面板要能回填「邀请码 / TURN」这两个密钥字段；config 是脱敏版，不够用。
@@ -931,7 +968,8 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     return { ok: true };
   }
   if (a === 'prank') {
-    return { ok: peerSend(Object.assign({ action: 'prank' }, arg || {})) };
+    /* action 放最后：渲染层不能靠 arg.action 把一条 prank 变成 connect */
+    return { ok: peerSend(Object.assign({}, arg || {}, { action: 'prank' })) };
   }
   if (a === 'prank-in') {
     if (!prank) return { ok: false, reason: 'no-prank' };
@@ -941,7 +979,10 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     });
     // 视觉级由访客层播；L2/L3 已经在系统层执行完了
     if (r.ok && r.level === 1 && peerHub) {
-      peerHub.pushEvent({ k: 'prank', fp: q.fromFp, kind: q.kind });
+      /* 降级到视觉级时，晃窗 / 抢鼠标没有对应场景，
+         播「探头」比什么都不播更诚实 —— 至少要让人知道「他想整你，被你挡住了」 */
+      const kind = (q.kind === 'shake' || q.kind === 'steal') ? 'peek' : q.kind;
+      peerHub.pushEvent({ k: 'prank', fp: q.fromFp, kind: kind });
     }
     return r;
   }
@@ -954,7 +995,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     return { ok: true, result: r };
   }
   if (a === 'say' || a === 'act' || a === 'pat' || a === 'duo' || a === 'connect') {
-    return { ok: peerSend(Object.assign({ action: a }, arg || {})) };
+    return { ok: peerSend(Object.assign({}, arg || {}, { action: a })) };
   }
 
   return { ok: false, reason: 'unknown' };
@@ -980,10 +1021,13 @@ ipcMain.handle('peer:say-local', (e, arg) => {
 
 ipcMain.on('peer:log', (e, line) => {
   if (!process.env.PEER_DIAG) return;
+  const okSender = !!(win && !win.isDestroyed() && e.sender === win.webContents) ||
+    !!(peerHub && peerHub.overlayWin() === e.sender);
+  if (!okSender) return;
   try {
     fs.appendFileSync(
       path.join(app.getPath('temp'), 'pet-peer.log'),
-      new Date().toISOString() + ' ' + String(line) + '\n'
+      new Date().toISOString() + ' ' + String(line).slice(0, 500) + '\n'
     );
   } catch (err) {}
 });
@@ -3058,6 +3102,21 @@ if (!gotLock) {
           const wait = Math.max(500, Number(process.env.PANEL_SHOT_MS) || 900);
           setTimeout(async () => {
             try {
+              /* 调试用：PANEL_JOIN=<邀请码> 走一遍「粘贴邀请码 → 点加入」 */
+              if (process.env.PANEL_JOIN) {
+                const code = JSON.stringify(String(process.env.PANEL_JOIN));
+                await w.webContents.executeJavaScript(
+                  "(function(){var i=document.getElementById('obCode');var b=document.getElementById('obJoin');" +
+                  "if(!i||!b)return 0;i.value=" + code + ";b.click();return 1;})()"
+                );
+                await new Promise((r) => setTimeout(r, 1500));
+                const st = await w.webContents.executeJavaScript(
+                  "(function(){var m=document.getElementById('mTitle');" +
+                  "return JSON.stringify({onboard:!document.querySelector('.onboard').hidden," +
+                  "title:m?m.textContent:''});})()"
+                );
+                console.log('panel-join:', st);
+              }
               /* 自动发一条：验收面板输入 → 网络 → 对方面板这条链路 */
               if (process.env.PANEL_SEND) {
                 const text = JSON.stringify(String(process.env.PANEL_SEND).slice(0, 40));

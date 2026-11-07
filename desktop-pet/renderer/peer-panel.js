@@ -251,7 +251,7 @@
   $('sCopy').addEventListener('click', async () => {
     const code = $('sInvite').value.trim();
     if (!code) return;
-    const r = await cmd('copyInvite');
+    const r = await cmd('copyInvite', { text: code });
     toast(r && r.ok ? '邀请码已复制' : '复制失败，请选中邀请码后按 Ctrl+C', r && r.ok ? 'ok' : 'bad');
   });
   $('sLeave').addEventListener('click', async () => {
