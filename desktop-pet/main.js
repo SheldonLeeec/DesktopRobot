@@ -947,6 +947,10 @@ function setOverlayIgnore(ignore) {
   if (!overlay || overlay.isDestroyed()) return;
   if (overlay._qcIgnore === ignore) return;
   overlay._qcIgnore = ignore;
+  try {
+    fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
+      new Date().toISOString() + ' [overlay] ignore=' + ignore + '\n');
+  } catch (e) {}
   try { overlay.setIgnoreMouseEvents(ignore, { forward: true }); } catch (e) {}
 }
 
@@ -988,6 +992,7 @@ ipcMain.on('peer:mouse', (e, active) => {
 /* 主进程按系统光标轮询：窗口失焦后 mousemove 转发可能失效，
    这时不能再依赖渲染层的 mousemove 来决定要不要接管鼠标。 */
 let overlayHitTimer = 0;
+let overlayForceAt = 0;
 function startOverlayHitPoll() {
   if (overlayHitTimer) return;
   overlayHitTimer = setInterval(() => {
@@ -996,14 +1001,23 @@ function startOverlayHitPoll() {
     let b;
     try { b = overlay.getBounds(); } catch (e) { return; }
     const p = screen.getCursorScreenPoint();
+    const now = Date.now();
+    /* 每秒强制重设一次：raise / setAlwaysOnTop 会让 Windows 重建分层窗口，
+       穿透状态可能被重置，而 overlay._qcIgnore 缓存还记着旧值（以为已经设置过），
+       于是再也不下发 —— 表现就是远端刚刚浮上来，却怎么都拖不动。 */
     const take = shouldTakeOver({
       cursor: { x: p.x - b.x, y: p.y - b.y },
       rects: overlayRects,
       dragging: overlayDragging,
       lastTakeoverAt: overlayTakeoverAt,
-      now: Date.now()
+      now: now
     });
     setOverlayIgnore(!take);
+    /* 每秒无条件重发一次同值，矫正「窗口重建后系统状态与缓存不一致」 */
+    if (now - overlayForceAt > 1000) {
+      overlayForceAt = now;
+      try { overlay.setIgnoreMouseEvents(!take, { forward: true }); } catch (e) {}
+    }
   }, 120);
 }
 
@@ -2549,7 +2563,12 @@ if (!gotLock) {
     startOverlayHitPoll();
     /* 有窗口重新获得焦点时抬一次层级；快照高频时不再反复抬，避免远端闪烁 */
     app.on('browser-window-focus', () => {
-      try { if (peerHub) peerHub.raise(); } catch (e) {}
+      try {
+        if (!peerHub) return;
+        peerHub.raise();
+        /* raise 重建了分层窗口，缓存必须失效，否则下一次轮询不会重设穿透 */
+        if (peerHub.overlay) peerHub.overlay._qcIgnore = null;
+      } catch (e) {}
     });
 
     // 先按存下来的大小算好机器人边界，再建窗口，首帧就不会按错尺寸贴边
