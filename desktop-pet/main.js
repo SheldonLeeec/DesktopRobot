@@ -8,7 +8,8 @@
  * 业务逻辑一律不写在这里。
  * ============================================================ */
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage } = require('electron');
-const { shouldTakeOver, probeDue } = require('./overlay-hit');
+const { shouldTakeOver, probeDue, applyIgnore } = require('./overlay-hit');
+const { diffState } = require('./peer-snapshot');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');   // 只给 PEER_SHAKE_SELFTEST 用
@@ -945,13 +946,11 @@ const OVERLAY_ALLOWED = new Set([
 function setOverlayIgnore(ignore) {
   const overlay = peerHub && peerHub.overlay;
   if (!overlay || overlay.isDestroyed()) return;
-  if (overlay._qcIgnore === ignore) return;
-  overlay._qcIgnore = ignore;
+  try { if (!applyIgnore(overlay, ignore)) return; } catch (e) { return; }
   try {
     fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
       new Date().toISOString() + ' [overlay] ignore=' + ignore + '\n');
   } catch (e) {}
-  try { overlay.setIgnoreMouseEvents(ignore, { forward: true }); } catch (e) {}
 }
 
 /* 渲染层上报的访客命中盒（覆盖层窗口内 CSS 坐标）。
@@ -959,7 +958,7 @@ function setOverlayIgnore(ignore) {
 let overlayRects = [];
 let overlayRectsSeq = 0;
 let overlayRectsAt = 0;
-ipcMain.on('peer:hit-rects', (e, rects) => {
+ipcMain.on('peer:hit-rects', (e, rects, input) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   if (!Array.isArray(rects) || rects.length > 16) return;
   const out = [];
@@ -973,6 +972,11 @@ ipcMain.on('peer:hit-rects', (e, rects) => {
   overlayRects = out;
   overlayRectsSeq++;
   overlayRectsAt = Date.now();
+  // The heartbeat also repairs a lost drag-end IPC or a renderer reload.
+  if (input && typeof input.dragging === 'boolean') {
+    overlayDragging = input.dragging;
+    peerHub.inputDragging = overlayDragging;
+  }
 });
 
 /* 拖动状态：拖动期间绝不释放鼠标。
@@ -984,6 +988,7 @@ let overlayTakeoverAt = 0;
 ipcMain.on('peer:drag', (e, on) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   overlayDragging = on === true;
+  peerHub.inputDragging = overlayDragging;
   peerTrace('[overlay] renderer-drag=' + (overlayDragging ? 1 : 0));
   if (overlayDragging) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
   else {
@@ -1000,11 +1005,103 @@ ipcMain.on('peer:mouse', (e, active) => {
   if (active === true) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
 });
 
+let traceWrites = 0;
 function peerTrace(line) {
   try {
-    fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
-      new Date().toISOString() + ' ' + line + '\n');
+    const file = path.join(app.getPath('temp'), 'pet-peer.log');
+    fs.appendFileSync(file, new Date().toISOString() + ' ' + line + '\n');
+    /* 状态快照会让日志长得更快，超过 3MB 就轮转一份，别无限膨胀 */
+    if (++traceWrites % 200 === 0 && fs.statSync(file).size > 3 * 1024 * 1024) {
+      try { fs.renameSync(file, file + '.1'); } catch (e) {}
+    }
   } catch (e) {}
+}
+
+/* ---------------- 全量状态快照（诊断） ----------------
+   把「主进程看到的」和「渲染层看到的」合成一份，并和上一份做差。
+   用途：打开浏览器前后各抓一次，差异直接指出是哪一层变了。 */
+let lastDump = null;
+let dumpBusy = false;
+
+function overlayMainSnapshot() {
+  const overlay = peerHub && peerHub.overlay;
+  const o = { has: overlay && !overlay.isDestroyed() ? 1 : 0 };
+  if (!overlay || overlay.isDestroyed()) return o;
+  try {
+    const b = overlay.getBounds();
+    o.bounds = [b.x, b.y, b.width, b.height];
+    o.visible = overlay.isVisible() ? 1 : 0;
+    o.onTop = overlay.isAlwaysOnTop() ? 1 : 0;
+    o.focused = overlay.isFocused() ? 1 : 0;
+    o.ign = overlay._qcIgnore ? 1 : 0;
+    o.loading = overlay.webContents.isLoading() ? 1 : 0;
+  } catch (e) { o.err = String((e && e.message) || e).slice(0, 80); }
+  try {
+    const p = screen.getCursorScreenPoint();
+    o.cursor = [p.x, p.y];
+  } catch (e) {}
+  o.rects = overlayRects.map((r) => [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)]);
+  o.seq = overlayRectsSeq;
+  o.age = overlayRectsAt ? Date.now() - overlayRectsAt : -1;
+  o.drag = overlayDragging ? 1 : 0;
+  o.takeAgo = overlayTakeoverAt ? Date.now() - overlayTakeoverAt : -1;
+  try { o.winCount = BrowserWindow.getAllWindows().length; } catch (e) {}
+  return o;
+}
+
+/* 这个屏幕点上，系统认为最顶层是哪个窗口。只抓 1-3 只宠物，
+   一次 PowerShell 大约几百毫秒，只在手动抓取时用。 */
+function osTopAt(dipX, dipY) {
+  return new Promise((resolve) => {
+    try {
+      execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(__dirname, 'tools', 'win-top.ps1'),
+        '-X', String(Math.round(dipX)), '-Y', String(Math.round(dipY))],
+      { windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024 }, (err, stdout) => {
+        if (err) return resolve('err:' + String(err.message || err).slice(0, 80));
+        const line = String(stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+        try { resolve(JSON.parse(line)); } catch (e) { resolve(line.slice(0, 160)); }
+      });
+    } catch (e) { resolve('throw:' + String((e && e.message) || e).slice(0, 80)); }
+  });
+}
+
+async function dumpOverlayState(tag, withTop) {
+  if (dumpBusy) return null;
+  dumpBusy = true;
+  try {
+    const overlay = peerHub && peerHub.overlay;
+    const snap = { tag: tag, at: Date.now(), main: overlayMainSnapshot(), renderer: null };
+    if (overlay && !overlay.isDestroyed()) {
+      let r = null;
+      try {
+        r = await Promise.race([
+          overlay.webContents.executeJavaScript(
+            'window.__QC && window.__QC.dumpState ? window.__QC.dumpState() : null', true),
+          new Promise((res) => setTimeout(() => res({ err: 'dump-timeout' }), 1500))
+        ]);
+      } catch (e) { r = { err: String((e && e.message) || e).slice(0, 120) }; }
+      snap.renderer = r;
+    }
+    if (withTop && snap.main && snap.main.rects && snap.main.rects.length) {
+      const b = snap.main.bounds || [0, 0, 0, 0];
+      const tops = [];
+      for (const r of snap.main.rects.slice(0, 3)) {
+        tops.push(await osTopAt(b[0] + r[0] + r[2] / 2, b[1] + r[1] + r[3] / 2));
+      }
+      snap.top = tops;
+    }
+    peerTrace('[state] ' + tag + ' ' + JSON.stringify(snap));
+    if (lastDump) {
+      const d = diffState(lastDump, snap, 24);
+      peerTrace('[state] diff ' + lastDump.tag + '→' + tag + ' | ' +
+        (d.length ? d.join(' | ') : '(无变化)'));
+    }
+    lastDump = snap;
+    return snap;
+  } finally {
+    dumpBusy = false;
+  }
 }
 
 /* 渲染层还活着吗。
@@ -1044,6 +1141,20 @@ function probeOverlayAlive(overlay) {
 let overlayHitTimer = 0;
 let overlayLogAt = 0;
 let overlayHiddenLogAt = 0;
+let overlayCursorWasInside = false;
+function resetOverlayInput(clearRects) {
+  const ov = peerHub && peerHub.overlay;
+  if (ov && !ov.isDestroyed()) ov._qcIgnore = null;
+  if (clearRects) {
+    overlayRects = [];
+    overlayRectsAt = 0;
+    overlayDragging = false;
+    overlayTakeoverAt = 0;
+    overlayCursorWasInside = false;
+    if (peerHub) peerHub.inputDragging = false;
+    setOverlayIgnore(true);
+  }
+}
 function startOverlayHitPoll() {
   if (overlayHitTimer) return;
   overlayHitTimer = setInterval(() => {
@@ -1065,7 +1176,20 @@ function startOverlayHitPoll() {
     const x = p.x - b.x;
     const y = p.y - b.y;
     const age = overlayRectsAt ? now - overlayRectsAt : -1;
-    const take = shouldTakeOver({
+    const inside = shouldTakeOver({cursor: {x, y}, rects: overlayRects});
+    if (inside && !overlayCursorWasInside && !overlayDragging) {
+      // Recover from another application covering/reordering the overlay, even
+      // when forwarded mousemove never reaches Chromium. Do this once on entry.
+      peerHub.raise();
+    }
+    overlayCursorWasInside = inside;
+    if (overlayDragging && age > 3000) {
+      overlayDragging = false;
+      peerHub.inputDragging = false;
+      overlayTakeoverAt = 0;
+      setOverlayIgnore(true);
+    }
+    const take = age >= 0 && age <= 3000 && shouldTakeOver({
       cursor: { x: x, y: y },
       rects: overlayRects,
       dragging: overlayDragging,
@@ -2633,13 +2757,24 @@ if (!gotLock) {
     initDiet();
     /* 覆盖层鼠标接管的兜底：不依赖渲染层 mousemove 是否还收得到 */
     startOverlayHitPoll();
+
+    /* 诊断：每 20 秒抓一份全量状态；Ctrl+Alt+F9 手动抓一份，
+       并顺带问系统「这几只宠物所在地上，最顶层是谁」。 */
+    setInterval(() => {
+      const ov = peerHub && peerHub.overlay;
+      if (!ov || ov.isDestroyed() || !ov.isVisible()) return;
+      dumpOverlayState('auto', false);
+    }, 20000);
+    try {
+      const hot = globalShortcut.register('Control+Alt+F9', () => { dumpOverlayState('manual', true); });
+      peerTrace('[state] hotkey ' + (hot ? 'ok' : 'fail'));
+    } catch (e) {}
+
     /* 有窗口重新获得焦点时抬一次层级；快照高频时不再反复抬，避免远端闪烁 */
     app.on('browser-window-focus', () => {
       try {
         if (!peerHub) return;
         peerHub.raise();
-        /* raise 重建了分层窗口，缓存必须失效，否则下一次轮询不会重设穿透 */
-        if (peerHub.overlay) peerHub.overlay._qcIgnore = null;
       } catch (e) {}
     });
 
@@ -2680,6 +2815,7 @@ if (!gotLock) {
       peerHub.on('anchor', (a) => {
         if (win && !win.isDestroyed()) win.webContents.send('pet:anchor', a);
       });
+      peerHub.on('input-reset', (event) => resetOverlayInput(!!event.clearRects));
       peerHub.start();
     } catch (e) {
       peerHub = null;

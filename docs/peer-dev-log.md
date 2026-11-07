@@ -1618,3 +1618,59 @@ A STUCK、B/C MOVED。
 版本 `0.22.8 → 0.22.9`；产物 `desktop-pet-0.22.9.zip`（60 文件、验签通过、
 `zipSha256` 匹配、0 处哈希不一致）与 `quizcopilot-pet-0.22.9-win-x64.zip`（156 MB）。
 **未发布到公开站点**（诊断版不进分发链路）。
+
+---
+
+## 2026-11-07 21:55–22:10 · 0.22.10 全局状态快照（诊断增强）
+
+用户提出：能不能给「好友的机器人」做一次全局监测，分别抓「打开浏览器前」和
+「打开浏览器后」的完整状态，用来对比诊断。
+
+这个方向对，但**数据全不是重点，能对比才是重点**。所以做的是
+「结构化快照 + 差异 + 系统层顶层窗口」三件套。
+
+### 重要：工作区里有不是本会话做的改动
+21:49 落盘的未提交改动（注释为英文，来源应为另一个工具/会话）：
+`focusable` 在 Windows 上改为 `true`、`raise()` 在拖动中跳过、
+心跳里回传 `dragging`、`applyIgnore()` 只在成功时写缓存、`resetOverlayInput()`、
+心跳 age>3000ms 时强制释放。
+**本次没有改动这些逻辑**，只在其上叠加监测，并跑通全部测试确认组合是绿的。
+
+### 新增
+- `renderer/peers.js` → `window.__QC.dumpState()`：只读快照。
+  - 页面级：`visibilityState / hasFocus / dpr / innerWidth / petScale / viewport`；
+  - `frames`（rAF 帧计数，**停住就说明渲染不出帧**）、`hitSeq`、`hitKey`；
+  - 每只访客：`x/y/tx/ty`、真实命中盒 `bot`、`pointer-events`（根节点与 `.qc-bot` 各一份）、
+    `visibility/opacity/zIndex`、`dragging/animating/entered`、`isConnected`、
+    `dataset.queue/lost/away`；
+  - 拖动状态机：`drag{fp,moved,idle}`、`mouseActive`、`mouseSentAgo`、`offTimer`、
+    `cursor`、`director`。
+- `peer-snapshot.js` → `diffState(prev,next,limit)`：只报真正变化的字段，
+  过滤 `t/age/at/mouseSentAgo/takeAgo/seq/tag` 噪声，单次上限 24 条。
+- `main.js` → `dumpOverlayState(tag, withTop)`：
+  合成 `main`（bounds/visible/onTop/focused/ign/loading/rects/seq/age/drag/takeAgo/winCount）
+  与 `renderer`，写 `[state] tag {...}`，再写一行 `[state] diff 前→后 | …`。
+- 触发：**每 20 秒自动**（覆盖层可见时）+ **Ctrl+Alt+F9 手动**
+  （手动时额外问系统「这几只宠物所在地上最顶层是谁」）。
+- `tools/win-top.ps1`：`WindowFromPoint` + `GetAncestor` → 单行 JSON
+  `{x,y,hwnd,class,pid,proc,title}`。标题压成 ASCII，避免控制台编码破坏 JSON。
+  已加入 `release-pet.js` 的文件清单（62 个文件），否则整包里这条能力会静默失效。
+- `peerTrace` 增加日志轮转：超过 3MB 改名为 `.1`，快照不会把日志撑爆。
+
+### 修正
+- 快照里的 `inDom` 改用 `isConnected`：节点在 Shadow DOM 里，
+  `document.body.contains()` 永远是 false（第一次跑测试就暴露了，显示 `inDom:0`）。
+
+### 测试
+- 新增 `tests/peer-snapshot.test.js` 5 条（只报变化 / 空值 / 数组整体比较 /
+  噪声过滤 / 条目上限）。
+- `tests/peer-heartbeat-ui.cjs` 增加 7 条快照断言：
+  可调用、2 只访客、真实命中盒 `[723,640,75,78]`、状态字段齐全、
+  rAF 帧计数 `247 → 266`、`isConnected` 全 1、`.qc-bot` 的 `pointer-events=auto`。
+- 全量 **215 条单测全绿**；十个真窗口回归全 PASS。
+- `tools/win-top.ps1` 实测输出 `{"x":800,"y":400,...,"proc":"chrome"}`，可 `JSON.parse`。
+
+### 状态
+版本 `0.22.9 → 0.22.10`；`desktop-pet-0.22.10.zip`（62 文件、验签通过、
+`zipSha256` 匹配、0 处不一致）与 `quizcopilot-pet-0.22.10-win-x64.zip`（156 MB）。
+**未发布到公开站点。** 需要重启一次才会开始产出 `[state]` 行。

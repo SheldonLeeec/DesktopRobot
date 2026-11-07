@@ -96,6 +96,28 @@ app.whenReady().then(async () => {
     await wait(250);
     check('二次点击仍能命中（状态未残留）', logs.some((l) => l.line.includes('[drag] hit ')),
       logs.map((l) => l.line).join(' | ').slice(0, 160));
+
+    /* ---------- 3. 全量状态快照 ---------- */
+    const dump = await w.webContents.executeJavaScript('window.__QC && window.__QC.dumpState ? window.__QC.dumpState() : null');
+    check('dumpState 可调用', !!dump, JSON.stringify(dump && Object.keys(dump)));
+    check('快照里有两只访客', dump && dump.nodes === 2, 'nodes=' + (dump && dump.nodes));
+    check('每只都有真实命中盒', dump && Array.isArray(dump.rows) &&
+      dump.rows.every((r) => Array.isArray(r.bot) && r.bot.length === 4 && r.bot[2] > 10),
+      JSON.stringify(dump && dump.rows && dump.rows[0] && dump.rows[0].bot));
+    check('快照带拖动/鼠标状态字段', dump && ('drag' in dump) && ('mouseActive' in dump) &&
+      ('hitSeq' in dump) && ('frames' in dump), JSON.stringify(dump && {
+        drag: dump.drag, mouseActive: dump.mouseActive, hitSeq: dump.hitSeq, frames: dump.frames
+      }));
+    const f1 = dump && dump.frames;
+    await wait(320);
+    const dump2 = await w.webContents.executeJavaScript('window.__QC.dumpState()');
+    check('rAF 帧计数在增长（渲染还在出帧）', dump2 && dump2.frames > f1, f1 + ' → ' + (dump2 && dump2.frames));
+    check('快照不含 undefined 造成的空洞', dump && dump.rows.every((r) => r.bot && r.fp && r.nick !== undefined),
+      JSON.stringify(dump && dump.rows[0]));
+    check('节点在文档里（isConnected）', dump && dump.rows.every((r) => r.inDom === 1),
+      JSON.stringify(dump && dump.rows.map((r) => r.inDom)));
+    check('采到了 .qc-bot 的 pointer-events', dump && dump.rows.every((r) => typeof r.botPe === 'string' && r.botPe !== ''),
+      JSON.stringify(dump && dump.rows.map((r) => r.botPe)));
   } catch (e) {
     fails++;
     console.log('  FAIL 异常: ' + (e && e.stack || e));

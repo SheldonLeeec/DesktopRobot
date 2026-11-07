@@ -50,4 +50,13 @@ function probeDue(age, lastProbeAt, now, staleMs, gapMs) {
   return Number(now) - last > gap;
 }
 
-module.exports = { shouldTakeOver, shouldRaise, probeDue };
+// Cache only a successfully applied native state; failed calls must be retryable.
+function applyIgnore(window, ignore) {
+  if (!window || window.isDestroyed()) return false;
+  if (window._qcIgnore === ignore) return false;
+  window.setIgnoreMouseEvents(ignore, { forward: true });
+  window._qcIgnore = ignore;
+  return true;
+}
+
+module.exports = { shouldTakeOver, shouldRaise, probeDue, applyIgnore };

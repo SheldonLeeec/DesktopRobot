@@ -604,6 +604,9 @@
      mousemove 转发失效，鼠标移到宠物上时也能正常接管。 */
   let hitRectsAt = 0;
   let hitKey = '';
+  let hitSeq = 0;        // 已发出的心跳序号：和主进程日志里的 seq 对得上
+  let frameCount = 0;    // rAF 帧数：它停住就说明渲染已经不出帧了
+  (function tick() { frameCount++; requestAnimationFrame(tick); })();
   function pumpHitRects(force) {
     const now = performance.now();
     if (!force && now - hitRectsAt < 200) return;
@@ -624,7 +627,8 @@
        主进程的命中盒就会永久空白 → 永远判「光标不在宠物上」→ 永远穿透。 */
     if (key === hitKey && !force) return;
     hitKey = key;
-    try { if (api.peerHitRects) api.peerHitRects(rects); } catch (e) {}
+    hitSeq++;
+    try { if (api.peerHitRects) api.peerHitRects(rects, {dragging: !!drag}); } catch (e) {}
   }
 
   window.addEventListener('mousemove', e => {
@@ -662,7 +666,8 @@
     try { if (api.peerDrag) api.peerDrag(true); } catch (err) {}
     n.dragging = true;
     n.root.dataset.dragging = '1';
-    document.body.setPointerCapture(e.pointerId);
+    try { document.body.setPointerCapture(e.pointerId); }
+    catch (err) { diag('capture-failed'); endDrag(); }
   });
   window.addEventListener('pointermove', e => {
     if (!drag || !lastVp) return;
@@ -728,6 +733,70 @@
       endDrag();
     }
   }, 2000);
+
+  /* 全量状态快照（只读，不改任何状态）。
+     主进程按需调用，用来做「打开浏览器前 / 后」的对比：
+     差异会直接指出是层级、命中盒、还是拖动状态变了。 */
+  function dumpState() {
+    const now = performance.now();
+    const rows = [];
+    for (const n of nodes.values()) {
+      const row = {
+        fp: String(n.fp).slice(0, 6),
+        nick: n.name ? String(n.name.textContent).slice(0, 12) : '',
+        x: Math.round(n.x), y: Math.round(n.y),
+        tx: Math.round(n.tx), ty: Math.round(n.ty),
+        drag: n.dragging ? 1 : 0,
+        anim: n.animating ? 1 : 0,
+        entered: n.entered ? 1 : 0,
+        /* 节点挂在 Shadow DOM 里，document.body.contains 永远 false，
+           必须用 isConnected。 */
+        inDom: n.root.isConnected ? 1 : 0,
+        q: n.root.dataset.queue || '',
+        lost: n.root.dataset.lost || '',
+        away: n.root.dataset.away || ''
+      };
+      try {
+        const b = n.bot.getBoundingClientRect();
+        row.bot = [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)];
+      } catch (e) { row.bot = null; }
+      try {
+        const cs = getComputedStyle(n.root);
+        row.pe = cs.pointerEvents;
+        row.vis = cs.visibility;
+        row.op = cs.opacity;
+        row.z = cs.zIndex;
+      } catch (e) {}
+      try { row.botPe = getComputedStyle(n.bot).pointerEvents; } catch (e) {}
+      rows.push(row);
+    }
+    let director = null;
+    try {
+      if (Q.director && typeof Q.director.state === 'function') director = Q.director.state();
+    } catch (e) { director = 'err'; }
+    return {
+      t: Math.round(now),
+      frames: frameCount,
+      vis: document.visibilityState,
+      focus: document.hasFocus(),
+      dpr: window.devicePixelRatio,
+      inner: [innerWidth, innerHeight],
+      scale: petScale,
+      nodes: rows.length,
+      rows: rows,
+      drag: drag ? { fp: String(drag.n && drag.n.fp).slice(0, 6), moved: drag.moved || 0,
+        idle: Math.round(now - (drag.at || 0)) } : null,
+      mouseActive: mouseActive ? 1 : 0,
+      mouseSentAgo: mouseSentAt ? Math.round(now - mouseSentAt) : -1,
+      offTimer: offTimer ? 1 : 0,
+      cursor: lastCursor ? [Math.round(lastCursor.x), Math.round(lastCursor.y)] : null,
+      hitSeq: hitSeq,
+      hitKey: hitKey,
+      vp: lastVp ? { area: lastVp.area, bounds: lastVp.bounds } : null,
+      director: director
+    };
+  }
+  Q.dumpState = dumpState;
 
   function onData(data) {
     if (!data || !Array.isArray(data.peers)) return;

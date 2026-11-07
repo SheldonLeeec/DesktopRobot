@@ -3,6 +3,46 @@
 这个文件记录每个版本改了什么，方便交接和回看。
 版本号遵循「主版本.次版本.修订号」：加功能升次版本，修 bug 升修订号。
 
+## [桌宠 0.22.10] - 2026-11-07
+
+联机诊断增强：**给访客机器人做全局状态快照**，用来对比「打开浏览器前 / 后」。
+
+### 新增
+
+- `window.__QC.dumpState()`（渲染层）：一次性导出
+  - 端口：`visibilityState`、`hasFocus`、`devicePixelRatio`、`innerWidth/Height`、`petScale`、viewport；
+  - rAF **帧计数**（`frames`）——它停住就说明渲染不出帧了，比任何猜测都直接；
+  - 每只访客：`x/y/tx/ty`、真实命中盒 `bot`、`pointer-events`（根节点与 `.qc-bot` 各一份）、
+    `visibility`、`opacity`、`z-index`、`dragging`、`animating`、`isConnected`、
+    `dataset.queue/lost/away`；
+  - 拖动状态机：`drag{fp,moved,idle}`、`mouseActive`、`mouseSentAgo`、`offTimer`、
+    `cursor`、`hitSeq`、`hitKey`、`director`。
+- `peer-snapshot.js`：`diffState(prev, next)` 只报真正变化的字段，
+  自动过滤时间戳/心跳年龄这类噪声；单次最多 24 条，避免日志爆掉。
+- 主进程 `dumpOverlayState(tag, withTop)`：把主进程视角（`bounds/visible/onTop/focused/ign/
+  loading/rects/seq/age/drag/takeAgo/winCount`）与渲染层视角合成一份
+  `[state] tag {...}`，并追加一行 `[state] diff 前→后 | …`。
+- **触发方式**：
+  - 每 **20 秒**自动抓一次（覆盖层可见时）；
+  - **Ctrl+Alt+F9** 手动抓一次，并额外用 `tools/win-top.ps1` 问系统
+    「这几只宠物所在地上，最顶层是哪个窗口（hwnd/class/pid/proc/title）」——
+    这是唯一能区分「覆盖层被盖住」和「覆盖层在最上面却收不到点击」的证据。
+- 日志轮转：`pet-peer.log` 超过 3MB 自动改名为 `.1`，不会无限膨胀。
+
+### 修正
+
+- 快照里的 `inDom` 改用 `isConnected`：节点在 Shadow DOM 里，
+  `document.body.contains()` 永远是 false。
+
+### 测试
+
+- 新增 `tests/peer-snapshot.test.js`（5 条：只报变化、空值、数组整体比较、
+  噪声过滤、条目上限）。
+- `tests/peer-heartbeat-ui.cjs` 增加 7 条快照断言：可调用、两只访客、
+  真实命中盒、状态字段齐全、rAF 帧计数在增长、`isConnected`、
+  `.qc-bot` 的 `pointer-events`。
+- 全量单测 **215 条全绿**，十个真窗口回归全 PASS。
+
 ## [桌宠 0.22.9] - 2026-11-07
 
 诊断版：为「访客拖不动」补齐证据链。**不改拖动主逻辑**，只修两个确定的缺陷 + 加观测。

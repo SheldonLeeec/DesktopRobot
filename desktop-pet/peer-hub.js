@@ -47,6 +47,7 @@ class PeerHub extends EventEmitter {
     this.relays = { ok: 0, total: 0 };
     this.roomLabel = '';
     this.fakeTimer = null;
+    this.inputDragging = false;
   }
 
   start() {
@@ -162,7 +163,12 @@ class PeerHub extends EventEmitter {
     });
     win.webContents.on('unresponsive', () => hubLog('unresponsive'));
     win.webContents.on('responsive', () => hubLog('responsive'));
-    win.webContents.on('did-start-loading', () => hubLog('did-start-loading'));
+    win.webContents.on('did-start-loading', () => {
+      hubLog('did-start-loading');
+      this.ready = false;
+      this.inputDragging = false;
+      this.emit('input-reset', { clearRects: true });
+    });
     win.webContents.on('preload-error', (ev, p, err) =>
       hubLog('preload-error ' + String((err && err.message) || err).slice(0, 160)));
 
@@ -177,6 +183,8 @@ class PeerHub extends EventEmitter {
     win.on('closed', () => {
       this.overlay = null;
       this.ready = false;
+      this.inputDragging = false;
+      this.emit('input-reset', { clearRects: true });
     });
 
     this.overlay = win;
@@ -196,16 +204,7 @@ class PeerHub extends EventEmitter {
     const now = Date.now();
     const needRaise = shouldRaise(wasVisible, this._raisedAt, now);
     if (!wasVisible) win.showInactive();
-    if (!needRaise) return;
-
-    this._raisedAt = now;
-    // Windows 上 setAlwaysOnTop(level) 的 level 无效，层级只能靠 raise 顺序。
-    // 覆盖层自己也要抬：只抬主窗时，打开浏览器后覆盖层会被压到后面，
-    // 表现为「三个人还在浏览器上、自己却被盖住」，关掉浏览器后又拖不动。
-    try { win.moveTop(); } catch (e) {}
-    win.setAlwaysOnTop(true);
-    const pw = this.getPetWin();
-    if (pw && !pw.isDestroyed()) pw.moveTop();
+    if (needRaise) this.raise();
   }
 
   /* 焦点/层级变化时强制抬一次（不受节流限制），
@@ -213,17 +212,23 @@ class PeerHub extends EventEmitter {
   raise() {
     const win = this.overlay;
     if (!win || win.isDestroyed() || !win.isVisible()) return false;
+    // Never change native window styles/z-order while it owns pointer capture.
+    if (this.inputDragging) return false;
     this._raisedAt = Date.now();
+    if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true);
     try { win.moveTop(); } catch (e) {}
-    win.setAlwaysOnTop(true);
     const pw = this.getPetWin();
     if (pw && !pw.isDestroyed()) pw.moveTop();
+    // Every raise path, including snapshot-driven raises, must reconcile input.
+    this.emit('input-reset', { clearRects: false });
     return true;
   }
 
   _hide() {
     if (this.overlay && !this.overlay.isDestroyed() && this.overlay.isVisible()) {
       this.overlay.hide();
+      this.inputDragging = false;
+      this.emit('input-reset', { clearRects: true });
     }
   }
 
@@ -316,7 +321,7 @@ class PeerHub extends EventEmitter {
     const b = d.bounds;
     if (this.overlay && !this.overlay.isDestroyed()) {
       this.overlay.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
-      this.overlay.setAlwaysOnTop(true);
+      this.emit('input-reset', { clearRects: true });
     }
     this._flush();
   }

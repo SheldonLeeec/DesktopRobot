@@ -50,6 +50,9 @@ function collect() {
     files.push(name);
   }
   walk('renderer', files);
+  /* 诊断用的 PowerShell 小工具：手动抓取状态时会调用它问系统「最顶层是谁」。
+     必须一起打包，否则整包里这条能力会静默失效。 */
+  if (fs.existsSync(path.join(ROOT, 'tools', 'win-top.ps1'))) files.push('tools/win-top.ps1');
   return files.sort();
 }
 
