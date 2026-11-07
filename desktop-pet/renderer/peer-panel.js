@@ -95,7 +95,10 @@
       const el = $('tab-' + id);
       if (el) el.hidden = id !== name;
     }
-    if (name === 'set') loadCfg();
+    /* 只在还没加载过时读配置。以前每次切回设置都 loadCfg，
+       会把用户刚改、还没点「保存」的界面状态整个盖回磁盘值 ——
+       表现就是开关「自己关上了」。 */
+    if (name === 'set' && !cfg) loadCfg();
   }
 
   for (const b of document.querySelectorAll('.tabs button')) {
@@ -556,8 +559,35 @@
     if (r && r.ok && r.cfg) fillCfg(r.cfg);
   }
 
-  for (const id of ['swShowName', 'swGreet', 'swContact', 'swPat', 'swNotice', 'swNoCap', 'swIdle', 'swHideReceipts']) {
-    $(id).addEventListener('click', () => setSw($(id), !swOn($(id))));
+  /* 开关类设置点一下就落盘。它们不像输入框那样有明显的「改完点保存」预期，
+     以前只改界面，切个页就被 loadCfg 覆盖，看起来就像「自动关上了」。
+     保存失败则把开关回滚，不让界面骗人。 */
+  const SW_KEY = {
+    swShowName: 'peerShowName',
+    swGreet: 'peerGreet',
+    swContact: 'peerDuoContact',
+    swPat: 'peerAllowPat',
+    swNotice: 'peerShareNotice',
+    swNoCap: 'peerNoCapture',
+    swIdle: 'peerIdleHide',
+    swHideReceipts: 'peerHideReceipts'
+  };
+  for (const id of Object.keys(SW_KEY)) {
+    $(id).addEventListener('click', async () => {
+      const next = !swOn($(id));
+      setSw($(id), next);
+      const patch = {};
+      patch[SW_KEY[id]] = next;
+      const r = await cmd('set', patch);
+      if (r && r.ok) {
+        cfg = Object.assign({}, cfg, r.cfg || patch);
+        toast('已保存', 'ok');
+      } else {
+        setSw($(id), !next);
+        const err = r && r.errors && r.errors[0];
+        toast('保存失败' + (err ? '：' + err.key + ' ' + err.reason : ''), 'bad');
+      }
+    });
   }
 
   $('btnSave').addEventListener('click', async () => {
