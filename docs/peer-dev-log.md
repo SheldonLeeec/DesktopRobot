@@ -1674,3 +1674,37 @@ A STUCK、B/C MOVED。
 版本 `0.22.9 → 0.22.10`；`desktop-pet-0.22.10.zip`（62 文件、验签通过、
 `zipSha256` 匹配、0 处不一致）与 `quizcopilot-pet-0.22.10-win-x64.zip`（156 MB）。
 **未发布到公开站点。** 需要重启一次才会开始产出 `[state]` 行。
+
+## 2026-11-08 · 0.23.0 → 0.23.1：联机社交 + 设置入口归位
+
+### 新增
+- **照片**：`img` 分片协议，12000 base64/片（单条 <13KB，刻意压在 trystero 16KB
+  的「直发→文件提案」阈值以下）；收端按 `(fp, iid)` 聚合，最多 6 张并发、4MB、
+  45 秒超时；主进程落盘 `userData/peer-images/` 并生成 360px 缩略图；
+  聊天记录只留 `{id,w,h}`，缩略图/原图都按需经 IPC 取。
+- **撤回**：`recall` + `chat.mid`，2 分钟窗口；只认「这条消息原本就是他发的」。
+- **叮**：复用 `effect.k='ding'`，主窗 WebAudio 合成门铃；成员行铃铛 + 互动页卡片。
+- **留言木牌**：`peerNote` 随 `state`/`hello` 同步；`peer-extra.js` 统一渲染，
+  访客层按左右空位自动翻边（`.qc-peer[data-sign-side="right"]`）。
+- **活动状态**：复用 app-watch，只发类别 + 软件名，不发窗口标题。
+- **多人互动目标**：左栏点成员 = 选中，互动带 `to`；不选 = 全房间。
+- **开机自启**：`app.setLoginItemSettings`，开发态带 app 目录参数。
+
+### 修正
+- 恶作剧本地演错对象：原来本地也推 `prank` 事件（带 peer fp），演在对面身上；
+  改成 ghost 本体 + 在覆盖层放自己的替身播同一场景（`selfPrank`）。
+- 设置入口：开机自启/自动更新/启动回房从好友面板搬到主设置「启动与更新」；
+  `settings:get` 返回登录项真实状态，`settings:save` 写登录项并回填；
+  改更新频率调用 `updater.reschedule()` 立刻重排。
+- 聊天气泡被 `.log` 的 stretch 拉成整条；成员副标题折成两行。
+
+### 测试
+- 新增 `tests/peer-social.test.js` 13 条；三个真窗口验收
+  （面板 / 访客层 / 主窗木牌）+ `settings-ui` 覆盖新页签和保存字段。
+- 全量 **229 条单测全绿**；settings/peer-settings/social/overlay/pet-note/layout 六个 UI 全 PASS。
+
+### 状态
+版本 `0.23.1`；`desktop-pet-0.23.1.zip`（63 文件、验签通过、zipSha256 匹配、
+63 个文件哈希 0 处不一致）与 `quizcopilot-pet-0.23.1-win-x64.zip`（156 MB）。
+已发布到公开站点：`quizcopilot-pet-release.app.workbuddy.host`，并跑过一次
+真实 Electron 主进程的 `check({force:true})`，返回 `staged 0.23.1`。
