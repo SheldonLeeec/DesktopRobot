@@ -211,3 +211,46 @@ test('周报带上体重趋势：一周 -0.5kg', () => {
   assert.equal(w.weight.deltaKg, -0.5);
   assert.equal(w.weight.days, 6);
 });
+
+test('16:8：第一顿开启窗口，8 小时后关窗', () => {
+  let t = at('2026-11-05T12:10:00');
+  const e = new DietEngine({ settings: { fastPlan: '16:8' } }, () => t);
+  assert.equal(e.summary().fasting.state, 'waiting');
+
+  e.addMeal({ at: t, slot: 'lunch', items: [{ name: '米饭', grams: 150 }] });
+  let f = e.summary().fasting;
+  assert.equal(f.state, 'open');
+  assert.equal(f.startLabel, '12:10');
+  assert.equal(f.endLabel, '20:10');
+  assert.equal(Math.round(f.leftMs / 60000), 480);
+
+  t = at('2026-11-05T20:15:00');
+  f = e.summary().fasting;
+  assert.equal(f.state, 'closed');
+  assert.equal(f.leftMs, 0);
+});
+
+test('16:8：窗口快关与刚关各提醒一次，且不再催早餐', () => {
+  let t = at('2026-11-05T12:10:00');
+  const e = new DietEngine({ settings: { fastPlan: '16:8', quietFrom: '23:00', quietTo: '06:00' } }, () => t);
+  e.addMeal({ at: t, slot: 'lunch', items: [{ name: '米饭', grams: 150 }] });
+
+  t = at('2026-11-05T19:50:00');
+  const soon = e.dueDietReminders(t);
+  assert.ok(soon.some((r) => r.kind === 'fast-soon' && /20 分钟/.test(r.title)), JSON.stringify(soon));
+
+  t = at('2026-11-05T20:15:00');
+  e.data.sentKeys = [];
+  const closed = e.dueDietReminders(t);
+  assert.ok(closed.some((r) => r.kind === 'fast-end' && /不能再吃/.test(r.title)), JSON.stringify(closed));
+
+  const t2 = at('2026-11-06T09:45:00');
+  const e2 = new DietEngine({ settings: { fastPlan: '16:8' } }, () => t2);
+  const due = e2.dueDietReminders(t2);
+  assert.equal(due.some((r) => /breakfast/.test(r.kind)), false);
+});
+
+test('16:8 关掉后 summary 不再带窗口', () => {
+  const e = mk({});
+  assert.equal(e.summary().fasting.on, false);
+});

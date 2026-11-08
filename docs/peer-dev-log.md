@@ -1708,3 +1708,37 @@ A STUCK、B/C MOVED。
 63 个文件哈希 0 处不一致）与 `quizcopilot-pet-0.23.1-win-x64.zip`（156 MB）。
 已发布到公开站点：`quizcopilot-pet-release.app.workbuddy.host`，并跑过一次
 真实 Electron 主进程的 `check({force:true})`，返回 `staged 0.23.1`。
+
+## 2026-11-08 · 0.24.0：稳定性修复 + 几个小功能
+
+### 修正
+- **应用识别乱码**：Windows 命令行管道默认 GBK，Node 按 UTF-8 读。改为脚本输出
+  Base64（进程名 + ProductName + FileDescription），Node 解码后再匹配；
+  `TABLE` 补 B 站中文进程名、雅思哥、鸣潮，`ALIASES` 用产品名兜底；
+  未知软件 `key='other'`、name 为空，界面显示「在用电脑」。
+- **全屏置顶**：主窗与访客层统一 `screen-saver` 层级；app-watch 在浏览器 /
+  视频 / 游戏前台时每 4 秒 `moveTop`，并跳过自己面板 / 设置页获得焦点时。
+- **话痨 0 不生效**：`focus-client.paint()` 以前每次都把 `Q.S.chatLevel` 写成 0/2。
+  改成只维护 `Q.S.chatMuted`，`82-chat.level()` 在静音时返回 0，用户设置不再被覆盖。
+- **保存报错**：`peerPrankCooldown` / `peerPrankHourly` 从 `enum`（只收字符串）
+  改为 `int + values`，整份保存不再报 `type`。
+- **开机自启**：新增 `autostart.js`。优先写 HKCU Run 键并读回验证，
+  失败退到 Startup 文件夹 `.lnk`；关闭时两处都清。设置页异步读真实状态。
+- **更新后不重启**：更新脚本用 `electron.exe + appDir` 直接拉起（WSH 被禁用也能起），
+  不再 `Start-Process $vbs`；启动后读 `update-done.flag` 弹托盘提示。
+- **活动文案**：只到软件层，`正在哔哩哔哩` / `正在文件管理器`；未知 → `在用电脑`。
+
+### 新增
+- 好友面板右下角自定义缩放手柄 + `peer-panel.json` 记忆尺寸。
+- `hidePet()`：托盘「收起桌宠（联机不断）」/ `Ctrl+Alt+H`，保留房间与访客层。
+- 访客层右键某只桌宠 → 原生菜单：摸一下 / 叮一下 / 击掌 / 送礼物。
+- 饮食 16:8：`fastPlan`、`fasting()`、`fast-soon` / `fast-end` 提醒；
+  窗口显示「今天还能吃到 HH:MM，还剩 …」；开启后不催早餐。
+- 发布站 `history.json` + `tools/sync-site-history.js`：保留每个版本日志与
+  仍存在的安装包；完整包只留最近两个。
+
+### 测试
+- 新增 `app-watch` / `autostart` / `chat-mute` / 16:8 / 面板缩放 / 右键 /
+  更新重启脚本的用例；全量 244 条单测通过。
+- 10 个真窗口验收全 PASS（settings / peer-settings / social / overlay /
+  pet-note / layout / hover / resize / diet-fast / drag-stuck）。

@@ -208,14 +208,19 @@
     shadow.appendChild(st);
   }
 
-  /* 「正在看视频 · 哔哩哔哩」。类别认不出来就退回软件名。 */
+  /* 只说到软件这一层：「正在哔哩哔哩」「正在文件管理器」。
+     认不出来的软件退到「在用电脑」，不把进程名 / 乱码传给朋友。 */
   function activityText(k, n) {
     const key = String(k || '');
     if (!key) return '';
-    const name = String(n || '').slice(0, 24);
+    /* 对方可能还在旧版本：它发来的进程名是 GBK 乱码。
+       这里再兜一层，乱码一律当作「没名字」。 */
+    let name = String(n || '').slice(0, 24).trim();
+    if (/[\uFFFD]|锟斤拷|烫烫烫|Ã.|Â.|â€/.test(name)) name = '';
+    if (key === 'other') return name ? '正在' + name : '在用电脑';
+    if (name) return '正在' + name;
     const label = ACTIVITY[key];
-    if (!label) return name ? '正在用 ' + name : '';
-    return '正在' + label + (name ? ' · ' + name : '');
+    return label ? '正在' + label : '在用电脑';
   }
 
   /**

@@ -255,3 +255,17 @@ test('reschedule 立刻按新配置重排；关掉自动更新就清掉定时器
   assert.equal(off.timer, null, '关闭后不应再排');
   clearTimeout(old2);
 });
+
+test('更新脚本直接重启 electron.exe，不依赖 .vbs 文件关联', () => {
+  const u = mkUpdater();
+  u.state.staged = u.appDir;
+  u._writable = () => true;
+  let lines = null;
+  u._runScript = (l) => { lines = l; };
+  assert.equal(u.applyOnQuit(), true);
+  const script = lines.join('\n');
+  assert.ok(script.includes('node_modules\\electron\\dist\\electron.exe'), '要直接起 electron');
+  assert.ok(script.includes('$launch'), '要定义重启入口');
+  assert.ok(script.includes('& $launch'), '失败与成功路径都要调用重启');
+  assert.ok(!/Start-Process -FilePath \$vbs/.test(script), '不能再依赖 .vbs 关联');
+});

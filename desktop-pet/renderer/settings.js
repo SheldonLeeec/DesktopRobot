@@ -63,6 +63,7 @@
     $('dTarget').textContent = t.kcal ? `${t.kcal}${warn ? '（' + warn + '）' : ''}` : '—';
 
     setSw($('swDWater'), s.remindWater !== false);
+    setSw($('swDFast'), s.fastPlan === '16:8');
     setSw($('swDFruit'), s.remindFruit !== false);
     setSw($('swDVeg'), s.remindVeg !== false);
     setSw($('swDProtein'), s.remindProtein !== false);
@@ -94,6 +95,7 @@
 
     const d = await api.dietCommand('settings', {
       remindWater: swOn($('swDWater')),
+      fastPlan: swOn($('swDFast')) ? '16:8' : 'off',
       remindFruit: swOn($('swDFruit')),
       remindVeg: swOn($('swDVeg')),
       remindProtein: swOn($('swDProtein')),
@@ -397,7 +399,7 @@
   }
 
 
-  ['swDWater', 'swDFruit', 'swDVeg', 'swDProtein', 'swDLog'].forEach((id) => {
+  ['swDWater', 'swDFruit', 'swDVeg', 'swDProtein', 'swDLog', 'swDFast'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('click', () => setSw(el, !swOn(el)));
   });

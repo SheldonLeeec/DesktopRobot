@@ -30,7 +30,7 @@ window.__updInstalls = 0;
 
 const diet = {
   profile: { sex: 'male', birthYear: 2000, heightCm: 175, weightKg: 70, targetWeightKg: 65, activity: 1.375, deficit: 500, allergies: '' },
-  settings: { remindWater: true, remindFruit: true, remindVeg: true, remindProtein: true, remindLog: true, quietFrom: '22:30', quietTo: '07:30' }
+  settings: { remindWater: true, remindFruit: true, remindVeg: true, remindProtein: true, remindLog: true, quietFrom: '22:30', quietTo: '07:30', fastPlan: 'off' }
 };
 
 window.petAPI = {

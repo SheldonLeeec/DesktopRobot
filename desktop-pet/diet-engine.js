@@ -29,7 +29,9 @@ const DEF_SETTINGS = {
   quietTo: '07:30',
   dailyCap: 12,
   photoKeep: true,
-  useModel: true
+  useModel: true,
+  /* 16:8 轻断食：'off' 或 '16:8'。第一顿开始计时，8 小时内吃完。 */
+  fastPlan: 'off'
 };
 
 const ACTIVITY = [1.2, 1.375, 1.55, 1.725];
@@ -381,6 +383,48 @@ class DietEngine {
     return this.data.meals.filter((m) => m.date === date);
   }
 
+  /* ---------------- 16:8 轻断食 ----------------
+   * 以「当天第一顿」为进食窗口起点，8 小时后关窗。
+   * 不额外存状态：删掉第一顿，窗口就跟着重算，不需要同步两份数据。 */
+  fasting(date, meals, at) {
+    const on = this.data.settings.fastPlan === '16:8';
+    if (!on) return { on: false };
+    const key = date || dayKey(this.now());
+    const list = (meals || this.mealsOf(key)).slice().sort((a, b) => a.at - b.at);
+    const first = list[0];
+    const now = Number(at) || this.now();
+    const isToday = key === dayKey(now);
+    const hours = 8;
+    const label = (ts) => {
+      const d = new Date(ts);
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    };
+
+    if (!first) {
+      return {
+        on: true, plan: '16:8', hours: hours,
+        state: isToday ? 'waiting' : 'empty',
+        startAt: 0, endsAt: 0, leftMs: 0,
+        startLabel: '', endLabel: ''
+      };
+    }
+
+    const start = Number(first.at) || 0;
+    const endsAt = start + hours * 3600 * 1000;
+    const leftMs = endsAt - now;
+    const state = !isToday ? 'past' : leftMs > 0 ? 'open' : 'closed';
+    return {
+      on: true, plan: '16:8', hours: hours,
+      state: state,
+      startAt: start, endsAt: endsAt,
+      leftMs: Math.max(0, leftMs),
+      startLabel: label(start), endLabel: label(endsAt),
+      /* 跨过午夜时提示一下「明天几点关窗」，避免显示成 07:10 让人以为早上才开 */
+      overnight: new Date(endsAt).getDate() !== new Date(start).getDate(),
+      firstMeal: first.id
+    };
+  }
+
   summary(date) {
     const key = date || dayKey(this.now());
     const meals = this.mealsOf(key);
@@ -487,6 +531,7 @@ class DietEngine {
       },
       totals: intake,
       meals,
+      fasting: this.fasting(key, meals),
       target: t
     };
   }
@@ -609,6 +654,20 @@ class DietEngine {
 
     // 每次最多发一条「吃的」提醒 + 一条喝水，按优先级取第一条还没发过的
     const food = [];
+    /* 用传进来的 now 重算一次：summary() 内部用的是引擎时钟，
+       测试 / 补算历史日期时两者可能不是同一时刻。 */
+    const fast = this.fasting(date, s.meals, now);
+
+    /* 16:8：窗口快关 / 刚关，属于时间点事件，优先于营养类提醒。
+       一天各只发一次，由 sentKeys 去重。 */
+    if (fast.on && fast.state === 'open' && fast.leftMs > 0 && fast.leftMs <= 30 * 60000) {
+      const mins = Math.max(1, Math.ceil(fast.leftMs / 60000));
+      food.push(['fast-soon', `16:8：进食窗口还剩 ${mins} 分钟（到 ${fast.endLabel}），之后只喝水`]);
+    }
+    if (fast.on && fast.state === 'closed' && now - fast.endsAt <= 30 * 60000) {
+      food.push(['fast-end', `16:8：进食窗口 ${fast.endLabel} 已结束，今天不能再吃了，喝水就好`]);
+    }
+
     // 营养类一天最多一条：水果/蔬菜/蛋白/空热量/日报/微量互斥，谁先到点谁发
     const nutritionSent = ['fruit', 'veg', 'protein', 'empty', 'daily', 'micro'].some((k) =>
       sent.has(`${date}|${k}`)
@@ -617,6 +676,8 @@ class DietEngine {
     // 1) 哪个饭点还没记（过了 40 分钟才提醒，最多等 2 小时）
     const slots = [['breakfast', 9 * 60 + 30], ['lunch', 13 * 60 + 30], ['dinner', 20 * 60]];
     for (const [slot, at] of slots) {
+      /* 16:8 本来就会跳过早餐，别催他记一顿他故意不吃的饭 */
+      if (fast.on && slot === 'breakfast') continue;
       if (hm < at || hm > at + 120) continue;
       if (s.meals.some((m) => m.slot === slot)) continue;
       food.push(['log-' + slot, `${SLOT_CN[slot]}还没记，说一句或者拍张照就行`]);
@@ -716,6 +777,10 @@ class DietEngine {
       case 'settings':
         for (const k of Object.keys(DEF_SETTINGS)) {
           if (arg[k] === undefined) continue;
+          if (k === 'fastPlan') {
+            this.data.settings[k] = arg[k] === '16:8' ? '16:8' : 'off';
+            continue;
+          }
           if (typeof DEF_SETTINGS[k] === 'boolean') this.data.settings[k] = !!arg[k];
           else this.data.settings[k] = arg[k];
         }

@@ -85,6 +85,9 @@ contextBridge.exposeInMainWorld('petAPI', {
   onAnchor: (cb) => ipcRenderer.on('pet:anchor', (_e, a) => cb(a)),
   openPeerPanel: () => ipcRenderer.invoke('peer-panel:open'),
   closePeerPanel: () => ipcRenderer.send('peer-panel:close'),
+  peerPanelResize: (w, h) => ipcRenderer.send('peer-panel:resize', { width: w, height: h }),
+  peerPanelResizeEnd: () => ipcRenderer.send('peer-panel:resize-end'),
+  peerContext: (fp) => ipcRenderer.send('peer:context', fp),
   onPeerPanelFocus: (cb) => ipcRenderer.on('peer:focus-note', () => cb()),
 
   // 更新

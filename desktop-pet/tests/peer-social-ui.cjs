@@ -37,6 +37,12 @@ ipcMain.handle('peer:command', (_e, a, q) => {
   if (a === 'friends-status') return { ok: true, friends: [], requests: [], note: '' };
   if (a === 'configFull') return { ok: true, cfg: { peerNick: '我', peerNote: '去自习了', peerMaxPeople: 4 } };
   if (a === 'note') return { ok: true, note: String(q && q.text || '') };
+  if (a === 'set') {
+    /* 用真实 schema 校验整份保存载荷：以前 cooldown 是字符串枚举，
+       这里会把数字判成 type，正好复现「点保存报错、自动保存却没事」。 */
+    const vr = require('../peer-schema').validatePatch(q || {});
+    return vr.ok ? { ok: true, cfg: Object.assign({}, q) } : { ok: false, errors: vr.errors };
+  }
   return { ok: true };
 });
 ipcMain.handle('peer:image-thumb', () => ({ ok: true, data: PNG }));
@@ -67,7 +73,7 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.getElementById('myNoteText').textContent`), '去自习了', '左侧栏要显示我的留言');
 
     const subs = await js(`Array.from(document.querySelectorAll('#members .msub')).map(e=>e.textContent)`);
-    assert.ok(subs.some((s) => s.includes('看视频') && s.includes('哔哩哔哩')), '成员行要显示对方在干什么');
+    assert.ok(subs.some((s) => s.includes('正在哔哩哔哩') && !s.includes('看视频')), '成员行显示正在用的软件');
 
     assert.equal(await js(`document.querySelectorAll('#members .md-bell').length`), 2, '每位成员一个铃铛');
     await js(`document.querySelector('#members .md-bell').click()`);
@@ -121,6 +127,15 @@ app.whenReady().then(async () => {
     await js(`document.getElementById('noteSave').click()`);
     await wait(150);
     assert.ok(calls.some((c) => c.a === 'note' && c.q.text === '去睡觉了'), '保存留言要真的发出去');
+
+    /* 整份保存：所有开关 + 数字枚举一起提交，不能再报 peerPrankCooldown type */
+    await js(`document.querySelector('[data-tab="set"]').click()`);
+    await wait(150);
+    await js(`document.getElementById('btnSave').click()`);
+    await wait(350);
+    const saveMsg = await js(`document.getElementById('saveMsg').textContent`);
+    assert.ok(!/保存失败/.test(saveMsg), '保存不应该失败：' + saveMsg);
+    assert.ok(calls.some((c) => c.a === 'set' && c.q && c.q.peerPrankCooldown === 0), '保存要带上数字枚举');
 
     const dir = path.resolve(__dirname, '../../.tmp-ui');
     fs.mkdirSync(dir, { recursive: true });

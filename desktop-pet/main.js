@@ -24,6 +24,7 @@ const { createStage } = require('./stage');
 const { PeerHub } = require('./peer-hub');
 const { PrankRunner } = require('./peer-prank');
 const { PetUpdater } = require('./peer-update');
+const autoStart = require('./autostart');
 const {
   PeerIdentity, fingerprintOf, parseInvite, makeInvite,
   deriveRoomId, deriveEpoch, newRoomKey, newSecret
@@ -258,7 +259,7 @@ function createWindow() {
     }
   });
 
-  win.setAlwaysOnTop(true);
+  win.setAlwaysOnTop(true, 'screen-saver');
   win.setMenuBarVisibility(false);
   // 默认整窗穿透；渲染层鼠标移到机器人身上再打开
   win.setIgnoreMouseEvents(true, { forward: true });
@@ -485,6 +486,7 @@ function menuTemplate(forTray) {
       ]
     },
     { label: '🌐  好友与联机…', accelerator: 'Ctrl+Alt+M', click: openPeerPanel },
+    { label: '🙈  收起桌宠（联机不断）', accelerator: 'Ctrl+Alt+H', click: hidePet },
     { type: 'separator' },
     { label: '⌖  找回桌宠（移到右下角）', click: recenter }
   ];
@@ -514,6 +516,56 @@ function menuTemplate(forTray) {
 
 let hintedHide = false;
 
+/* 收起：只是把桌宠藏起来，联机 / 访客层 / 房间都还在。
+   和「退出」不是一回事，也不需要关窗口。 */
+function hidePet() {
+  if (!win || win.isDestroyed()) return;
+  stage?.restore('hide');
+  if (!win.isVisible()) return;
+  win.hide();
+  if (tray && tray.displayBalloon) {
+    try {
+      tray.displayBalloon({
+        title: '桌宠收起来了',
+        content: '联机还在。点托盘图标或按 Ctrl+Alt+H 叫它回来'
+      });
+    } catch (e) {}
+  }
+}
+
+/* 全屏浏览器 / 视频 / 游戏会把普通置顶窗口压到下面。
+   访客层是 focusable:false 的覆盖窗，所以朋友的桌宠还在，自己的却没了。
+   这里把主窗也提到 screen-saver 层，并在前台是这类程序时周期性重申一次。
+   只在「前台不是我们自己」时做，否则设置页 / 好友面板会被桌宠压住。 */
+const TOP_GUARD_KEYS = new Set(['browser', 'video', 'game']);
+
+function raisePet() {
+  if (!win || win.isDestroyed() || !win.isVisible()) return;
+  /* 用户正在看我们自己的面板 / 设置页时不要抢 z 序 */
+  try {
+    if (peerPanelWin && !peerPanelWin.isDestroyed() && peerPanelWin.isFocused()) return;
+    if (settingsWin && !settingsWin.isDestroyed() && settingsWin.isFocused()) return;
+  } catch (e) {}
+  try {
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.moveTop();
+  } catch (e) {}
+}
+
+let topGuardTimer = null;
+function startTopGuard() {
+  if (topGuardTimer) clearInterval(topGuardTimer);
+  topGuardTimer = setInterval(() => {
+    try {
+      if (!win || win.isDestroyed() || !win.isVisible()) return;
+      if (appWatch.isSelfForeground()) return;
+      const info = appWatch.last;
+      if (!info || !TOP_GUARD_KEYS.has(info.key)) return;
+      raisePet();
+    } catch (e) {}
+  }, 4000);
+}
+
 function toggleWin() {
   if (!win) return;
   stage?.restore('toggle');
@@ -531,6 +583,7 @@ function toggleWin() {
     }
   } else {
     win.show();
+    raisePet();
     win.focus();
   }
 }
@@ -548,12 +601,12 @@ function recenter() {
 
   // 菜单关闭时系统会重排 z 序，alwaysOnTop 有时不生效，
   // 表现就是「位置对了但看不见」——等菜单收完再提一次层级
-  win.setAlwaysOnTop(true);
+  win.setAlwaysOnTop(true, 'screen-saver');
   win.moveTop();
   if (win.webContents) win.webContents.invalidate();   // 透明窗口移动后偶尔不重绘
   setTimeout(() => {
     if (!win || win.isDestroyed()) return;
-    win.setAlwaysOnTop(true);
+    win.setAlwaysOnTop(true, 'screen-saver');
     win.moveTop();
     if (win.webContents) win.webContents.invalidate();
   }, 80);
@@ -703,12 +756,13 @@ function configSenderOk(e) {
     !!(win && !win.isDestroyed() && e.sender === win.webContents);
 }
 
-ipcMain.handle('settings:get', (e) => {
+ipcMain.handle('settings:get', async (e) => {
   if (!configSenderOk(e)) return {};
   return Object.assign({}, loadConfig(), {
     hotkeyActive: answerHotkey,
-    /* 登录项的真实状态以系统为准：用户可能在任务管理器里手动禁用过 */
-    peerAutoStart: readAutoStart()
+    /* 登录项的真实状态以系统为准：用户可能在任务管理器里手动禁用过。
+       异步查，别让 PowerShell 启动时间卡住设置窗。 */
+    peerAutoStart: await readAutoStartAsync()
   });
 });
 
@@ -1047,24 +1101,60 @@ function setPeerNote(text) {
  * 开发态（electron.exe .）必须把 app 目录当参数带上；
  * 打包成 exe 之后 execPath 自己就是入口，不能再多带参数。
  */
+/* 开机自启：Windows 上不再盲信 setLoginItemSettings。
+   先写 HKCU 的 Run 键并读回验证，被拦就退到「启动」文件夹的快捷方式；
+   读状态也以系统里真实存在的条目为准。 */
+function appDirForStart() {
+  return process.env.PET_APP_DIR || app.getAppPath();
+}
+
 function readAutoStart() {
-  try { return !!app.getLoginItemSettings().openAtLogin; } catch (e) { return false; }
+  try { return autoStart.read(appDirForStart()); } catch (e) { return false; }
+}
+
+async function readAutoStartAsync() {
+  try { return await autoStart.readAsync(appDirForStart()); } catch (e) { return false; }
 }
 
 function applyAutoStart(on) {
-  try {
-    const opts = { openAtLogin: !!on };
-    if (process.defaultApp) {
-      opts.path = process.execPath;
-      opts.args = [app.getAppPath()];
-    }
-    app.setLoginItemSettings(opts);
-    return readAutoStart();
-  } catch (e) {
-    return false;
+  let ok = false;
+  try { ok = autoStart.apply(!!on, appDirForStart()); } catch (e) { ok = false; }
+  /* 老版本用的是 Electron 的登录项。关掉时顺手清一次，
+     免得卸载重装后出现两条启动项。 */
+  if (!on) {
+    try {
+      app.setLoginItemSettings({ openAtLogin: false });
+      if (process.defaultApp) app.setLoginItemSettings({ openAtLogin: false, path: process.execPath, args: [app.getAppPath()] });
+    } catch (e) {}
   }
+  return ok;
 }
 
+
+/* 好友面板的尺寸记忆。窗口本身无边框，缩放手柄在渲染层，
+   主进程只负责夹取到工作区并落盘。 */
+function peerPanelSizeFile() {
+  return path.join(app.getPath('userData'), 'peer-panel.json');
+}
+
+function readPeerPanelSize() {
+  let o = null;
+  try { o = JSON.parse(fs.readFileSync(peerPanelSizeFile(), 'utf8')); } catch (e) {}
+  const w = Math.round(Number(o && o.width) || 560);
+  const h = Math.round(Number(o && o.height) || 660);
+  return {
+    width: Math.min(1100, Math.max(460, w)),
+    height: Math.min(1000, Math.max(420, h))
+  };
+}
+
+function savePeerPanelSize(w, h) {
+  try {
+    fs.writeFileSync(peerPanelSizeFile(), JSON.stringify({
+      width: Math.round(w), height: Math.round(h)
+    }));
+  } catch (e) {}
+}
 
 /* 聊天窗贴着桌宠上方出现。主窗是整窗穿透的，输入必须有自己的窗口。
    focus='note' 时打开面板并直接弹「我的留言」编辑框（托盘菜单的自定义入口）。
@@ -1079,23 +1169,26 @@ function openPeerPanel(focus) {
   }
 
   /* 面板要放成员列表 + 聊天 + 设置，比原来的小聊天窗大得多。
-     贴着桌宠出现，但一定完整落在工作区内。 */
+     贴着桌宠出现，但一定完整落在工作区内。
+     尺寸可调：记在 userData/peer-panel.json，下次开还是上次的大小。 */
   const a = petAnchor();
-  const W = 560;
-  const H = 660;
+  const savedSize = readPeerPanelSize();
+  const W = savedSize.width;
+  const H = savedSize.height;
   const d = a
     ? screen.getDisplayNearestPoint({ x: Math.round(a.x), y: Math.round(a.y) })
     : screen.getPrimaryDisplay();
   const area = d.workArea;
-  /* 实际高度可能被工作区压小，夹取必须用实际值，否则小屏上标题栏会跑到屏幕外 */
+  /* 实际尺寸可能被工作区压小，夹取必须用实际值，否则小屏上标题栏会跑到屏幕外 */
+  const W_real = Math.max(460, Math.min(W, area.width - 16));
   const H_real = Math.min(H, area.height - 16);
-  let x = a ? Math.round(a.x - W + 90) : area.x + Math.round((area.width - W) / 2);
+  let x = a ? Math.round(a.x - W_real + 90) : area.x + Math.round((area.width - W_real) / 2);
   let y = a ? Math.round(a.y - H_real - 24) : area.y + Math.round((area.height - H_real) / 2);
-  x = Math.min(Math.max(x, area.x + 8), area.x + area.width - W - 8);
+  x = Math.min(Math.max(x, area.x + 8), area.x + area.width - W_real - 8);
   y = Math.min(Math.max(y, area.y + 8), area.y + area.height - H_real - 8);
 
   peerPanelWin = new BrowserWindow({
-    width: W,
+    width: W_real,
     height: H_real,
     x: x,
     y: y,
@@ -1103,7 +1196,11 @@ function openPeerPanel(focus) {
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: false,
-    resizable: false,
+    /* 无边框窗口在 Windows 上靠自定义手柄拖大小（HTML 右下角），
+       resizable 仍然打开：这样系统级的最小/最大尺寸限制才生效。 */
+    resizable: true,
+    minWidth: 460,
+    minHeight: 420,
     movable: true,
     minimizable: false,
     maximizable: false,
@@ -1140,6 +1237,27 @@ function closePeerPanel() {
 function isPeerPanelSender(e) {
   return !!(peerPanelWin && !peerPanelWin.isDestroyed() && e.sender === peerPanelWin.webContents);
 }
+
+/* 自定义缩放手柄：右下角拖动 → 这里改窗口大小。
+   宽度/高度都夹到当前工作区，避免把标题栏拖出屏幕。 */
+ipcMain.on('peer-panel:resize', (e, size) => {
+  if (!isPeerPanelSender(e)) return;
+  const w = peerPanelWin;
+  const b = w.getBounds();
+  const area = screen.getDisplayNearestPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 }).workArea;
+  const W = Math.min(Math.max(460, Math.round(Number(size && size.width) || b.width)), area.width - 16, 1100);
+  const H = Math.min(Math.max(420, Math.round(Number(size && size.height) || b.height)), area.height - 16, 1000);
+  if (W === b.width && H === b.height) return;
+  const x = Math.min(Math.max(b.x, area.x + 8), area.x + area.width - W - 8);
+  const y = Math.min(Math.max(b.y, area.y + 8), area.y + area.height - H - 8);
+  w.setBounds({ x: x, y: y, width: W, height: H });
+});
+
+ipcMain.on('peer-panel:resize-end', (e, size) => {
+  if (!isPeerPanelSender(e)) return;
+  const b = peerPanelWin.getBounds();
+  savePeerPanelSize(b.width, b.height);
+});
 
 /* 覆盖层只画远端内容，不需要建房、改配置、拿密钥或执行系统动作。
    给它一份白名单，别让一个渲染远端数据的页面握着 root 级权限。 */
@@ -1499,7 +1617,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
         peerTurn: c.peerTurn || '',
         peerLastRoom: c.peerLastRoom || '',
         /* 登录项的真实状态以系统为准：用户可能在任务管理器里手动禁用过 */
-        peerAutoStart: readAutoStart()
+        peerAutoStart: await readAutoStartAsync()
       })
     };
   }
@@ -1667,6 +1785,28 @@ ipcMain.on('peer:log', (e, line) => {
 
 ipcMain.handle('peer-panel:open', () => { openPeerPanel(); return { ok: true }; });
 ipcMain.on('peer-panel:close', () => closePeerPanel());
+
+/* 右键某位朋友的桌宠：只给几个高频动作，完整互动仍然在面板里。
+   菜单由主进程弹，渲染层只上报「点到了谁」。 */
+ipcMain.on('peer:context', (e, fp) => {
+  if (!peerHub || peerHub.overlayWin() !== e.sender) return;
+  const id = String(fp || '').slice(0, 64);
+  if (!id) return;
+  const peer = (peerHub.status().peers || []).find((p) => p.fp === id);
+  const nick = (peer && peer.nick) || '这位朋友';
+  const send = (arg) => { try { peerSend(Object.assign({ to: id }, arg)); } catch (err) {} };
+  const menu = Menu.buildFromTemplate([
+    { label: nick, enabled: false },
+    { type: 'separator' },
+    { label: '👋  摸一下', click: () => send({ action: 'pat' }) },
+    { label: '🔔  叮一下', click: () => send({ action: 'ding' }) },
+    { label: '🤝  击掌', click: () => send({ action: 'duo', id: 'duo_highfive' }) },
+    { label: '🎁  送个礼物', click: () => send({ action: 'duo', id: 'duo_gift' }) },
+    { type: 'separator' },
+    { label: '取消', role: 'cancel' }
+  ]);
+  try { menu.popup({ window: peerHub.overlayWin() }); } catch (err) { menu.popup(); }
+});
 
 /* ---------------- 更新 ---------------- */
 
@@ -2979,7 +3119,7 @@ ipcMain.on('settings:resize', (e, h) => {
 ipcMain.on('pet:focus', () => {
   if (!win || win.isDestroyed()) return;
   if (!win.isVisible()) win.show();
-  win.setAlwaysOnTop(true);
+  win.setAlwaysOnTop(true, 'screen-saver');
   win.moveTop();
   win.focus();
 });
@@ -3057,12 +3197,31 @@ if (!gotLock) {
       ['CommandOrControl+Alt+D', openDiet],
       ['CommandOrControl+Alt+O', togglePeers],
       ['CommandOrControl+Alt+M', openPeerPanel],
+      ['CommandOrControl+Alt+H', hidePet],
       ['CommandOrControl+Alt+Shift+X', () => { if (prank) prank.panic(); peerSend({ action: 'leave' }); }]
     ], (key, fallback) => console.warn('[shortcut]', key, fallback ? 'fallback: ' + fallback : 'unavailable'));
     initAnswerHotkey();
 
     createWindow();
     createTray();
+
+    /* 更新脚本替完文件后会写这个标记并重新拉起桌宠。
+       起来后说一句「更到哪个版本了」，否则用户只看到它自己重启，不知道成没成。 */
+    try {
+      const flag = path.join(app.getPath('userData'), 'update-done.flag');
+      if (fs.existsSync(flag)) {
+        fs.unlinkSync(flag);
+        setTimeout(() => {
+          if (!tray || !tray.displayBalloon) return;
+          try {
+            tray.displayBalloon({
+              title: '桌宠已更新',
+              content: '现在是 ' + app.getVersion() + '，设置和聊天记录都还在'
+            });
+          } catch (e) {}
+        }, 1800);
+      }
+    } catch (e) {}
 
     /* 联机：身份先建（私钥只在主进程），再建访客层窗口 */
     try {
@@ -3160,11 +3319,16 @@ if (!gotLock) {
 
     /* 登录项可能被系统清理（换目录、清理启动项、更新后路径变了）。
        每次启动按配置校正一次；失败不打扰用户，设置页会显示真实状态。 */
-    if (bootCfg.peerAutoStart) applyAutoStart(true);
+    /* 每次启动校正一次登录项。放到启动完成之后做：
+       PowerShell 启动要几百毫秒，别让它卡住窗口出现。 */
+    if (bootCfg.peerAutoStart) setTimeout(() => { try { applyAutoStart(true); } catch (e) {} }, 3000);
 
     // 前台换了软件就跟一句，说什么是 81-lines.js 里的事
     appWatch.on('change', (info) => {
       if (win && !win.isDestroyed()) win.webContents.send('pet:app', info);
+      /* 刚切到浏览器/视频/游戏：等窗口层级稳定后把桌宠提一次，
+         否则全屏切过去的一瞬间会被压在下面。 */
+      if (info && TOP_GUARD_KEYS.has(info.key)) setTimeout(raisePet, 900);
       /* 前台是录屏/会议/演示工具时，让客人回避，别出现在别人的画面里 */
       if (peerHub) {
         const proc = String((info && info.proc) || '');
@@ -3174,6 +3338,7 @@ if (!gotLock) {
       }
     });
     appWatch.start();
+    startTopGuard();
 
     // 浏览器桥：状态、页面快照、答题结果都推给渲染层
     bridge.on('status', (s) => {

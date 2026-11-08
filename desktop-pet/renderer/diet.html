@@ -70,6 +70,24 @@
   .note.bad { background: rgba(248,113,113,.10); border-color: rgba(248,113,113,.3); color: #f5b3b3; }
   .note.quiet { background: rgba(255,255,255,.03); border-color: rgba(113,134,181,.14); color: var(--dim); }
 
+  /* 16:8 进食窗口 */
+  .fast {
+    display: flex; align-items: center; gap: 7px;
+    margin: 0 14px 8px; padding: 7px 10px;
+    border-radius: 9px; font-size: 11.5px; line-height: 1.45;
+    background: rgba(52,211,153,.08); border: 1px solid rgba(52,211,153,.22);
+    color: #a9e7cd;
+  }
+  .fast b { font-weight: 600; color: #d6f6e8; }
+  .fast[data-state="closed"] {
+    background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.24); color: #f3c0c0;
+  }
+  .fast[data-state="waiting"] {
+    background: rgba(255,255,255,.03); border-color: rgba(113,134,181,.14); color: var(--dim);
+  }
+  .fast .pin { flex: 0 0 auto; font-size: 12px; }
+  .fast .txt { flex: 1 1 auto; min-width: 0; }
+
   .meals { list-style: none; margin: 0; padding: 0 14px; flex: 1 1 auto; overflow: auto; }
   .meals::-webkit-scrollbar { width: 7px; }
   .meals::-webkit-scrollbar-thumb { background: rgba(140,160,200,.24); border-radius: 4px; }
@@ -329,6 +347,11 @@
       </div>
 
       <button class="note quiet" data-status>今天还没记，说一句就行</button>
+
+      <div class="fast" data-fast hidden>
+        <span class="pin">⏳</span>
+        <span class="txt" data-fast-text></span>
+      </div>
 
       <ul class="meals" data-meals></ul>
 

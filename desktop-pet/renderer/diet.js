@@ -14,6 +14,8 @@
     target: $('[data-target]'),
     bar: $('[data-bar]'),
     status: $('[data-status]'),
+    fast: $('[data-fast]'),
+    fastText: $('[data-fast-text]'),
     meals: $('[data-meals]'),
     water: $('[data-water]'),
     waterTarget: $('[data-water-target]'),
@@ -124,6 +126,33 @@
       .join('');
   }
 
+  /* 16:8 窗口：第一顿开始计时，剩多久用本地时钟算，不用等主进程推新状态 */
+  function renderFast() {
+    if (!el.fast) return;
+    const f = data && data.summary && data.summary.fasting;
+    if (!f || !f.on) { el.fast.hidden = true; return; }
+    el.fast.hidden = false;
+    el.fast.dataset.state = f.state || 'waiting';
+
+    let text = '';
+    if (f.state === 'waiting') {
+      text = '16:8：吃第一顿后开始计时，8 小时内吃完';
+    } else if (f.state === 'open') {
+      const ms = Math.max(0, (Number(f.endsAt) || 0) - Date.now());
+      const h = Math.floor(ms / 3600000);
+      const m = Math.ceil((ms % 3600000) / 60000);
+      const left = h > 0 ? `${h} 小时 ${m} 分` : `${Math.max(1, m)} 分钟`;
+      text = `16:8：今天还能吃到 ${f.endLabel}，还剩 ${left}`;
+    } else if (f.state === 'closed') {
+      text = `16:8：今天的窗口 ${f.endLabel} 已结束，只喝水`;
+    } else if (f.state === 'past') {
+      text = `16:8：${f.startLabel}–${f.endLabel}`;
+    } else {
+      text = '16:8：今天还没记录';
+    }
+    if (el.fastText.textContent !== text) el.fastText.textContent = text;
+  }
+
   function render() {
     if (!data) return;
     const s = data.summary;
@@ -145,6 +174,7 @@
     el.status.className = 'note ' + st.cls;
 
     renderMeals(s);
+    renderFast();
     el.water.textContent = s.nutrition.water;
     el.waterTarget.textContent = t.water;
     el.wToday.textContent = s.nutrition.water;
@@ -547,4 +577,6 @@
   });
 
   load();
+  /* 倒计时不需要主进程每秒推：本地每 30 秒重算一次就够了 */
+  setInterval(renderFast, 30000);
 })();

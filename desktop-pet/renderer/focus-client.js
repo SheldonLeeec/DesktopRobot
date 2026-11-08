@@ -26,8 +26,10 @@
     const st=state(),el=Q.mascot?.getEl?.(),tag=el?.querySelector('.qc-pomo');
     if(tag){tag.dataset.on=st.running?'1':'0';tag.dataset.mode=st.isBreak?'break':'focus';const t=tag.querySelector('.qc-pomo-t'),bar=tag.querySelector('.qc-pomo-bar i');if(t)t.textContent=(st.paused?'Ⅱ ':'')+st.left;if(bar)bar.style.width=(st.ratio*100)+'%';}
     if(Q.S.shadow){const pw=Q.S.shadow.querySelector('.qc-pw');if(pw)pw.dataset.countup=st.countUp?'1':'0';}
-    // Quiet companionship while concentrating; restore the user's normal idle chatter afterwards.
-    Q.S.chatLevel=st.running&&!st.isBreak&&!st.paused&&data.settings.quietFocus?0:2;
+    // 专注时静音用旁路标记，不改写 Q.S.chatLevel：
+    // 那是用户选的「话痨程度」，以前每次刷新都被重置成 2，
+    // 于是「0 = 一句话不说」永远保不住。
+    Q.S.chatMuted=!!(st.running&&!st.isBreak&&!st.paused&&data.settings.quietFocus);
     if(el)el.dataset.focus=st.running&&!st.isBreak?'1':'0';
     if(Q.pomoWin)Q.pomoWin.tick();
   }

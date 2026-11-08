@@ -37,6 +37,9 @@
   const appAt = {};
 
   function level() {
+    /* 专注时静音只加一个旁路标记，不改写用户设置本身。
+       以前专注结束会把 chatLevel 恢复成 2，用户选的「0 安静」被永久盖掉。 */
+    if (S.chatMuted) return 0;
     const v = Number(S.chatLevel);
     return v === 0 || v === 1 || v === 2 || v === 3 ? v : 2;
   }

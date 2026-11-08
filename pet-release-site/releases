@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.23.1",
+    "tag_name": "pet-v0.24.0",
     "draft": false,
     "prerelease": false,
-    "body": "照片/撤回/叮一下/留言木牌/看朋友在用什么；多人互动可选目标；修恶作剧本地演错对象；开机自启与自动更新移到主设置",
+    "body": "修前台软件乱码与全屏置顶；话痨 0 真正静音；修好友设置保存报错；开机自启改用 Run 键+启动文件夹兜底；更新后自动重启；好友面板可缩放；右键好友快捷互动；新增 16:8 轻断食",
     "assets": [
       {
-        "name": "desktop-pet-0.23.1.zip",
-        "browser_download_url": "desktop-pet-0.23.1.zip",
-        "size": 361503
+        "name": "desktop-pet-0.24.0.zip",
+        "browser_download_url": "desktop-pet-0.24.0.zip",
+        "size": 372692
       },
       {
-        "name": "desktop-pet-0.23.1.json",
-        "browser_download_url": "desktop-pet-0.23.1.json",
-        "size": 9988
+        "name": "desktop-pet-0.24.0.json",
+        "browser_download_url": "desktop-pet-0.24.0.json",
+        "size": 10212
       },
       {
-        "name": "desktop-pet-0.23.1.sig",
-        "browser_download_url": "desktop-pet-0.23.1.sig",
+        "name": "desktop-pet-0.24.0.sig",
+        "browser_download_url": "desktop-pet-0.24.0.sig",
         "size": 86
       }
     ]

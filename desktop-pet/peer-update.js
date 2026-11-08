@@ -517,13 +517,21 @@ class PetUpdater extends EventEmitter {
       '$flag = ' + this._q(flag),
       '$fail = ' + this._q(fail),
       '$vbs = ' + this._q(vbs),
+      /* 直接 Start-Process 一个 .vbs 依赖文件关联：有的机器把 .vbs 关联给了
+         记事本 / 被安全软件禁用，于是「更新完了不重启」。显式用 wscript.exe。 */
+      '$ws = Join-Path $env:SystemRoot "System32\\wscript.exe"',
+      /* 优先直接起 electron.exe：不依赖 .vbs 文件关联，也不依赖 WSH 没被禁用。
+         有的机器把 Windows Script Host 关了，Start-Process 一个 vbs 什么都不会发生，
+         表现就是「更新完了，桌宠没回来」。 */
+      '$exe = Join-Path $app "node_modules\\electron\\dist\\electron.exe"',
+      '$launch = { if (Test-Path $exe) { $env:ELECTRON_RUN_AS_NODE = ""; Start-Process -FilePath $exe -ArgumentList (\'"\' + $app + \'"\') -WorkingDirectory $app } else { Start-Process -FilePath $ws -ArgumentList (\'"\' + $vbs + \'"\') } }',
       ...this._waitSelf(),
       'if (Test-Path $bak) { Remove-Item -Recurse -Force $bak -ErrorAction SilentlyContinue }',
       /* 备份必须成功才动程序：备份残缺时升级，出问题就没得回滚 */
       'robocopy $app $bak /E /XD node_modules tests tools dist .git /NFL /NDL /NJH /NJS | Out-Null',
       'if ($LASTEXITCODE -ge 8) {',
       '  Set-Content -Path $fail -Value ("backup-failed " + (Get-Date).ToString("s")) -Encoding UTF8',
-      '  Start-Process -FilePath $vbs',
+      '  & $launch',
       '  exit 1',
       '}',
       'robocopy $stage $app /E /NFL /NDL /NJH /NJS | Out-Null',
@@ -531,12 +539,13 @@ class PetUpdater extends EventEmitter {
       /* 复制失败就把备份倒回去，别留一个半新半旧的目录 */
       '  robocopy $bak $app /E /NFL /NDL /NJH /NJS | Out-Null',
       '  Set-Content -Path $fail -Value ("copy-failed " + (Get-Date).ToString("s")) -Encoding UTF8',
-      '  Start-Process -FilePath $vbs',
+      '  & $launch',
       '  exit 1',
       '}',
       'if (Test-Path $fail) { Remove-Item $fail -Force -ErrorAction SilentlyContinue }',
       'Set-Content -Path $flag -Value ((Get-Date).ToString("s")) -Encoding UTF8',
-      'Start-Process -FilePath $vbs',
+      'Start-Sleep -Seconds 1',
+      '& $launch',
       'exit 0'
     ];
     try {
@@ -566,10 +575,14 @@ class PetUpdater extends EventEmitter {
       '$app = ' + this._q(this.appDir),
       '$bak = ' + this._q(bak),
       '$vbs = ' + this._q(vbs),
+      '$ws = Join-Path $env:SystemRoot "System32\\wscript.exe"',
+      '$exe = Join-Path $app "node_modules\\electron\\dist\\electron.exe"',
+      '$launch = { if (Test-Path $exe) { $env:ELECTRON_RUN_AS_NODE = ""; Start-Process -FilePath $exe -ArgumentList (\'"\' + $app + \'"\') -WorkingDirectory $app } else { Start-Process -FilePath $ws -ArgumentList (\'"\' + $vbs + \'"\') } }',
       ...this._waitSelf(),
       'robocopy $bak $app /E /NFL /NDL /NJH /NJS | Out-Null',
       'if ($LASTEXITCODE -ge 8) { exit 1 }',
-      'Start-Process -FilePath $vbs',
+      'Start-Sleep -Seconds 1',
+      '& $launch',
       'exit 0'
     ];
     try {

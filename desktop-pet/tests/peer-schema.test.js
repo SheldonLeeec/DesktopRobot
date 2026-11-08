@@ -94,3 +94,16 @@ test('更新源有默认值且会进配置合并', () => {
   assert.equal(S.DEFAULT_PEER_CONFIG.peerUpdateBase, '');
   assert.ok(S.KEYS.includes('peerUpdateBase'));
 });
+
+test('恶作剧冷却/小时上限接受数字（整份保存时不再报 type）', () => {
+  const r = S.validatePatch({
+    peerPrankCooldown: 120,
+    peerPrankHourly: 5,
+    peerPrankLevel: 2
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+  assert.equal(r.value.peerPrankCooldown, 120);
+  assert.equal(r.value.peerPrankHourly, 5);
+  assert.equal(S.validatePatch({ peerPrankCooldown: '120' }).ok, false);
+  assert.equal(S.validatePatch({ peerPrankCooldown: 45 }).ok, false);
+});

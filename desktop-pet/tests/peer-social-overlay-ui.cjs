@@ -19,6 +19,8 @@ ipcMain.on('peer:mouse', () => {});
 ipcMain.on('peer:hit-rects', () => {});
 ipcMain.on('peer:drag', () => {});
 ipcMain.on('peer:log', () => {});
+const ctxCalls = [];
+ipcMain.on('peer:context', (_e, fp) => ctxCalls.push(String(fp)));
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -72,7 +74,7 @@ app.whenReady().then(async () => {
     assert.equal(sign.text, '去睡觉了', '木牌要写对方的留言');
     assert.equal(sign.hasA, true);
     assert.equal(sign.hasB, false, '没留言的人不该有牌子');
-    assert.ok(sign.chip.includes('正在看视频') && sign.chip.includes('哔哩哔哩'), '活动文案要完整');
+    assert.ok(sign.chip.includes('正在哔哩哔哩'), '活动文案要只到软件名');
 
     /* 悬停：鼠标放到头顶，活动气泡出现 */
     const rect = await js(`(() => {
@@ -83,6 +85,14 @@ app.whenReady().then(async () => {
     w.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(rect.x), y: Math.round(rect.y) });
     await wait(300);
     assert.equal(await js(`[...window.__QC.S.shadow.querySelectorAll('.qc-peer')].find(n=>n.dataset.fp==='p1').dataset.act`), '1');
+
+    /* 右键某只桌宠：把 fp 上报给主进程弹菜单 */
+    await js(`window.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2,
+      clientX: ${Math.round(rect.x)}, clientY: ${Math.round(rect.y)}
+    }))`);
+    await wait(160);
+    assert.equal(ctxCalls[ctxCalls.length - 1], 'p1', '右键要精确到是哪位朋友');
 
     /* 叮：铃铛 + 抖一下 */
     w.webContents.send('peer:data', snap([{ k: 'ding', fp: 'p1' }]));

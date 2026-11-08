@@ -127,6 +127,7 @@ app.whenReady().then(async () => {
       document.getElementById('dWeight').value = '68';
       document.getElementById('dDeficit').value = '300';
       document.getElementById('swDWater').click();
+      document.getElementById('swDFast').click();
       document.getElementById('swAutoPage').click();
       document.getElementById('save').click();
     `);
@@ -159,6 +160,7 @@ app.whenReady().then(async () => {
     assert.equal(prof[1].deficit, 300);
     assert.ok(dset, '饮食提醒开关要一起保存');
     assert.equal(dset[1].remindWater, false, '关掉的喝水提醒要传下去');
+    assert.equal(dset[1].fastPlan, '16:8', '16:8 轻断食要跟着保存');
     results.push('diet profile payload');
 
     await pause(500);

@@ -135,7 +135,8 @@ class PeerHub extends EventEmitter {
     });
 
     win.setMenuBarVisibility(false);
-    win.setAlwaysOnTop(true);
+    /* 和主窗同一层级：全屏浏览器下两边的桌宠都得在，不能只留朋友那只。 */
+    win.setAlwaysOnTop(true, 'screen-saver');
     win.setIgnoreMouseEvents(true, { forward: true });   // 默认穿透，只在访客命中区域临时接收拖动
     try { win.setSkipTaskbar(true); } catch (e) {}
 

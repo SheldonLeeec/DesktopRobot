@@ -29,6 +29,27 @@
   .tip { background:#fff8e8; border:1px solid #f2dfae; border-radius:9px;
     padding:12px 16px; font-size:13px; color:#6a5424; }
   .tip.blue { background:#eef4ff; border-color:#cddcff; color:#274785; }
+
+  /* 历史版本 */
+  .hist { display:flex; flex-direction:column; gap:8px; margin-top:6px; }
+  .ver { border:1px solid #e6ebf3; border-radius:10px; padding:0 14px; background:#fbfcfe; }
+  .ver[open] { background:#fff; box-shadow:0 1px 6px rgba(20,40,80,.05); }
+  .ver > summary {
+    list-style:none; cursor:pointer; padding:11px 0;
+    display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  }
+  .ver > summary::-webkit-details-marker { display:none; }
+  .ver > summary::before { content:"›"; color:#8a94a6; font-size:16px; transition:transform .15s; }
+  .ver[open] > summary::before { transform:rotate(90deg); }
+  .ver b { font-size:14.5px; }
+  .ver .date { color:#7b8698; font-size:12.5px; }
+  .ver .badge { background:#e8f0ff; color:#2f6bff; border-radius:999px; padding:1px 8px; font-size:11.5px; }
+  .ver .vsum { margin:2px 0 8px; color:#4a5568; font-size:13.5px; }
+  .ver ul { margin:4px 0 10px; padding-left:20px; font-size:13.5px; color:#3a4557; }
+  .ver li { margin:4px 0; }
+  .ver .dlrow { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:0 0 12px; }
+  .btn.small { padding:7px 13px; font-size:12.5px; border-radius:7px; }
+  .ver .none { color:#8a94a6; font-size:12px; }
 </style>
 </head>
 <body>
@@ -39,9 +60,9 @@
   <div class="card">
     <h2>下载完整包</h2>
     <p>第一次使用请下载完整包。不需要装 Node，也不需要 npm。</p>
-    <a class="btn" id="dlFull" href="quizcopilot-pet-0.23.1-win-x64.zip" data-dl>下载 Windows 完整包</a>
-    <a class="btn ghost" id="dlUpdate" href="desktop-pet-0.23.1.zip" data-dl style="margin-left:8px">只下载更新包</a>
-    <p class="meta" id="version">当前版本 0.23.1 · 完整包约 156 MB · 更新包约 353 KB</p>
+    <a class="btn" id="dlFull" href="quizcopilot-pet-0.24.0-win-x64.zip" data-dl>下载 Windows 完整包</a>
+    <a class="btn ghost" id="dlUpdate" href="desktop-pet-0.24.0.zip" data-dl style="margin-left:8px">只下载更新包</a>
+    <p class="meta" id="version">当前版本 0.24.0 · 完整包约 156 MB · 更新包约 353 KB</p>
     <ol>
       <li>把 zip 解压到任意文件夹（<b>不要</b>放进 <code>C:\Program Files</code>）</li>
       <li>双击 <code>desktop-pet\launch.vbs</code> 启动，等 3～5 秒桌宠出现在右下角</li>
@@ -52,16 +73,24 @@
   </div>
 
   <div class="card">
-    <h2>0.23 有什么新东西</h2>
+    <h2>0.24 有什么新东西</h2>
     <ul>
-      <li><b>发照片</b>：聊天里直接发图（🖼 / Ctrl+V / 拖进去），对方先看到缩略图，点开看全貌</li>
-      <li><b>撤回</b>：2 分钟内，鼠标移到自己的消息上点「↩ 撤回」</li>
-      <li><b>叮一下</b>：成员行右侧 🔔，对方电脑会响一声，提醒他回来看</li>
-      <li><b>留言木牌</b>：写一句「去睡觉了」，你的桌宠脚边会立一块牌子</li>
-      <li><b>他在干嘛</b>：成员行会显示「看视频 · 哔哩哔哩」这类状态；只发软件名，不发窗口标题</li>
-      <li><b>多人房</b>：先在左栏选人，击掌 / 摸头 / 恶作剧 / 叮就只对他</li>
-      <li><b>设置归位</b>：开机自启和自动更新搬到「设置 → 启动与更新」</li>
+      <li><b>乱码修好了</b>：B 站、雅思哥、鸣潮这类中文进程名不再显示成方块；认不出来的软件只说「在用电脑」</li>
+      <li><b>全屏也在</b>：浏览器 / 视频全屏时，自己的桌宠不会再被压到下面</li>
+      <li><b>安静就是安静</b>：话痨调到 0，一句都不主动说</li>
+      <li><b>开机自启真的能用</b>：写 Run 键并读回验证，被挡就改用「启动」文件夹</li>
+      <li><b>更新后自己回来</b>：替换完文件自动重启，不再需要手动双击</li>
+      <li><b>面板可缩放 + 收起桌宠</b>：右下角拖动改大小；Ctrl+Alt+H 收起，联机不断</li>
+      <li><b>右键朋友</b>：直接右键某只桌宠，摸头 / 叮一下 / 击掌 / 送礼物</li>
+      <li><b>16:8 轻断食</b>：第一顿开始计时，告诉你还能吃到几点，到点提醒停口</li>
+      <li><b>历史版本</b>：下面可以展开看每个版本改了什么，下载仍然保留的旧安装包</li>
     </ul>
+  </div>
+
+  <div class="card">
+    <h2>历史版本与更新日志</h2>
+    <p class="meta">完整包保留最近两个版本；更早的版本保留了更新包（需要已经装过桌宠才能用）。点版本号展开看这一版改了什么。</p>
+    <div class="hist" id="history"><p class="meta">正在读取历史版本…</p></div>
   </div>
 
   <div class="card">
@@ -88,7 +117,7 @@
   });
 
   /* 以后发新版只要替换文件和 releases.json，页面会自动指向最新版本。
-     索引读不到时保留上面写死的 0.23.1 链接，页面依然可用。 */
+     索引读不到时保留上面写死的 0.24.0 链接，页面依然可用。 */
   function newer(a, b) {
     var x = String(a).replace(/^pet-v/, '').split('.').map(Number);
     var y = String(b).replace(/^pet-v/, '').split('.').map(Number);
@@ -108,6 +137,45 @@
       document.getElementById('dlUpdate').href = withShare('desktop-pet-' + v + '.zip');
       document.getElementById('version').textContent = '当前版本 ' + v + ' · 首次安装下完整包，已装过只需更新包';
     }).catch(function () {});
+
+  /* 历史版本：完整包 / 更新包有就显示下载，没有就说明只保留日志。
+     所有链接同样要带 sharecode 查询串。 */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  fetch('history.json' + q).then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (list) {
+      if (!Array.isArray(list) || !list.length) {
+        document.getElementById('history').innerHTML = '<p class="meta">历史索引暂时读不到，可以先用上面的完整包。</p>';
+        return;
+      }
+      var seen = {};
+      var html = '';
+      list.forEach(function (v, i) {
+        if (!v || !v.version || seen[v.version]) return;
+        seen[v.version] = 1;
+        var dl = '';
+        if (v.full && v.fullFile) {
+          dl += '<a class="btn small" href="' + withShare(v.fullFile) + '">完整包 · 约 156 MB</a>';
+        }
+        if (v.update && v.updateFile) {
+          dl += '<a class="btn ghost small" href="' + withShare(v.updateFile) + '">更新包 · 约 0.3 MB</a>';
+        }
+        if (!dl) dl = '<span class="none">这个版本没有保留安装包，只保留了更新日志</span>';
+        html += '<details class="ver"' + (i === 0 ? ' open' : '') + '>' +
+          '<summary><b>v' + esc(v.version) + '</b><span class="date">' + esc(v.date) + '</span>' +
+          (i === 0 ? '<span class="badge">最新</span>' : '') + '</summary>' +
+          (v.summary ? '<p class="vsum">' + esc(v.summary) + '</p>' : '') +
+          (v.notes && v.notes.length ? '<ul>' + v.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' : '') +
+          '<div class="dlrow">' + dl + '</div></details>';
+      });
+      document.getElementById('history').innerHTML = html;
+    }).catch(function () {
+      var box = document.getElementById('history');
+      if (box) box.innerHTML = '<p class="meta">历史索引暂时读不到，可以先用上面的完整包。</p>';
+    });
 </script>
 </body>
 </html>

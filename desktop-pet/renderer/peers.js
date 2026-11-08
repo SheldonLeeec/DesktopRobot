@@ -758,6 +758,17 @@
     lastCursor = { x: e.clientX, y: e.clientY };
     mouseInput(!!hitPet(e.clientX, e.clientY));
   });
+  /* 右键某位朋友：弹一个短菜单，只放最常用的四个动作。
+     完整互动（含恶作剧、指定目标）仍然在好友面板里。 */
+  window.addEventListener('contextmenu', (e) => {
+    const n = hitPet(e.clientX, e.clientY);
+    if (!n) return;
+    e.preventDefault();
+    lastCursor = { x: e.clientX, y: e.clientY };
+    mouseInput(true);
+    try { if (api.peerContext) api.peerContext(n.fp); } catch (err) {}
+  });
+
   window.addEventListener('pointerdown', e => {
     /* 第一行就记：要能区分「事件没到覆盖层」和「到了但后面抛异常」。 */
     diag('down btn=' + e.button + ' id=' + e.pointerId +

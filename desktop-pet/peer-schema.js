@@ -34,9 +34,11 @@
     /* 互动回执是「已提交/已接收/未收到」这类系统消息，不是聊天内容。
        人多时每发一次动作都刷一条，太吵；给一个总开关。 */
     peerHideReceipts:{ type: 'bool',  def: false },
-    /* 恶作剧频率：0 表示不限。由接收方决定，默认放开，朋友之间连着玩不会被挡。 */
-    peerPrankCooldown:{ type: 'enum', values: [0, 30, 60, 120, 300], def: 0 },
-    peerPrankHourly:{ type: 'enum',  values: [0, 5, 10, 20, 50], def: 0 },
+    /* 恶作剧频率：0 表示不限。由接收方决定，默认放开，朋友之间连着玩不会被挡。
+       这两个字段的取值是数字（下拉框里也是数字），必须按 int 校验；
+       以前写成 enum 会把收到的 120 判成 type 错，整份设置保存失败。 */
+    peerPrankCooldown:{ type: 'int',    values: [0, 30, 60, 120, 300], def: 0 },
+    peerPrankHourly:{ type: 'int',    values: [0, 5, 10, 20, 50], def: 0 },
     peerAllowPat:   { type: 'bool',   def: true },
     /* 允许别人「叮」我：对方点铃铛，我这边响一声。跟着 allowPat 走会让
        「关掉摸头」顺手把提醒也关掉，所以单独一个开关。 */

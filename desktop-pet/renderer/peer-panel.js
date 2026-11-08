@@ -272,8 +272,8 @@
     for (const p of peers) {
       const lost = p.lost || p.conn === 'failed';
       const dot = lost ? 'lost' : (p.state === 'suspect' ? 'away' : 'on');
-      /* 侧栏只有 100 多像素：去掉「正在」两个字，留出软件名 */
-      const act = actText(p).replace(/^正在/, '');
+      /* 只到软件这一层：「正在哔哩哔哩」「正在文件管理器」 */
+      const act = actText(p);
       const sub = lost ? '连接不稳' : (p.state === 'suspect' ? '暂时没响应' : (act || '在线'));
       html += '<div class="mrow' + (selectedFp === p.fp ? ' sel' : '') + '"' +
         ' data-peer-fp="' + esc(p.fp) + '" tabindex="0"' +
@@ -955,6 +955,33 @@
     if (api.closePeerPanel) api.closePeerPanel();
     else window.close();
   });
+
+  /* 右下角手柄：无边框窗口自己算尺寸，主进程负责夹到工作区并落盘 */
+  (function resizeGrip() {
+    const g = $('grip');
+    if (!g || !api.peerPanelResize) return;
+    let drag = null;
+    g.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      drag = { x: e.clientX, y: e.clientY, w: window.innerWidth, h: window.innerHeight };
+      try { g.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    g.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const w = Math.max(460, Math.round(drag.w + (e.clientX - drag.x)));
+      const h = Math.max(420, Math.round(drag.h + (e.clientY - drag.y)));
+      api.peerPanelResize(w, h);
+    });
+    const end = () => {
+      if (!drag) return;
+      drag = null;
+      try { api.peerPanelResizeEnd(); } catch (_) {}
+    };
+    g.addEventListener('pointerup', end);
+    g.addEventListener('pointercancel', end);
+    g.addEventListener('lostpointercapture', end);
+  })();
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
