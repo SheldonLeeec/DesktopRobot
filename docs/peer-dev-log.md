@@ -1742,3 +1742,11 @@ A STUCK、B/C MOVED。
   更新重启脚本的用例；全量 244 条单测通过。
 - 10 个真窗口验收全 PASS（settings / peer-settings / social / overlay /
   pet-note / layout / hover / resize / diet-fast / drag-stuck）。
+
+
+### 0.24.1 补丁
+
+照片一直显示「照片读取失败」：preload 调 `peer:image-thumb` / `peer:image-full`，
+主进程只在 `peer:command` 分支里实现，通道本身没有 handle。补同名 handler，
+并加 `tests/ipc-channels.test.js`：preload 的每个 invoke 都必须能在 main 里找到
+`ipcMain.handle`，防止同类问题再被 mock 掩盖。
