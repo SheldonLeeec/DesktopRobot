@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.24.0",
+    "tag_name": "pet-v0.24.1",
     "draft": false,
     "prerelease": false,
-    "body": "修前台软件乱码与全屏置顶；话痨 0 真正静音；修好友设置保存报错；开机自启改用 Run 键+启动文件夹兜底；更新后自动重启；好友面板可缩放；右键好友快捷互动；新增 16:8 轻断食",
+    "body": "修聊天照片一直显示「照片读取失败」：补齐缩略图/原图 IPC 通道；新增 preload 通道完整性测试",
     "assets": [
       {
-        "name": "desktop-pet-0.24.0.zip",
-        "browser_download_url": "desktop-pet-0.24.0.zip",
-        "size": 372692
+        "name": "desktop-pet-0.24.1.zip",
+        "browser_download_url": "desktop-pet-0.24.1.zip",
+        "size": 372872
       },
       {
-        "name": "desktop-pet-0.24.0.json",
-        "browser_download_url": "desktop-pet-0.24.0.json",
-        "size": 10212
+        "name": "desktop-pet-0.24.1.json",
+        "browser_download_url": "desktop-pet-0.24.1.json",
+        "size": 10098
       },
       {
-        "name": "desktop-pet-0.24.0.sig",
-        "browser_download_url": "desktop-pet-0.24.0.sig",
+        "name": "desktop-pet-0.24.1.sig",
+        "browser_download_url": "desktop-pet-0.24.1.sig",
         "size": 86
       }
     ]

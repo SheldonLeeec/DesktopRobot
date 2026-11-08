@@ -60,9 +60,9 @@
   <div class="card">
     <h2>下载完整包</h2>
     <p>第一次使用请下载完整包。不需要装 Node，也不需要 npm。</p>
-    <a class="btn" id="dlFull" href="quizcopilot-pet-0.24.0-win-x64.zip" data-dl>下载 Windows 完整包</a>
-    <a class="btn ghost" id="dlUpdate" href="desktop-pet-0.24.0.zip" data-dl style="margin-left:8px">只下载更新包</a>
-    <p class="meta" id="version">当前版本 0.24.0 · 完整包约 156 MB · 更新包约 353 KB</p>
+    <a class="btn" id="dlFull" href="quizcopilot-pet-0.24.1-win-x64.zip" data-dl>下载 Windows 完整包</a>
+    <a class="btn ghost" id="dlUpdate" href="desktop-pet-0.24.1.zip" data-dl style="margin-left:8px">只下载更新包</a>
+    <p class="meta" id="version">当前版本 0.24.1 · 完整包约 156 MB · 更新包约 353 KB</p>
     <ol>
       <li>把 zip 解压到任意文件夹（<b>不要</b>放进 <code>C:\Program Files</code>）</li>
       <li>双击 <code>desktop-pet\launch.vbs</code> 启动，等 3～5 秒桌宠出现在右下角</li>
@@ -83,6 +83,7 @@
       <li><b>面板可缩放 + 收起桌宠</b>：右下角拖动改大小；Ctrl+Alt+H 收起，联机不断</li>
       <li><b>右键朋友</b>：直接右键某只桌宠，摸头 / 叮一下 / 击掌 / 送礼物</li>
       <li><b>16:8 轻断食</b>：第一顿开始计时，告诉你还能吃到几点，到点提醒停口</li>
+      <li><b>照片缩略图</b>：修好了「照片一直显示读取失败」——缩略图 IPC 通道之前没注册</li>
       <li><b>历史版本</b>：下面可以展开看每个版本改了什么，下载仍然保留的旧安装包</li>
     </ul>
   </div>
@@ -117,7 +118,7 @@
   });
 
   /* 以后发新版只要替换文件和 releases.json，页面会自动指向最新版本。
-     索引读不到时保留上面写死的 0.24.0 链接，页面依然可用。 */
+     索引读不到时保留上面写死的 0.24.1 链接，页面依然可用。 */
   function newer(a, b) {
     var x = String(a).replace(/^pet-v/, '').split('.').map(Number);
     var y = String(b).replace(/^pet-v/, '').split('.').map(Number);

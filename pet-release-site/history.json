@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.24.1",
+    "date": "2026-11-08",
+    "summary": "",
+    "notes": [
+      "聊天里的照片一直显示「照片读取失败」：preload 调用的是 peer:image-thumb / peer:image-full 两个 IPC 通道，主进程却只在 peer:command 的 image-thumb / image-full 分支里实现，通道没人接，缩略图请求每次都 reject。现在补上同名 handler，并加一条「preload 的每个 invoke 都必须有主进程 handle」的测试，防止再漏。"
+    ],
+    "full": true,
+    "update": true,
+    "fullFile": "quizcopilot-pet-0.24.1-win-x64.zip",
+    "updateFile": "desktop-pet-0.24.1.zip"
+  },
+  {
     "version": "0.24.0",
     "date": "2026-11-08",
     "summary": "这一版先修「用起来不对劲」的地方，再补几个一直被要求的小功能。",
@@ -40,9 +52,9 @@
       "tests/settings-ui.cjs 增加「启动与更新」页签的断言：默认值、版本显示、「立即检查」可点、保存载荷里带上 peerAutoStart / peerAutoJoin / peerUpdateMode / peerUpdateEvery。",
       "tests/mock-settings-preload.cjs 补齐更新相关接口，避免测试里调用空 API。"
     ],
-    "full": true,
+    "full": false,
     "update": true,
-    "fullFile": "quizcopilot-pet-0.23.1-win-x64.zip",
+    "fullFile": "",
     "updateFile": "desktop-pet-0.23.1.zip"
   },
   {

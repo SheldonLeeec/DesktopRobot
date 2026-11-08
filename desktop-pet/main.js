@@ -1082,6 +1082,19 @@ function imgSenderOk(e) {
     isPeerPanelSender(e) || isSettingsSender(e);
 }
 
+/* 缩略图 / 原图走独立通道。以前 preload 直接 invoke 这两个名字，
+   主进程却只在 peer:command 的 image-thumb 分支里实现，通道根本没人接，
+   面板每次拿缩略图都 reject，只能显示「照片读取失败」。 */
+ipcMain.handle('peer:image-thumb', (e, id) => {
+  if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+  return peerImageThumb(String(id || ''));
+});
+
+ipcMain.handle('peer:image-full', (e, id) => {
+  if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+  return peerImageFull(String(id || ''));
+});
+
 /* ---------------- 木牌留言 ---------------- */
 
 function setPeerNote(text) {
