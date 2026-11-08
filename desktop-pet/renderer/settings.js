@@ -33,6 +33,25 @@
     sel.value = v;
   }
 
+  /* 这一组字段会推给浏览器扩展。保存时只有当它们真的变了，
+     才需要提「扩展没连上」——不然改个 API Key 也弹一句「浏览器没连上」，
+     用户会以为保存失败或跟浏览器有什么关系。 */
+  function answerUi() {
+    return {
+      autoFill: swOn($('swAuto')),
+      autoPage: swOn($('swAutoPage')),
+      pageLimit: Number($('pageLimit').value) || 30,
+      hideWithBridge: swOn($('swHide')),
+      shotMode: swOn($('swShot')),
+      visionModel: $('visionModel').value.trim(),
+      visionBaseUrl: $('visionBaseUrl').value.trim(),
+      visionApiKey: $('visionApiKey').value.trim()
+    };
+  }
+
+  let loadedAnswer = null;
+  const sameAnswer = (a, b) => JSON.stringify(a || {}) === JSON.stringify(b || {});
+
   function readSwitches() {
     return {
       autoFill: swOn($('swAuto')),
@@ -203,6 +222,7 @@
         $('pageLimit').value = String(Number(live.pageLimit) || 30);
       }
     } catch (_) {}
+    loadedAnswer = answerUi();
     try { await loadDiet(); } catch (_) {}
     setTimeout(fitHeight, 60);
   }
@@ -255,6 +275,7 @@
     if ($('save').disabled) return;
     $('save').disabled = true;
     msg('正在保存…');
+    const answerChanged = !sameAnswer(loadedAnswer, answerUi());
     try {
       const r = await api.saveConfig(cfg);
       if (!r || !r.ok) {
@@ -286,14 +307,14 @@
         return;
       }
 
-      if (!r.pushed) {
-        msg('已保存；浏览器没连上，连上后会自动同步');
-        setTimeout(() => api.closeSettings(), 1700);
-        return;
+      /* 保存成功就留在这一页。以前会自动关窗，但用户常常还要接着改下一项；
+         而且「窗口自己消失」很像保存失败，体验很怪。 */
+      loadedAnswer = answerUi();
+      if (!r.pushed && answerChanged) {
+        msg('已保存；答题设置会在浏览器扩展连上后自动同步');
+      } else {
+        msg('已保存');
       }
-
-      msg('已保存');
-      setTimeout(() => api.closeSettings(), 500);
     } catch (_) {
       msg('保存失败，请重试');
     } finally {

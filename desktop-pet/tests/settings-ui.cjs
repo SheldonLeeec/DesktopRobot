@@ -163,10 +163,11 @@ app.whenReady().then(async () => {
     assert.equal(dset[1].fastPlan, '16:8', '16:8 轻断食要跟着保存');
     results.push('diet profile payload');
 
-    await pause(500);
-    const closed = await read(`window.__closed`);
-    assert.equal(closed, 1, '保存成功后要关设置窗');
-    results.push('closes after save');
+    await pause(200);
+    const afterSave = await read(`({ msg: document.getElementById('msg').textContent, closed: window.__closed })`);
+    assert.equal(afterSave.closed, 0, '保存成功后要留在设置窗，不能自己关掉');
+    assert.equal(afterSave.msg, '已保存');
+    results.push('save stays open');
 
     // 5. 快捷键被占用：保留原键、说明原因、不关窗
     await reload();
@@ -187,6 +188,24 @@ app.whenReady().then(async () => {
     assert.equal(fail.key, 'CommandOrControl+Alt+A', '键要退回原来那个');
     assert.equal(fail.closed, 0, '被占用时别把窗口关了');
     results.push('hotkey occupied stays open');
+
+    // 6. 扩展离线：改普通设置不该提「浏览器」
+    await reload();
+    w.webContents.send('test:offline');
+    await pause(100);
+    await read(`document.getElementById('save').click()`);
+    await pause(220);
+    const plain = await read(`({ msg: document.getElementById('msg').textContent, closed: window.__closed })`);
+    assert.equal(plain.msg, '已保存', '普通设置保存成功就只说已保存：' + plain.msg);
+    assert.ok(!plain.msg.includes('浏览器'), '不该把浏览器扩展的事塞给普通设置');
+    assert.equal(plain.closed, 0);
+
+    // 改了答题相关字段，才说明扩展连上后会同步
+    await read(`document.getElementById('swShot').click(); document.getElementById('save').click()`);
+    await pause(220);
+    const answerMsg = await read(`document.getElementById('msg').textContent`);
+    assert.ok(answerMsg.includes('浏览器扩展'), '答题设置才提扩展：' + answerMsg);
+    results.push('offline message only for answer fields');
 
     console.log('SETTINGS_UI_OK ' + JSON.stringify(results));
   } catch (e) {

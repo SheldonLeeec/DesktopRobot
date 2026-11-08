@@ -73,3 +73,16 @@ ipcRenderer.on('test:hotkey-fail', () => {
     };
   };
 });
+
+// 第三个场景：浏览器扩展没连上
+ipcRenderer.on('test:offline', () => {
+  window.petAPI.saveConfig = async (next) => {
+    window.__saved = next;
+    return {
+      ok: true,
+      hotkey: { ok: true, accel: next.answerHotkey },
+      pushed: false,
+      autoStart: next.peerAutoStart === true
+    };
+  };
+});
