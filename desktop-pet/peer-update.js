@@ -209,6 +209,13 @@ class PetUpdater extends EventEmitter {
     this.timer = setTimeout(() => this._tick(), Math.max(60000, base + jitter));
   }
 
+  /* 设置页改了「更新方式 / 检查频率」后立刻重排。
+     不重排的话，旧的定时器可能还挂在 24 小时后，用户会以为设置没生效。 */
+  reschedule() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this._first();
+  }
+
   async _tick() {
     try { await this.check({}); } catch (e) {}
     this._next();

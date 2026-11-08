@@ -41,6 +41,9 @@
   layer.className = 'qc-peer-layer';
   shadow.appendChild(layer);
 
+  /* 木牌 / 铃铛 / 活动气泡的样式：和主窗共用 peer-extra.js 这一份 */
+  try { if (Q.peerExtra) Q.peerExtra.mount(); } catch (e) {}
+
   /* ---------------- 节点 ---------------- */
 
   const nodes = new Map();     // fp -> node
@@ -74,6 +77,11 @@
     root.title = '拖动摆放 · 只改变你这边的位置';
     root.appendChild(name);
 
+    /* 鼠标停在它头上时才出现的一行字：他现在在干什么 */
+    const act = document.createElement('span');
+    act.className = 'qc-act-chip';
+    root.appendChild(act);
+
     layer.appendChild(root);
 
     return {
@@ -82,6 +90,9 @@
       scaleBox: scaleBox,
       bot: bot,
       name: name,
+      act: act,
+      actText: '',
+      bubbleId: '',
       x: null, y: null, tx: 0, ty: 0,
       entered: false, animating: false, bubbleTimer: null
     };
@@ -223,14 +234,32 @@
 
   /* ---------------- 气泡 ---------------- */
 
-  function sayOn(n, nick, text, ms) {
+  function sayOn(n, nick, text, ms, img, id) {
     const b = n.bot.querySelector('.qc-bot-bubble');
     if (!b) return;
     const t = b.querySelector('.qc-bot-bubble-txt');
-    const line = (nick ? nick + '：' : '') + String(text || '');
-    t.textContent = line;
-    b.title = line;
+    const who = nick ? nick + '：' : '';
+    const line = who + String(text || '');
+
+    /* 上一句的照片要清掉，否则「说完照片再说文字」会一直挂着旧图 */
+    const old = b.querySelector('.qc-bot-bubble-img');
+    if (old) old.remove();
+
+    if (img && img.thumb) {
+      t.textContent = who + '📷 照片';
+      const im = document.createElement('img');
+      im.className = 'qc-bot-bubble-img';
+      im.src = String(img.thumb);
+      im.alt = '照片';
+      b.appendChild(im);
+      b.title = line ? line : (nick ? nick + ' 发来一张照片' : '发来一张照片');
+    } else {
+      t.textContent = line;
+      b.title = line;
+    }
     b.dataset.show = '1';
+    /* 撤回要能对上号：记住这条泡是哪条消息 */
+    n.bubbleId = id ? String(id) : '';
 
     // 靠近左右边缘时翻边，靠近顶部时挂到下面（复用桌宠自带的选择器）
     if (n.x < 280) n.bot.dataset.bubble = 'right';
@@ -241,6 +270,7 @@
     clearTimeout(n.bubbleTimer);
     n.bubbleTimer = setTimeout(() => {
       delete b.dataset.show;
+      n.bubbleId = '';
       n.bubbleTimer = null;
     }, ms || 4200);
   }
@@ -257,6 +287,7 @@
    *   3. 同一时刻只允许一场
    */
   let contactBusy = false;
+  let selfSceneBusy = false;   // 本地恶作剧占着替身时，击掌要让路
   let lastSelf = null;
   let lastVp = null;
   let lastCfg = {};
@@ -275,7 +306,9 @@
   function contactDuo(n, id) {
     if (n && n.dragging) return Promise.resolve(true);
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve(false);
-    if (contactBusy || !lastSelf || !lastVp || !n || n.x == null || n.animating) {
+    /* 替身同一时刻只能有一个：击掌和本地恶作剧都要藏本体 + 放替身，
+       两边撞在一起就会出现两只自己。 */
+    if (contactBusy || selfSceneBusy || !lastSelf || !lastVp || !n || n.x == null || n.animating) {
       return Promise.resolve(false);
     }
     contactBusy = true;
@@ -416,6 +449,68 @@
       .catch(function () { cleanup(); return false; });
   }
 
+  /* ---------------- 我自己的恶作剧 ----------------
+   * 「巨人踩踏」「横穿屏幕」是「我的桌宠在对方屏幕上做动作」。
+   * 原来本地也推一条 prank 事件，但那会演在**对面那只**身上 ——
+   * 于是自己屏幕上是别人变大、别人屏幕上才是我变大，两边完全对不上。
+   *
+   * 现在本地这样演：先把本体藏起来（和击掌同一套 ghost 机制），
+   * 在这一层放一个自己的替身，播同一个场景，播完撤掉。
+   */
+  function selfPrank(kind) {
+    if (!lastSelf || !lastVp || selfSceneBusy || contactBusy) return;
+    const SCENE = {
+      giant: 'prank_giant',
+      runby: 'prank_runby',
+      fakecursor: 'prank_fakecursor',
+      peek: 'prank_peek',
+      /* 晃窗 / 抢鼠标没有同名场景：演一个探头，至少让人知道「我动手了」 */
+      shake: 'prank_peek',
+      steal: 'prank_peek'
+    };
+    const name = SCENE[String(kind || '')] || 'prank_peek';
+    if (!Q.sceneRegistry || !Q.sceneRegistry[name]) return;
+
+    const p = toLocal(P.clamp(lastSelf.nx, 0, 1), P.clamp(lastSelf.ny, 0, 1), lastVp);
+    let node = null;
+    let finished = false;
+    let guard = 0;
+
+    function cleanup() {
+      if (finished) return;
+      finished = true;
+      selfSceneBusy = false;
+      if (guard) clearTimeout(guard);
+      try { node && node.root.remove(); } catch (e) {}
+      try { api.peerCommand('ghost', { on: false }); } catch (e) {}
+    }
+
+    selfSceneBusy = true;
+    Promise.resolve(api.peerCommand('ghost', { on: true, ms: 3000 }))
+      .then(function (r) {
+        /* 主进程没确认「本体已经藏好」就整个跳过：宁可这次不演，
+           也不能让屏幕上同时出现两只自己。 */
+        if (!r || !r.ok || finished) { cleanup(); return; }
+        node = createNode({
+          fp: '__self_scene__', nick: '',
+          skin: lastSelf.skin, wear: lastSelf.wear, st: lastSelf.st || 'idle'
+        });
+        node.root.dataset.self = '1';
+        applyLook(node.bot, {
+          skin: lastSelf.skin, wear: lastSelf.wear,
+          st: lastSelf.st || 'idle', md: lastSelf.md
+        });
+        node.x = p.x;
+        node.y = p.y;
+        node.root.style.transform = 'translate3d(' + p.x + 'px,' + p.y + 'px,0)';
+        guard = setTimeout(cleanup, 2800);
+        Q.director.play(node.fp, name, ctxFor(node))
+          .then(cleanup)
+          .catch(cleanup);
+      })
+      .catch(cleanup);
+  }
+
   /* 不需要接触的动作：远端由导演播，本地让主窗自己表演 */
   function fallbackDuo(n, id) {
     Q.director.play(n.fp, id, ctxFor(n));
@@ -439,17 +534,44 @@
     setTimeout(() => { delete n.root.dataset.notice; }, 2600);
   }
 
+  /* 有人叮我：铃铛从它头顶飞起来 + 抖一下。声音在主窗放（见 peer-net），
+     这一层可能正在「共享屏幕时回避」被收起。 */
+  function playDing(n) {
+    try {
+      const bx = n.x == null ? 0 : n.x;
+      const by = n.y == null ? 0 : n.y;
+      Q.peerExtra.bell(bx, by - 66 * petScale, layer);
+    } catch (e) {}
+    n.root.dataset.ding = '1';
+    setTimeout(() => { delete n.root.dataset.ding; }, 640);
+    sayOn(n, '', '🔔 叮！', 1600);
+  }
+
   function handleEvent(ev) {
-    if (!ev || !ev.fp) return;
+    if (!ev) return;
+    /* 我自己的恶作剧：演在自己身上，不受「允许摸头」影响 */
+    if (ev.k === 'prank-self') { selfPrank(ev.kind); return; }
+    if (!ev.fp) return;
     /* 这个开关之前只在设置里躺着，从没生效过。
-       「允许摸头 / 跟我说话」关掉就该真的什么都不播。 */
-    if (lastCfg && lastCfg.allowPat === false) return;
+       「允许摸头 / 跟我说话」关掉就该真的什么都不播。
+       叮有自己的开关（peerAllowDing），不受这条影响。 */
+    if (lastCfg && lastCfg.allowPat === false && ev.k !== 'ding') return;
     const n = nodes.get(ev.fp);
     if (!n || (n.dragging && ev.k !== 'chat')) return;
 
     if (ev.k === 'chat') {
-      sayOn(n, ev.nick, ev.text, ev.ms);
+      sayOn(n, ev.nick, ev.text, ev.ms, ev.img, ev.mid);
       if (ev.emoji) { try { Q.motion.preview(n.bot, 'magic'); } catch (e) {} }
+    } else if (ev.k === 'recall') {
+      /* 撤回的消息如果还在气泡上，立刻收掉 */
+      if (n.bubbleId && n.bubbleId === ev.id) {
+        const b = n.bot.querySelector('.qc-bot-bubble');
+        if (b) delete b.dataset.show;
+        clearTimeout(n.bubbleTimer);
+        n.bubbleId = '';
+      }
+    } else if (ev.k === 'ding') {
+      playDing(n);
     } else if (ev.k === 'action') {
       try { Q.motion.preview(n.bot, String(ev.id || 'hello')); } catch (e) {}
     } else if (ev.k === 'notice') {
@@ -716,7 +838,12 @@
   window.addEventListener('blur',endDrag);
   window.addEventListener('beforeunload',endDrag);
   document.body.addEventListener('lostpointercapture',endDrag);
-  window.addEventListener('mouseleave',() => { if (!drag) mouseInput(false); });
+  window.addEventListener('mouseleave',() => {
+    if (!drag) mouseInput(false);
+    const n = nodes.get(hoverFp);
+    if (n) delete n.root.dataset.act;
+    hoverFp = '';
+  });
   /* 第二条通道：如果 mousedown 有而 pointerdown 没有，问题就在 Pointer Events
      这一层（被捕获/CSS 吃掉）；两个都没有，才是输入根本没进窗口。 */
   window.addEventListener('mousedown', e => diag('mdown btn=' + e.button));
@@ -798,6 +925,32 @@
   }
   Q.dumpState = dumpState;
 
+  /* 木牌大约要 120px 的横向空间；左右都挤时选更宽的那边 */
+  const SIGN_NEED = 122;
+
+  function signSide(n) {
+    const x = n.x == null ? n.tx : n.x;
+    const y = n.y == null ? n.ty : n.y;
+    const roomL = x > SIGN_NEED;
+    const roomR = (window.innerWidth - x) > SIGN_NEED;
+    if (!roomL && roomR) return 'right';
+    if (roomL && !roomR) return 'left';
+
+    let gapL = Infinity;
+    let gapR = Infinity;
+    for (const o of nodes.values()) {
+      if (o === n) continue;
+      const ox = o.x == null ? o.tx : o.x;
+      const oy = o.y == null ? o.ty : o.y;
+      if (Math.abs(oy - y) > 110) continue;      // 不同排不算挡路
+      const d = ox - x;
+      if (d < -4) gapL = Math.min(gapL, -d);
+      else if (d > 4) gapR = Math.min(gapR, d);
+    }
+    if (gapL < SIGN_NEED && gapR > gapL) return 'right';
+    return 'left';
+  }
+
   function onData(data) {
     if (!data || !Array.isArray(data.peers)) return;
     const cfg = data.cfg || {};
@@ -845,6 +998,13 @@
       n.root.dataset.lost = (p.state === 'suspect' || p.lost) ? '1' : '0';
       n.root.dataset.away = p.away ? '1' : '0';
 
+      /* 木牌：他自己的留言，立在他脚边。空字符串就是把牌子收走。 */
+      try { if (Q.peerExtra) Q.peerExtra.setSign(n.root, p.note); } catch (e) {}
+      /* 活动只在「鼠标停在他头上」时显示，不给人人头顶挂一条的状态栏 */
+      n.actText = (Q.peerExtra && Q.peerExtra.activityText(p.act, p.actn)) || '';
+      if (n.act) n.act.textContent = n.actText;
+      n.root.dataset.act = (n.fp === hoverFp && n.actText) ? '1' : '0';
+
       if (fresh && !n.entered) {
         n.entered = true;
         if (p.entering === false || cfg.entrance === 'off') {
@@ -865,6 +1025,13 @@
         n.ty = target.y;
         kick();
       }
+    }
+
+    /* 木牌朝哪边：优先朝空的一侧。多人房里一排宠物只隔 100 多像素，
+       固定朝左必然糊在邻居脸上。 */
+    for (const n of nodes.values()) {
+      if (!n.root.dataset.sign) { delete n.root.dataset.signSide; continue; }
+      n.root.dataset.signSide = signSide(n);
     }
 
     // 离场：先播退场，再删节点
@@ -904,11 +1071,19 @@
       const d = Math.hypot(e.clientX - n.x, e.clientY - (n.y - 26 * petScale));
       if (d < best) { best = d; hit = n.fp; }
     }
-    if (!hit || hit === hoverFp) { hoverFp = hit; return; }
+    if (hit === hoverFp) return;
+
+    /* 离开一只就把它的活动气泡收掉：同一时刻只显示「鼠标下这只」在做什么 */
+    const prev = nodes.get(hoverFp);
+    if (prev) delete prev.root.dataset.act;
     hoverFp = hit;
+    if (!hit) return;
 
     const n = nodes.get(hit);
-    if (!n || n.bot.dataset.mood || n.bot.dataset.performance) return;
+    if (!n) return;
+    if (n.actText) n.root.dataset.act = '1';
+
+    if (n.bot.dataset.mood || n.bot.dataset.performance) return;
     n.bot.dataset.mood = 'look';
     setTimeout(function () {
       if (n.bot.dataset.mood === 'look') delete n.bot.dataset.mood;

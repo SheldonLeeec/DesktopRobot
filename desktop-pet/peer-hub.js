@@ -358,7 +358,11 @@ class PeerHub extends EventEmitter {
         lost: !!p.lost,
         conn: p.conn || 'unknown',
         via: p.via || '',
-        rtt: p.rtt || 0
+        rtt: p.rtt || 0,
+        /* 面板左侧成员行要用：木牌留言 + 正在用的软件（都只有短标识） */
+        note: p.note || '',
+        act: p.act || '',
+        actn: p.actn || ''
       })),
       relays: this.relays,
       chat: (this.lastSnap && Array.isArray(this.lastSnap.chat)) ? this.lastSnap.chat : [],

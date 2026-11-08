@@ -19,18 +19,29 @@
   /* 消息类型白名单。新增类型必须同时在这里和 MAX_BYTES/COST 里登记，
      否则会被当成未知类型丢掉 —— 这是故意的，宁可丢也不能放行。 */
   const TYPES = new Set([
-    'hello', 'state', 'appearance', 'action', 'chat',
+    'hello', 'state', 'appearance', 'action', 'chat', 'recall', 'img',
     'duo', 'effect', 'prank', 'friend', 'ack', 'ping', 'pong', 'bye'
   ]);
 
   const MAX_BYTES = {
     hello: 8192, state: 1024, appearance: 4096, action: 1024, chat: 2048,
+    /* 一条消息最多 60 个字，图片是一张照片切出来的一片 —— 两者不是一个量级。
+       trystero 的 data channel 在 16KB 附近会从「直发」切到「先发文件提案」，
+       而我们只接了 onMessage，所以单条信封必须留在 16KB 以下。
+       12000 字符的 base64 + JSON 外壳 ≈ 12.2KB，安全。 */
+    img: 13000, recall: 512,
     duo: 1024, effect: 1024, prank: 1024, friend: 1024, ack: 1024, ping: 128, pong: 128, bye: 128
   };
 
-  /* 令牌桶消耗：聊天和动作最贵，心跳免费 */
+  /* scan() 的字符串上限默认 512。图片分片是这条规则唯一的例外：
+     按类型放宽，而不是整体放宽 —— 别让聊天消息也能塞进 12KB 文本。 */
+  const MAX_STRING = { img: 12288 };
+
+  /* 令牌桶消耗：聊天和动作最贵，心跳免费。
+     图片按「片」记 1 —— 它实际走 peer-net 里单独的一只大桶（capacity 220）：
+     一张 300KB 的照片就是 30-80 片，混在聊天这只 40 容量的桶里会被整片丢掉。 */
   const COST = {
-    state: 1, appearance: 2, action: 4, chat: 8, duo: 6,
+    state: 1, appearance: 2, action: 4, chat: 8, recall: 2, img: 1, duo: 6,
     effect: 8, prank: 8, friend: 8, ack: 1, ping: 0, pong: 0, bye: 1, hello: 4
   };
 
@@ -84,17 +95,17 @@
   /* ---------------- 信封校验 ---------------- */
 
   /* 递归检查：深度、键数、数组长度、字符串长度、非有限数、原型污染键 */
-  function scan(v, depth, maxDepth) {
+  function scan(v, depth, maxDepth, maxStr) {
     if (depth > maxDepth) return 'depth';
     if (v === null) return null;
     const t = typeof v;
-    if (t === 'string') return v.length > 512 ? 'string' : null;
+    if (t === 'string') return v.length > (maxStr || 512) ? 'string' : null;
     if (t === 'number') return Number.isFinite(v) ? null : 'number';
     if (t === 'boolean') return null;
     if (Array.isArray(v)) {
       if (v.length > 64) return 'array';
       for (let i = 0; i < v.length; i++) {
-        const r = scan(v[i], depth + 1, maxDepth);
+        const r = scan(v[i], depth + 1, maxDepth, maxStr);
         if (r) return r;
       }
       return null;
@@ -104,7 +115,7 @@
       if (keys.length > 32) return 'keys';
       for (const k of keys) {
         if (FORBIDDEN_KEYS.has(k)) return 'proto';
-        const r = scan(v[k], depth + 1, maxDepth);
+        const r = scan(v[k], depth + 1, maxDepth, maxStr);
         if (r) return r;
       }
       return null;
@@ -138,7 +149,7 @@
     }
     if (!isPlainObject(o.payload)) return { ok: false, reason: 'payload' };
 
-    const bad = scan(o.payload, 0, maxDepth);
+    const bad = scan(o.payload, 0, maxDepth, MAX_STRING[o.type] || 512);
     if (bad) return { ok: false, reason: bad };
 
     let size = 0;
@@ -264,6 +275,7 @@
         peerId: peerId,
         fp: '', nick: '', skin: 'blue', wear: {}, petScale: 1, area: null, caps: [],
         nx: 0.5, ny: 0.9, st: 'idle', md: '', mv: 0, away: 0,
+        note: '', act: '', actn: '',
         sessionId: '', state: PEER_STATE.AUTH,
         firstSeen: now || 0, lastSeen: now || 0, lastAt: 0
       });
@@ -293,6 +305,11 @@
             ? [clampNum(q.area[0], 1, 32768, 1920), clampNum(q.area[1], 1, 32768, 1080)]
             : null;
           p.caps = Array.isArray(q.caps) ? q.caps.slice(0, 8).map((x) => str(x, 16)) : [];
+          /* 留言与活动也随 hello 带一次：人多时后进来的人不用等 3 秒心跳
+             才知道「他挂着去睡觉的牌子」。老版本没有这两个字段，忽略即可。 */
+          p.note = sanitizeText(q.note, 24);
+          p.act = str(q.act, 16);
+          p.actn = sanitizeText(q.actn, 24);
           if (p.state === PEER_STATE.AUTH) p.state = PEER_STATE.ARRIVING;
           break;
 
@@ -303,6 +320,11 @@
           p.md = str(q.md, 16);
           p.mv = q.mv ? 1 : 0;
           p.away = q.away ? 1 : 0;
+          /* 留言是「人写的字」，活动是「软件名」：一个按字素截断，
+             一个只认短标识。两者都不该进聊天记录，也不该带窗口标题。 */
+          p.note = sanitizeText(q.note, 24);
+          p.act = str(q.act, 16);
+          p.actn = sanitizeText(q.actn, 24);
           p.lastAt = Number.isFinite(q.at) ? q.at : p.lastAt;
           if (p.state === PEER_STATE.AUTH || p.state === PEER_STATE.ARRIVING) {
             p.state = PEER_STATE.PRESENT;
@@ -368,6 +390,7 @@
         peerId: p.peerId, fp: p.fp, nick: p.nick, skin: p.skin,
         wear: Object.assign({}, p.wear), petScale: p.petScale, area: p.area, caps: p.caps.slice(),
         nx: p.nx, ny: p.ny, st: p.st, md: p.md, mv: p.mv, away: p.away,
+        note: p.note, act: p.act, actn: p.actn,
         state: p.state, lastSeen: p.lastSeen
       };
     }
@@ -471,7 +494,7 @@
   }
 
   return {
-    VERSION, TYPES, MAX_BYTES, COST, PEER_STATE, WEAR_SLOTS,
+    VERSION, TYPES, MAX_BYTES, MAX_STRING, COST, PEER_STATE, WEAR_SLOTS,
     parseRelayUrls, parseTurnServers, MAX_RELAYS, MAX_TURNS,
     isPlainObject, clamp, clampNum, str, graphemes, sanitizeText,
     validateEnvelope, SeqWindow, EventDeduper, RateLimiter, PeerTable,

@@ -55,7 +55,7 @@
   .main { flex: 1; display: flex; min-height: 0; }
 
   .side {
-    width: 168px; flex: 0 0 168px;
+    width: 186px; flex: 0 0 186px;
     border-right: 1px solid rgba(255, 255, 255, .07);
     display: flex; flex-direction: column; min-height: 0;
     background: rgba(255, 255, 255, .015);
@@ -80,7 +80,10 @@
     font-size: 12.5px; color: #dfe5ef;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .msub { font-size: 10.5px; color: #748092; }
+  .msub {
+    font-size: 10.5px; color: #748092;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .me { color: #8fb0ff; }
   .side-ft { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
 
@@ -125,7 +128,8 @@
   .log { min-height: 0; scrollbar-gutter: stable; flex: 1; overflow: auto; padding: 12px 14px 6px; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; }
   .log > .msg { flex-shrink: 0; }
   .log > .msg:first-child { margin-top: auto; }
-  .msg { max-width: 84%; display: flex; flex-direction: column; gap: 2px; }
+  /* 默认会被 .log 的 stretch 拉成一整条灰带；桌宠面板的消息应该贴着字走 */
+  .msg { max-width: 84%; align-self: flex-start; display: flex; flex-direction: column; gap: 2px; }
   .msg .who { font-size: 10.5px; color: #7f8a9c; padding: 0 2px; }
   .bubble {
     padding: 7px 10px; border-radius: 10px;
@@ -193,6 +197,8 @@
     text-align: left;
   }
   .card:hover { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .14); }
+  /* 一行 7 张时最后一张独占一行，别留个空洞 */
+  .card.wide { grid-column: 1 / -1; }
   .card[disabled] { opacity: .45; cursor: not-allowed; }
   .card .ico { font-size: 19px; line-height: 1.2; }
   .card b { display: block; font-size: 12.5px; font-weight: 600; color: #e2e8f2; }
@@ -349,6 +355,107 @@
   .friend-menu button { display:block; width:100%; padding:10px; text-align:left; border:0; background:transparent; color:#e7edf7; cursor:pointer; }
   .friend-menu button:hover { background:#354762; }
   #friendBadge { color:#9fc9ff; }
+
+  /* ---------------- 我的留言（木牌） ---------------- */
+  /* 放在左侧栏顶部：这是「随手就能改」的东西，不该藏进设置页 */
+  .my-note {
+    display: flex; align-items: center; gap: 8px;
+    margin: 2px 8px 6px; padding: 7px 8px;
+    border-radius: 9px;
+    border: 1px dashed rgba(196, 158, 96, .42);
+    background: rgba(160, 120, 60, .10);
+    cursor: pointer;
+  }
+  .my-note:hover { background: rgba(186, 146, 78, .18); }
+  .my-note:focus-visible { outline: 2px solid #b9ceff; outline-offset: 2px; }
+  .my-note .mn-ico { font-size: 14px; flex: 0 0 auto; }
+  .my-note .mn-body { min-width: 0; flex: 1; }
+  .my-note .mn-label { display: block; font-size: 10px; color: #b8a17c; letter-spacing: .3px; }
+  .my-note .mn-text {
+    display: block; font-size: 12px; color: #f2e3c6;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .my-note .mn-text.empty { color: #8b8171; }
+
+  /* ---------------- 成员行：活动 + 铃铛 ---------------- */
+  .mrow { position: relative; cursor: pointer; }
+  .mrow.sel {
+    background: rgba(110, 150, 255, .15);
+    box-shadow: inset 0 0 0 1px rgba(130, 170, 255, .45);
+  }
+  /* 铃铛平时不占视线，鼠标移到这个人身上才出现 */
+  .md-bell {
+    flex: 0 0 24px; width: 24px; height: 24px; padding: 0;
+    border-radius: 7px; border: 1px solid transparent;
+    background: transparent; color: #9fb6de; font-size: 13px;
+    cursor: pointer; opacity: 0; transition: opacity .15s, background .15s;
+  }
+  .mrow:hover .md-bell, .md-bell:focus-visible { opacity: 1; }
+  .md-bell:hover { background: rgba(255, 255, 255, .10); border-color: rgba(255, 255, 255, .14); }
+  .md-bell[disabled] { opacity: 0 !important; cursor: not-allowed; }
+
+  /* ---------------- 聊天：照片 / 撤回 ---------------- */
+  .inputrow .photo {
+    flex: 0 0 34px; width: 34px; height: 34px; padding: 0;
+    border-radius: 9px; border: 1px solid rgba(255,255,255,.10);
+    background: rgba(255,255,255,.055); color: #cfdaea;
+    font-size: 16px; line-height: 1; cursor: pointer;
+  }
+  .inputrow .photo:hover { background: rgba(255,255,255,.10); }
+  .inputrow .photo[disabled] { opacity: .4; cursor: not-allowed; }
+  .msg .bubble.media { align-self: flex-start; padding: 4px; background: rgba(255,255,255,.05); }
+  .msg.self .bubble.media { align-self: flex-end; background: linear-gradient(180deg, #3f6ad0, #3559b6); }
+  .msg .thumb {
+    display: block; width: 168px; height: auto; max-height: 220px;
+    min-height: 60px; object-fit: cover;
+    border-radius: 7px; cursor: zoom-in;
+    background: #0d1420;
+  }
+  .msg .recall {
+    align-self: flex-end; margin-top: 2px; padding: 0 2px;
+    border: 0; background: transparent; color: #7d8ba3;
+    font-size: 10.5px; cursor: pointer; opacity: 0;
+    transition: opacity .12s;
+  }
+  .msg:hover .recall, .msg .recall:focus-visible { opacity: 1; }
+  .msg .recall:hover { color: #d7e3f7; text-decoration: underline; }
+  .msg.recalled .bubble {
+    background: transparent; color: #6f7a8c;
+    font-size: 11px; font-style: italic; padding: 2px 0;
+  }
+
+  /* 点开看全貌 */
+  .lightbox {
+    position: fixed; inset: 0; z-index: 2000;
+    background: rgba(6, 9, 14, .9);
+    display: flex; align-items: center; justify-content: center;
+    padding: 18px; cursor: zoom-out;
+  }
+  .lightbox[hidden] { display: none; }
+  .lightbox img {
+    max-width: 100%; max-height: calc(100vh - 64px);
+    border-radius: 10px; box-shadow: 0 24px 60px rgba(0,0,0,.6);
+    background: #0d1420;
+  }
+  .lightbox .lb-meta {
+    position: absolute; left: 0; right: 0; bottom: 14px;
+    text-align: center; color: #95a3b8; font-size: 11.5px;
+  }
+
+  /* 留言弹窗里的预设 */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+  .chips button {
+    border: 1px solid rgba(255,255,255,.12);
+    background: rgba(255,255,255,.05); color: #cfd9e8;
+    border-radius: 999px; padding: 4px 10px; font-size: 11.5px; cursor: pointer;
+  }
+  .chips button:hover { background: rgba(255,255,255,.1); }
+  .sheet input[type=text] {
+    width: 100%; height: 34px; border-radius: 8px;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
+    color: #eef2f8; padding: 0 10px; font-size: 12.5px; outline: none;
+    -webkit-user-select: text; user-select: text;
+  }
 </style>
 </head>
 <body>
@@ -363,6 +470,14 @@
   <div class="main">
     <aside class="side">
       <div class="side-hd">成员 <b id="memberCount">0</b></div>
+      <!-- 留言放在自己名字上方：它是「我」的状态，和成员列表是一类东西 -->
+      <div class="my-note" id="myNote" role="button" tabindex="0" title="立一块木牌，让朋友知道你去干嘛了">
+        <span class="mn-ico">🪧</span>
+        <span class="mn-body">
+          <span class="mn-label">我的留言</span>
+          <span class="mn-text empty" id="myNoteText">还没立牌子</span>
+        </span>
+      </div>
       <div class="members" id="members"></div>
       <div class="side-ft">
         <button class="btn primary wide" id="btnInvite">邀请朋友</button>
@@ -402,9 +517,11 @@
         <div class="composer" id="composer" hidden>
           <div class="emoji" id="emoji"></div>
           <div class="inputrow">
+            <button class="photo" id="btnPhoto" type="button" title="发送照片（也可以直接粘贴图片）">🖼</button>
             <input id="text" maxlength="60" placeholder="说点什么…（回车发送）" autocomplete="off">
             <button class="btn primary" id="btnSend" style="height:34px">发送</button>
           </div>
+          <input type="file" id="filePick" accept="image/*" hidden>
         </div>
       </div>
 
@@ -423,13 +540,14 @@
       <div id="friendMenu" class="friend-menu" hidden role="menu"></div>
       <!-- 互动 -->
       <div class="body" id="tab-play" hidden>
-        <div class="play"><div class="play-intro"><b>给朋友一个小惊喜</b><p>直接拖动桌面上的朋友，就能安排它的位置；摆放只影响你的电脑，并会自动记住。互动结束后回到原位。系统级效果需要对方单独授权。</p></div>
+        <div class="play"><div class="play-intro"><b>给朋友一个小惊喜</b><p>默认对整个房间；想只对一个人，先点左边成员（会高亮）。直接拖动桌面上的朋友也能安排它的位置，只影响你的电脑。系统级效果需要对方单独授权。</p></div>
           <div class="grp-t">一起玩 · 对方屏幕上也会发生</div>
           <div class="grid">
             <button class="card" data-act="duo_highfive"><span class="ico">🤝</span><span><b>击掌</b><span>两只走到一起，炸一圈星</span></span></button>
             <button class="card" data-act="duo_dance"><span class="ico">💃</span><span><b>一起跳舞</b><span>各跳各的，但节拍一致</span></span></button>
             <button class="card" data-act="duo_passball"><span class="ico">🏀</span><span><b>传球</b><span>球从你这边飞过去</span></span></button>
             <button class="card" data-act="duo_gift"><span class="ico">🎁</span><span><b>惊喜礼物</b><span>朋友身边出现礼盒与星光</span></span></button><button class="card" data-act="duo_constellation"><span class="ico">🌌</span><span><b>星光祝福</b><span>星环展开，送朋友一片星光</span></span></button><button class="card" data-act="pat"><span class="ico">👋</span><span><b>摸一下</b><span>它会点头回应</span></span></button>
+            <button class="card wide" data-act="ding"><span class="ico">🔔</span><span><b>叮一下</b><span>对方电脑响一声，提醒他看屏幕</span></span></button>
           </div>
 
           <div class="grp-t">恶作剧 · 默认只允许纯视觉</div>
@@ -549,44 +667,24 @@
           </div>
 
           <div class="sec">
+            <div class="sec-t">提醒与隐私</div>
+            <div class="swrow">
+              <div class="swtxt"><b>允许别人叮我</b><span>对方点铃铛时，我这台电脑响一声</span></div>
+              <button class="sw on" id="swDing" role="switch"></button>
+            </div>
+            <div class="swrow">
+              <div class="swtxt"><b>让朋友看到我正在用什么软件</b><span>只发送软件名和类别，不发送窗口标题；关掉后对面立刻看不到</span></div>
+              <button class="sw on" id="swActivity" role="switch"></button>
+            </div>
+            <p class="tip" style="margin-top:6px">开机自启、自动更新和「启动时回到上次的房间」在主设置里：托盘 →「⚙ 设置…」→「启动与更新」。</p>
+          </div>
+
+          <div class="sec">
             <div class="sec-t">网络进阶（连不上时才需要改）</div>
             <label>自定义信令中继</label>
             <textarea id="sRelay" placeholder="wss://relay.example.com（每行一个，留空用内置）"></textarea>
             <label style="margin-top:8px">TURN 服务器</label>
             <textarea id="sTurn" placeholder="turn:turn.example.com:3478|用户名|密码"></textarea>
-          </div>
-
-          <div class="sec">
-            <div class="sec-t">自动更新</div>
-            <div class="row2">
-              <div>
-                <label>更新方式</label>
-                <select id="sUpdMode">
-                  <option value="notify">只提示</option>
-                  <option value="auto">自动下载，退出时安装</option>
-                  <option value="off">关闭</option>
-                </select>
-              </div>
-              <div>
-                <label>检查频率</label>
-                <select id="sUpdEvery">
-                  <option value="15">15 分钟</option>
-                  <option value="60">1 小时</option>
-                  <option value="180">3 小时</option>
-                  <option value="1440">每天</option>
-                  <option value="0">不自动检查</option>
-                </select>
-              </div>
-            </div>
-            <label style="display:block;margin-top:10px">更新源（留空用内置公开地址）</label>
-            <input type="text" id="sUpdBase" maxlength="512" placeholder="https://…" autocomplete="off" spellcheck="false">
-            <p class="tip" style="margin:6px 0 0">只接受 https 地址。换源后先点「保存」，再点「立即检查」。</p>
-            <p class="tip" id="updStatus" style="margin:8px 0">当前版本 —</p>
-            <div style="display:flex;gap:8px">
-              <button class="btn" id="updCheck" style="flex:1">立即检查</button>
-              <button class="btn" id="updInstall" style="flex:1">下载并安装</button>
-              <button class="btn ghost" id="updRollback" style="flex:1">回滚</button>
-            </div>
           </div>
         </div>
         <div class="savebar">
@@ -608,7 +706,28 @@
       </div>
     </div>
   </div>
+
+  <div class="modal" id="noteModal" hidden>
+    <div class="sheet">
+      <h3>立一块木牌</h3>
+      <p>朋友会在你的桌宠旁边看到这句话。留空就是收起牌子。</p>
+      <input type="text" id="noteInput" maxlength="24" placeholder="比如：去睡觉了" autocomplete="off">
+      <div class="chips" id="noteChips"></div>
+      <div class="row">
+        <button class="btn ghost" id="noteClear">收起牌子</button>
+        <button class="btn primary" id="noteSave">立起来</button>
+      </div>
+    </div>
+  </div>
 </div>
+
+<!-- 看大图：铺满整个面板，点哪儿都关 -->
+<div class="lightbox" id="lightbox" hidden>
+  <img id="lightboxImg" alt="照片">
+  <div class="lb-meta" id="lightboxMeta"></div>
+</div>
+<!-- 活动和留言的文案与桌宠上保持一致（只取文案函数，不挂样式） -->
+<script src="./peer-extra.js"></script>
 <script src="./peer-panel.js"></script>
 </body>
 </html>

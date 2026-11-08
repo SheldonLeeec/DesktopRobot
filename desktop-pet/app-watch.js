@@ -181,6 +181,7 @@ class AppWatch extends EventEmitter {
     this.raw = '';          // 未读完的 stdout
     this.current = '';      // 已确认的进程名
     this.pending = '';      // 正在观察的新进程名
+    this.last = null;       // 最近一条已确认的 { key, name, proc }，供联机补一次当前值
     this.timer = null;
     this.alive = false;
   }
@@ -233,7 +234,7 @@ class AppWatch extends EventEmitter {
       if (key === this.current) return;
       this.current = key;
       const info = AppWatch.classify(key);
-      if (info) this.emit('change', info);
+      if (info) { this.last = info; this.emit('change', info); }
     }, SETTLE_MS);
   }
 

@@ -69,6 +69,34 @@ app.whenReady().then(async () => {
     assert.equal(st.dWater, true, '喝水提醒默认开');
     results.push('initial switches');
 
+    // 1b. 启动与更新：入口在主设置，不在好友面板
+    await read(`document.querySelector('[data-pane="startup"]').click()`);
+    await pause(150);
+    const su = await read(`({
+      autoStart: document.getElementById('swAutoStart').classList.contains('on'),
+      autoJoin: document.getElementById('swAutoJoin').classList.contains('on'),
+      mode: document.getElementById('updMode').value,
+      every: document.getElementById('updEvery').value,
+      base: document.getElementById('updBase').value,
+      status: document.getElementById('updStatus').textContent
+    })`);
+    assert.equal(su.autoStart, false, '开机自启默认关');
+    assert.equal(su.autoJoin, true, '启动回房默认开');
+    assert.equal(su.mode, 'notify');
+    assert.equal(su.every, '60');
+    assert.equal(su.base, '');
+    assert.ok(su.status.includes('0.23.1'), '加载时要显示当前版本：' + su.status);
+
+    await read(`
+      document.getElementById('swAutoStart').click();
+      document.getElementById('updMode').value = 'auto';
+      document.getElementById('updEvery').value = '15';
+      document.getElementById('updCheck').click();
+    `);
+    await pause(160);
+    assert.equal(await read(`window.__updChecks`), 1, '「立即检查」要能点');
+    results.push('startup & update live in main settings');
+
     // 2. 开自动翻页 → 自动填入必须跟着开
     await read(`document.getElementById('swAutoPage').click()`);
     let s2 = await read(`({auto:document.getElementById('swAuto').classList.contains('on'),page:document.getElementById('swAutoPage').classList.contains('on')})`);
@@ -117,6 +145,10 @@ app.whenReady().then(async () => {
     assert.equal(saved.visionModel, 'gpt-4o-mini');
     assert.equal(saved.visionBaseUrl, 'https://api.openai.com/v1');
     assert.equal(saved.visionApiKey, 'sk-vis');
+    assert.equal(saved.peerAutoStart, true, '开机自启要跟着保存');
+    assert.equal(saved.peerAutoJoin, true, '启动回房要跟着保存');
+    assert.equal(saved.peerUpdateMode, 'auto', '更新方式要跟着保存');
+    assert.equal(saved.peerUpdateEvery, 15, '检查频率要跟着保存');
     results.push('save payload');
 
     const dietSaved = await read(`window.__dietSaved`);

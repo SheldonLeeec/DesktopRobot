@@ -25,6 +25,13 @@
   let lastJoined = false;
   let joinDeadline = 0;      // 点完「加入」后等 joined 帧的截止时间
   let joinWait = 0;          // 超时提示的 timer
+  /* 互动目标：空 = 整个房间。多人房里没这个就没法只戳一个人。 */
+  let selectedFp = '';
+  let lastMembersKey = '';
+  /* 图片按 id 缓存：缩略图一次取一张，原图只在点开大图时取 */
+  const thumbCache = new Map();
+  const fullCache = new Map();
+  let sendingPhoto = false;
 
   /* ---------------- 小工具 ---------------- */
 
@@ -210,42 +217,163 @@
     clearJoinWait();
     $('text').disabled = !hasPeers;
     $('btnSend').disabled = !hasPeers;
+    $('btnPhoto').disabled = !hasPeers;
     $('text').placeholder = hasPeers ? '说点什么…（回车发送）' : '等朋友进来再说话';
     for (const b of document.querySelectorAll('#tab-play .card')) {
       b.disabled = !hasPeers;
     }
   }
 
+  function renderMyNote() {
+    const el = $('myNoteText');
+    if (!el) return;
+    const text = (cfg && cfg.peerNote) || '';
+    el.textContent = text || '还没立牌子';
+    el.classList.toggle('empty', !text);
+    $('myNote').title = text
+      ? '我的留言：' + text + '（点击修改）'
+      : '立一块木牌，让朋友知道你去干嘛了';
+  }
+
+  function paintSelection() {
+    for (const row of document.querySelectorAll('#members .mrow')) {
+      row.classList.toggle('sel', !!selectedFp && row.dataset.peerFp === selectedFp);
+    }
+  }
+
+  const actText = (p) => (window.__QC && window.__QC.peerExtra)
+    ? window.__QC.peerExtra.activityText(p && p.act, p && p.actn)
+    : '';
+
   function renderMembers(st) {
     const list = $('members');
     const joined = !!(st && st.joined);
+    renderMyNote();
     if (!joined) {
+      selectedFp = '';
+      lastMembersKey = '';
       list.innerHTML = '<div class="tip" style="padding:8px">还没有进房间</div>';
       return;
     }
     const nick = (cfg && cfg.peerNick) || '我';
-    let html = '<div class="mrow">' +
+    const peers = (st && st.peers) || [];
+    /* 活动/留言变化也要重画：成员行第二行就是「他现在在干嘛」 */
+    const key = JSON.stringify([nick, peers.map((p) => [p.fp, p.nick, p.lost, p.state, p.act, p.actn])]);
+    if (key === lastMembersKey) { paintSelection(); return; }
+    lastMembersKey = key;
+
+    if (selectedFp && !peers.some((p) => p.fp === selectedFp)) selectedFp = '';
+
+    let html = '<div class="mrow" data-me="1" title="这是你">' +
       '<span class="dot on"></span>' +
       '<div class="mbody"><div class="mname me">' + esc(nick) + ' <span class="msub">（你）</span></div>' +
       '<div class="msub">在线</div></div></div>';
 
-    const peers = (st && st.peers) || [];
     for (const p of peers) {
       const lost = p.lost || p.conn === 'failed';
       const dot = lost ? 'lost' : (p.state === 'suspect' ? 'away' : 'on');
-      const sub = lost ? '连接不稳' : (p.rtt ? p.rtt + ' ms' : '在线');
-      html += '<div class="mrow">' +
+      /* 侧栏只有 100 多像素：去掉「正在」两个字，留出软件名 */
+      const act = actText(p).replace(/^正在/, '');
+      const sub = lost ? '连接不稳' : (p.state === 'suspect' ? '暂时没响应' : (act || '在线'));
+      html += '<div class="mrow' + (selectedFp === p.fp ? ' sel' : '') + '"' +
+        ' data-peer-fp="' + esc(p.fp) + '" tabindex="0"' +
+        ' title="' + esc((p.nick || '朋友') + (p.note ? '：' + p.note : '') + '（点一下：互动只对他）') + '">' +
         '<span class="dot ' + dot + '"></span>' +
         '<div class="mbody"><div class="mname">' + esc(p.nick || String(p.fp || '').slice(0, 4)) + '</div>' +
-        '<div class="msub">' + esc(sub) + '</div></div></div>';
+        '<div class="msub">' + esc(sub) + '</div></div>' +
+        '<button class="md-bell" data-ding="' + esc(p.fp) + '" title="叮他一下：对方电脑会响铃" aria-label="叮一下">🔔</button>' +
+        '</div>';
     }
     list.innerHTML = html;
   }
+
+  /* 成员行点击：选中 = 后续互动只对他；再点一次取消。
+     铃铛是独立按钮，点它只响铃，不改变选中。 */
+  $('members').addEventListener('click', async (e) => {
+    const bell = e.target.closest('[data-ding]');
+    if (bell) {
+      e.stopPropagation();
+      const fp = bell.dataset.ding;
+      const who = bell.closest('.mrow')?.querySelector('.mname')?.textContent || '对方';
+      bell.disabled = true;
+      const r = await cmd('ding', { to: fp });
+      bell.disabled = false;
+      if (!r || !r.ok) toast('叮不出去：确认对方还在房间里', 'bad');
+      else toast('已叮 ' + who + ' 一下', 'ok');
+      return;
+    }
+    const row = e.target.closest('[data-peer-fp]');
+    if (!row) { selectedFp = ''; paintSelection(); return; }
+    selectedFp = selectedFp === row.dataset.peerFp ? '' : row.dataset.peerFp;
+    paintSelection();
+    if (selectedFp) {
+      const who = row.querySelector('.mname')?.textContent || '这位朋友';
+      toast('互动只对 ' + who + '：再点一次取消', 'ok');
+    }
+  });
 
   $('chatLatest').addEventListener('click', () => { $('log').scrollTop = $('log').scrollHeight; });
   $('log').addEventListener('scroll', () => {
     const log = $('log');
     $('chatLatest').hidden = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  });
+
+  /* 两个缓存都要有上限：聊到几百条、点开十几张大图之后，
+     不设上限就是几十兆常驻内存。Map 的插入顺序当 LRU 用。 */
+  function capCache(map, max) {
+    while (map.size > max) map.delete(map.keys().next().value);
+  }
+
+  /* 缩略图按需取：一张一次 IPC，避免聊天记录里塞满 base64。
+     取到就缓存，滚动/重绘不再重复请求。 */
+  async function hydrateThumbs(root) {
+    const list = Array.from(root.querySelectorAll('img[data-img]')).filter((im) => !im.dataset.done);
+    for (const im of list) {
+      const id = im.dataset.img;
+      im.dataset.done = '1';
+      let data = thumbCache.get(id);
+      if (!data) {
+        const r = await api.peerImageThumb(id).catch(() => null);
+        data = r && r.ok ? r.data : '';
+        if (data) { thumbCache.set(id, data); capCache(thumbCache, 120); }
+      }
+      if (data) im.src = data;
+      else im.alt = '照片读取失败';
+    }
+  }
+
+  async function openLightbox(id) {
+    let data = fullCache.get(id);
+    if (!data) {
+      const r = await api.peerImageFull(id).catch(() => null);
+      if (!r || !r.ok) { toast('这张照片读不出来了', 'bad'); return; }
+      data = r.data;
+      fullCache.set(id, data);
+      capCache(fullCache, 6);
+    }
+    $('lightboxImg').src = data;
+    $('lightboxMeta').textContent = '点任意位置关闭';
+    $('lightbox').hidden = false;
+  }
+  $('lightbox').addEventListener('click', () => {
+    $('lightbox').hidden = true;
+    $('lightboxImg').removeAttribute('src');
+  });
+
+  async function recallMessage(id) {
+    const r = await cmd('recall', { id });
+    if (!r || !r.ok) {
+      toast(r && r.reason === 'late' ? '超过 2 分钟了，撤不回来了' : '这条消息已经不在记录里了', 'bad');
+      return;
+    }
+    setTimeout(poll, 200);
+  }
+
+  $('log').addEventListener('click', (e) => {
+    const im = e.target.closest('img[data-img]');
+    if (im) { openLightbox(im.dataset.img); return; }
+    const btn = e.target.closest('.recall');
+    if (btn) recallMessage(btn.dataset.id);
   });
 
   function renderChat(st) {
@@ -254,7 +382,8 @@
     const log = $('log');
     const chat = (st && Array.isArray(st.chat)) ? st.chat : [];
     const last = chat[chat.length - 1];
-    const key = chat.length + '|' + (last ? last.at + '|' + (last.text || '') : '');
+    const key = chat.length + '|' + chat.map((m) => (m.id || '') + (m.recalled ? 'R' : '')).join(',') +
+      '|' + (last ? last.at + '|' + (last.text || '') + '|' + (last.img ? last.img.id : '') : '');
     if (key === lastChatKey) return;
     lastChatKey = key;
 
@@ -266,10 +395,34 @@
         html += '<div class="msg sys"><div class="bubble">' + esc(m.text) + '</div></div>';
         continue;
       }
+      const who = esc(m.self ? '我' : (m.nick || '')) + ' · ' + hhmm(m.at);
+      if (m.recalled) {
+        html += '<div class="msg sys recalled"><div class="bubble">' +
+          (m.self ? '你撤回了一条消息' : esc(m.nick || '对方') + ' 撤回了一条消息') +
+          '</div></div>';
+        continue;
+      }
+      /* 撤回只在 2 分钟内出现。过了时间按钮消失，不用点了才知道不行。 */
+      const canRecall = m.self && m.id && Date.now() - m.at < 120000;
+      const tail = canRecall
+        ? '<button class="recall" data-id="' + esc(m.id) + '" title="撤回这条消息">↩ 撤回</button>'
+        : '';
+      if (m.img) {
+        /* 用记录的宽高先把位置占住：缩略图是异步取的，
+           不预留高度的话，图一加载整段聊天会往上/下跳一次。 */
+        const ar = (m.img.w > 0 && m.img.h > 0)
+          ? ' style="aspect-ratio:' + Math.round(m.img.w) + '/' + Math.round(m.img.h) + '"'
+          : '';
+        html += '<div class="msg' + (m.self ? ' self' : '') + '">' +
+          '<div class="who">' + who + '</div>' +
+          '<div class="bubble media"><img class="thumb" data-img="' + esc(m.img.id) + '" alt="照片"' + ar + '></div>' +
+          tail + '</div>';
+        continue;
+      }
       const cls = 'msg' + (m.self ? ' self' : '') + (m.emoji ? ' emoji' : '');
       html += '<div class="' + cls + '">' +
-        '<div class="who">' + esc(m.self ? '我' : (m.nick || '')) + ' · ' + hhmm(m.at) + '</div>' +
-        '<div class="bubble">' + esc(m.text) + '</div></div>';
+        '<div class="who">' + who + '</div>' +
+        '<div class="bubble">' + esc(m.text) + '</div>' + tail + '</div>';
     }
     if (!chat.length) {
       html = '<div class="msg sys"><div class="bubble">' +
@@ -279,6 +432,7 @@
     log.innerHTML = html;
     if (nearBottom || chat.length <= 1) log.scrollTop = log.scrollHeight;
     else log.scrollTop = oldTop;
+    hydrateThumbs(log);
     if (last && last.sys && Date.now() - last.at < 4000) toast(last.text);
   }
 
@@ -502,21 +656,171 @@
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendChat(); }
   });
 
-  /* ---------------- 互动 ---------------- */
+  /* ---------------- 照片 ----------------
+   * 先在本机压一遍再发：原图动辄 4MB，分片要几百条。
+   * 1600px / JPEG 0.82 通常 200-400KB，聊天里看得清，点开也够大。
+   */
+  const PHOTO_EDGE = 1600;
+  const PHOTO_MAX_B64 = 620 * 1024;
 
+  function fileToBitmap(file) {
+    return createImageBitmap(file).catch(() => new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => { URL.revokeObjectURL(url); res(im); };
+      im.onerror = (e) => { URL.revokeObjectURL(url); rej(e); };
+      im.src = url;
+    }));
+  }
+
+  async function preparePhoto(file) {
+    if (!file || !/^image\//.test(String(file.type || ''))) throw new Error('not-image');
+    const bmp = await fileToBitmap(file);
+    const sw = bmp.width || bmp.naturalWidth;
+    const sh = bmp.height || bmp.naturalHeight;
+    if (!sw || !sh) throw new Error('bad-image');
+
+    let edge = PHOTO_EDGE;
+    let quality = 0.82;
+    let data = '';
+    let w = sw, h = sh;
+    for (let i = 0; i < 5; i++) {
+      const scale = Math.min(1, edge / Math.max(sw, sh));
+      w = Math.max(1, Math.round(sw * scale));
+      h = Math.max(1, Math.round(sh * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bmp, 0, 0, w, h);
+      data = canvas.toDataURL('image/jpeg', quality);
+      if (data.length <= PHOTO_MAX_B64) break;
+      /* 先降画质再降尺寸：降尺寸对小字更伤 */
+      if (quality > 0.62) quality -= 0.1;
+      else edge = Math.round(edge * 0.78);
+    }
+    try { if (bmp.close) bmp.close(); } catch (e) {}
+    return { data: data, w: w, h: h, name: String(file.name || 'photo').slice(0, 64) };
+  }
+
+  async function sendPhoto(file) {
+    if (sendingPhoto || !file) return;
+    sendingPhoto = true;
+    toast('正在处理照片…');
+    try {
+      const p = await preparePhoto(file);
+      const r = await cmd('image', p);
+      if (!r || !r.ok) {
+        toast(r && r.reason === 'too-big' ? '这张照片太大，换一张再试' : '照片没发出去，检查一下连接', 'bad');
+        return;
+      }
+      toast('照片已发出', 'ok');
+      setTimeout(poll, 500);
+    } catch (e) {
+      toast('这张图片读不出来，换一张试试', 'bad');
+    } finally {
+      sendingPhoto = false;
+    }
+  }
+
+  $('btnPhoto').addEventListener('click', () => { try { $('filePick').click(); } catch (e) {} });
+  $('filePick').addEventListener('change', () => {
+    const f = $('filePick').files && $('filePick').files[0];
+    $('filePick').value = '';
+    if (f) sendPhoto(f);
+  });
+  /* 直接 Ctrl+V 粘贴截图：聊天窗里最顺手的发图方式。
+     只在聊天页生效 —— 在设置页粘邀请码不该顺手发出一张图。 */
+  document.addEventListener('paste', (e) => {
+    if ($('composer').hidden || $('tab-chat').hidden) return;
+    const items = (e.clipboardData && e.clipboardData.items) || [];
+    for (const it of items) {
+      if (it.type && it.type.indexOf('image/') === 0) {
+        const f = it.getAsFile();
+        if (f) { e.preventDefault(); sendPhoto(f); }
+        return;
+      }
+    }
+  });
+  /* 拖一张图进聊天区也行 */
+  $('log').addEventListener('dragover', (e) => { e.preventDefault(); });
+  $('log').addEventListener('drop', (e) => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    e.preventDefault();
+    sendPhoto(f);
+  });
+
+  /* ---------------- 我的留言（木牌） ---------------- */
+
+  const NOTE_PRESETS = ['去自习了', '去吃饭', '去睡觉了', '打游戏', '出门了', '忙一会儿'];
+
+  function openNoteModal() {
+    $('noteInput').value = (cfg && cfg.peerNote) || '';
+    $('noteChips').innerHTML = NOTE_PRESETS.map((t) =>
+      '<button type="button" data-note="' + esc(t) + '">' + esc(t) + '</button>').join('');
+    $('noteModal').hidden = false;
+    setTimeout(() => { try { $('noteInput').focus(); $('noteInput').select(); } catch (e) {} }, 30);
+  }
+
+  async function saveNote(text) {
+    const r = await cmd('note', { text: String(text || '') });
+    if (!r || !r.ok) { toast('留言没保存成功，稍后再试', 'bad'); return; }
+    cfg = Object.assign({}, cfg, { peerNote: r.note || '' });
+    renderMyNote();
+    $('noteModal').hidden = true;
+    toast(r.note ? '木牌立好了' : '牌子收起来了', 'ok');
+    /* 成员行里没有自己的留言，但配置变了要重画一次左侧栏 */
+    lastMembersKey = '';
+    poll();
+  }
+
+  $('myNote').addEventListener('click', openNoteModal);
+  $('myNote').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openNoteModal(); }
+  });
+  $('noteChips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-note]');
+    if (!b) return;
+    $('noteInput').value = b.dataset.note;
+    try { $('noteInput').focus(); } catch (err) {}
+  });
+  $('noteSave').addEventListener('click', () => saveNote($('noteInput').value));
+  $('noteClear').addEventListener('click', () => saveNote(''));
+  $('noteInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); saveNote($('noteInput').value); }
+  });
+  $('noteModal').addEventListener('click', (e) => {
+    if (e.target === $('noteModal')) $('noteModal').hidden = true;
+  });
+  /* 从托盘菜单的「自定义…」进来时直接弹这个框 */
+  if (api.onPeerPanelFocus) api.onPeerPanelFocus(openNoteModal);
+
+  /* ---------------- 互动 ----------------
+   * 左侧选中某人就只对他；没选就是整个房间。
+   * 这样多人房里点「击掌」不会把 7 个人一起拉过来。 */
   for (const b of document.querySelectorAll('#tab-play .card[data-act]')) {
     b.addEventListener('click', async () => {
       const id = b.dataset.act;
+      const to = selectedFp || '';
       const r = id === 'pat'
-        ? await cmd('pat')
-        : await cmd('duo', { id: id });
+        ? await cmd('pat', { to: to })
+        : id === 'ding'
+          ? await cmd('ding', { to: to })
+          : await cmd('duo', { id: id, to: to });
       if (!r || !r.ok) toast('没发出去，确认房间里有人', 'bad');
+      else if (id === 'ding') toast('叮出去了，对方会响一声', 'ok');
     });
   }
 
   for (const b of document.querySelectorAll('#tab-play .card[data-prank]')) {
     b.addEventListener('click', async () => {
-      const r = await cmd('prank', { kind: b.dataset.prank, level: Number(b.dataset.level) });
+      const r = await cmd('prank', {
+        kind: b.dataset.prank,
+        level: Number(b.dataset.level),
+        to: selectedFp || ''
+      });
       if (!r || !r.ok) toast('没发出去，确认房间里有人', 'bad');
       else toast('正在发送，执行结果会显示在聊天记录里');
     });
@@ -535,9 +839,6 @@
     $('sPrankHourly').value = String(cfg.peerPrankHourly == null ? 0 : cfg.peerPrankHourly);
     $('sRelay').value = cfg.peerRelayUrls || '';
     $('sTurn').value = cfg.peerTurn || '';
-    $('sUpdMode').value = cfg.peerUpdateMode || 'notify';
-    $('sUpdEvery').value = String(cfg.peerUpdateEvery == null ? 60 : cfg.peerUpdateEvery);
-    $('sUpdBase').value = cfg.peerUpdateBase || '';
     setSw($('swShowName'), cfg.peerShowName !== false);
     setSw($('swGreet'), cfg.peerGreet !== false);
     setSw($('swContact'), cfg.peerDuoContact !== false);
@@ -546,10 +847,13 @@
     setSw($('swNotice'), cfg.peerShareNotice !== false);
     setSw($('swNoCap'), cfg.peerNoCapture !== false);
     setSw($('swIdle'), cfg.peerIdleHide !== false);
+    setSw($('swDing'), cfg.peerAllowDing !== false);
+    setSw($('swActivity'), cfg.peerShareActivity !== false);
+
+    renderMyNote();
 
     const ob = $('obNick');
     if (!ob.value) ob.value = cfg.peerNick || '';
-    refreshUpd();
   }
 
   async function loadCfg() {
@@ -571,8 +875,21 @@
     swNotice: 'peerShareNotice',
     swNoCap: 'peerNoCapture',
     swIdle: 'peerIdleHide',
-    swHideReceipts: 'peerHideReceipts'
+    swHideReceipts: 'peerHideReceipts',
+    swDing: 'peerAllowDing',
+    swActivity: 'peerShareActivity'
   };
+  /* 开关点一下直接落盘；开机自启的最终状态由系统决定，
+     保存后要用回包里的真实值回填，不能让界面显示一个假的「已开启」。 */
+  function syncSwitches(c) {
+    if (!c) return;
+    for (const id of Object.keys(SW_KEY)) {
+      const key = SW_KEY[id];
+      if (!(key in c)) continue;
+      if (key === 'peerAutoStart') setSw($(id), c[key] === true);
+      else setSw($(id), c[key] !== false);
+    }
+  }
   for (const id of Object.keys(SW_KEY)) {
     $(id).addEventListener('click', async () => {
       const next = !swOn($(id));
@@ -582,7 +899,14 @@
       const r = await cmd('set', patch);
       if (r && r.ok) {
         cfg = Object.assign({}, cfg, r.cfg || patch);
-        toast('已保存', 'ok');
+        syncSwitches(r.cfg);
+        /* 开机自启是唯一一个「系统可能拒绝」的开关：写登录项失败时
+           主进程会把配置回填成实际值，这里必须如实告诉用户。 */
+        if (SW_KEY[id] === 'peerAutoStart' && next && r.cfg && r.cfg.peerAutoStart !== true) {
+          toast('系统没有接受开机自启设置，稍后再试或手动创建快捷方式', 'bad');
+        } else {
+          toast('已保存', 'ok');
+        }
       } else {
         setSw($(id), !next);
         const err = r && r.errors && r.errors[0];
@@ -601,9 +925,6 @@
       peerPrankHourly: Number($('sPrankHourly').value),
       peerRelayUrls: $('sRelay').value.trim(),
       peerTurn: $('sTurn').value.trim(),
-      peerUpdateMode: $('sUpdMode').value,
-      peerUpdateEvery: Number($('sUpdEvery').value),
-      peerUpdateBase: $('sUpdBase').value.trim(),
       peerShowName: swOn($('swShowName')),
       peerGreet: swOn($('swGreet')),
       peerDuoContact: swOn($('swContact')),
@@ -611,11 +932,15 @@
       peerShareNotice: swOn($('swNotice')),
       peerNoCapture: swOn($('swNoCap')),
       peerIdleHide: swOn($('swIdle')),
-      peerHideReceipts: swOn($('swHideReceipts'))
+      peerHideReceipts: swOn($('swHideReceipts')),
+      peerAllowDing: swOn($('swDing')),
+      peerShareActivity: swOn($('swActivity'))
     };
     const r = await cmd('set', patch);
     if (r && r.ok) {
       cfg = Object.assign({}, cfg, r.cfg || patch);
+      syncSwitches(r.cfg);
+      renderMyNote();
       toast('已保存' + (patch.peerNick !== undefined ? '（昵称重进房间后同步）' : ''), 'ok');
       poll();
     } else {
@@ -623,93 +948,6 @@
       toast('保存失败' + (err ? '：' + err.key + ' ' + err.reason : ''), 'bad');
     }
   });
-
-  /* ---------------- 更新 ---------------- */
-
-  /* 更新失败时别把机器码甩给用户。404 尤其常见：Release 还没公开、
-     仓库/账号不可访问时 GitHub 就返回它 —— 那不是程序坏了，本地版本照常用。 */
-  const UPD_ERR = {
-    rate: '更新源请求配额用完，过一会儿再试',
-    'http-404': '更新源上没找到版本索引（HTTP 404）。当前版本照常用，不影响联机',
-    'http-403': '更新源拒绝访问（HTTP 403）：分享链接不完整时会出现，检查设置里的更新源是否填了完整地址',
-    'http-429': '请求太频繁，过一会儿再试',
-    source: '更新源地址不合法，只接受 https 开头的完整地址',
-    'no-updater': '更新模块没启动，重启桌宠再试',
-    'bad-sender': '窗口校验没过，关掉面板重新打开再试',
-    busy: '上一次检查还没结束，稍等一下',
-    assets: '这个版本没有对应的更新包',
-    version: '更新包版本号不合法，已忽略',
-    json: '更新源返回的内容不对',
-    signature: '签名校验失败，已拒绝安装',
-    'zip-hash': '安装包哈希不对，已拒绝安装',
-    'not-writable': '程序目录不可写，把整个文件夹移到非系统目录再试',
-    'no-backup': '没有可回滚的备份',
-    'apply-failed': '没能排上退出时安装，重启桌宠再试'
-  };
-  function updErrText(reason) {
-    const r = String(reason || '');
-    if (UPD_ERR[r]) return UPD_ERR[r];
-    if (/^http-5\d\d$/.test(r)) return '更新源暂时不可用（' + r + '），过一会儿再试';
-    if (/timeout|fetch|network|ENOTFOUND|ECONN|abort/i.test(r)) return '网络连不上更新源，检查网络后重试';
-    return r ? ('暂时没查到（' + r + '）') : '未知原因';
-  }
-
-  async function refreshUpd() {
-    try {
-      const r = await api.updateStatus();
-      const st = r && r.status;
-      if (!st) return;
-      let host = '';
-      try { host = st.source ? new URL(st.source).host : ''; } catch (e) {}
-      $('updStatus').textContent = '当前版本 ' + st.version +
-        (host ? ' · 更新源 ' + host : '') +
-        (st.staged ? ' · 已下载 ' + st.staged : '') +
-        (st.writable ? '' : ' · 目录不可写');
-    } catch (e) {}
-  }
-
-  $('updCheck').addEventListener('click', async () => {
-    $('updStatus').textContent = '正在检查…';
-    const r = await api.updateCheck(true);
-    if (!r || !r.ok) {
-      $('updStatus').textContent = '检查失败：' + updErrText(r && r.reason);
-      return;
-    }
-    if (r.state === 'latest') $('updStatus').textContent = '已是最新版本';
-    else if (r.state === 'available') $('updStatus').textContent = '发现 ' + r.version + '；点「下载并安装」';
-    else if (r.state === 'staged') $('updStatus').textContent = '已下载 ' + r.version + '，退出后安装';
-    else if (r.state === 'off') $('updStatus').textContent = '自动检查已关闭';
-    else $('updStatus').textContent = '状态：' + (r.state || '未知');
-  });
-
-  $('updInstall').addEventListener('click', async () => {
-    $('updStatus').textContent = '正在下载并校验…';
-    const r = await api.updateInstall();
-    if (!r || !r.ok) {
-      $('updStatus').textContent = '没能安装：' + updErrText(r && r.reason);
-      return;
-    }
-    if (r.state === 'installing') {
-      $('updStatus').textContent = '正在退出并安装 ' + (r.version || '') + '…';
-      return;
-    }
-    $('updStatus').textContent = r.state === 'latest' ? '已是最新版本' : '状态：' + (r.state || '未知');
-  });
-
-  $('updRollback').addEventListener('click', async () => {
-    const r = await api.updateRollback();
-    if (!r || !r.ok) $('updStatus').textContent = '回滚失败：' + updErrText(r && r.reason);
-    else $('updStatus').textContent = '正在回滚并重启…';
-  });
-
-  if (api.onUpdate) {
-    api.onUpdate((s) => {
-      if (!s) return;
-      if (s.state === 'available') $('updStatus').textContent = '发现新版本 ' + s.version;
-      else if (s.state === 'staged') $('updStatus').textContent = '已下载 ' + s.version + '，退出后安装';
-      else if (s.state === 'error') $('updStatus').textContent = '检查失败：' + updErrText(s.reason);
-    });
-  }
 
   /* ---------------- 窗口 ---------------- */
 
@@ -720,6 +958,8 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (!$('lightbox').hidden) { $('lightbox').hidden = true; return; }
+      if (!$('noteModal').hidden) { $('noteModal').hidden = true; return; }
       if (!$('modal').hidden) { $('modal').hidden = true; return; }
       if (api.closePeerPanel) api.closePeerPanel();
     }

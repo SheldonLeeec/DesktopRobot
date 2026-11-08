@@ -73,6 +73,11 @@
 /* 入场没走完之前不显示昵称牌：牌子留在终点、宠物还在路上，会像掉队 */
 .qc-peer[data-entering="1"] .qc-name { opacity: 0 !important; }
 
+/* 立了牌子的人抬一层：访客层里每只 .qc-peer 都是独立层叠上下文，
+   牌子再高的 z-index 也跳不出自己那只的上下文，只能在根上抬。
+   否则旁边的人站得靠后就可能把牌子上的字盖掉。 */
+.qc-peer[data-sign="1"] { z-index: 4; }
+
 /* 被摸头：抖一下。动内层 .qc-bot-lean，避免和位置/缩放打架 */
 @keyframes qc-peer-pat {
   0%, 100% { transform: none; }

@@ -18,8 +18,12 @@
      peerLastRoom 里装着邀请码（房间钥匙 + 口令），所以也算密钥。 */
   const FIELDS = {
     peerNick:       { type: 'string', max: 24,  def: '' },
+    /* 桌面木牌上的留言。空字符串 = 不立牌子。 */
+    peerNote:       { type: 'string', max: 24,  def: '' },
     peerLastRoom:   { type: 'string', max: 512, def: '', secret: true },
     peerAutoJoin:   { type: 'bool',   def: true },
+    /* 开机自启：写进系统的登录项，不是写注册表 Run 键的私有格式。 */
+    peerAutoStart:  { type: 'bool',   def: false },
     peerMaxPeople:  { type: 'int',    min: 2, max: 8, def: 4 },
     peerShowPeers:  { type: 'bool',   def: true },
     peerNoCapture:  { type: 'bool',   def: true },
@@ -34,6 +38,12 @@
     peerPrankCooldown:{ type: 'enum', values: [0, 30, 60, 120, 300], def: 0 },
     peerPrankHourly:{ type: 'enum',  values: [0, 5, 10, 20, 50], def: 0 },
     peerAllowPat:   { type: 'bool',   def: true },
+    /* 允许别人「叮」我：对方点铃铛，我这边响一声。跟着 allowPat 走会让
+       「关掉摸头」顺手把提醒也关掉，所以单独一个开关。 */
+    peerAllowDing:  { type: 'bool',   def: true },
+    /* 让朋友看到我正在用什么软件。只发软件名/类别，不发窗口标题。
+       默认开 —— 这是这个功能存在的意义；介意的人可以一键关掉。 */
+    peerShareActivity:{ type: 'bool', def: true },
     /* 提醒响的时候给朋友一个铃铛（不带标题） */
     peerShareNotice:{ type: 'bool',   def: true },
     peerDuoContact: { type: 'bool',   def: true },

@@ -57,6 +57,9 @@
     '  right: auto !important; left: -5px !important; transform: rotate(225deg) !important; }';
   Q.S.shadow.appendChild(override);
 
+  /* 木牌 / 提示音的样式也挂在同一个影子根里，和访客层共用一份实现 */
+  try { if (Q.peerExtra) Q.peerExtra.mount(); } catch (e) {}
+
   /* ---------------- 气泡朝哪边 ---------------- */
   let bubbleSide = 'left';
 
@@ -186,6 +189,17 @@
           if (say) say.call(Q.mascot, cmd.text, cmd.ms || 6000, false);
           return;
         }
+        /* 撤回：把还挂着的那句泡收掉，别让「已撤回」的话继续挂在头顶 */
+        if (cmd.type === 'bubbleClear') {
+          const b = el.querySelector('.qc-bot-bubble');
+          if (b) delete b.dataset.show;
+          return;
+        }
+        /* 我的木牌：设置里改完 / 托盘菜单点完，主进程推过来 */
+        if (cmd.type === 'note') {
+          applyNote(cmd.text);
+          return;
+        }
         if (cmd.type === 'hop') {
           if (Q.mascot) Q.mascot.hop();
           return;
@@ -252,6 +266,13 @@
     if (cfg.appLevel != null && Q.chat && Q.chat.setAppLevel) Q.chat.setAppLevel(Number(cfg.appLevel));
     if (cfg.answerHotkey != null) Q.S.answerHotkey = String(cfg.answerHotkey);
     if (cfg.petScale != null) applyPetSize(cfg.petScale);
+    if (cfg.peerNote != null) applyNote(cfg.peerNote);
+  }
+
+  /* 自己桌宠旁边的木牌：写的是「我」的留言，让别人知道我去干嘛了。 */
+  function applyNote(text) {
+    if (!Q.peerExtra) return;
+    Q.peerExtra.setSign(el, text);
   }
   if (api && api.getConfig) api.getConfig().then(applyChatCfg).catch(function () {});
 

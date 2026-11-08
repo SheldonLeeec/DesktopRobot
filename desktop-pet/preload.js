@@ -65,6 +65,13 @@ contextBridge.exposeInMainWorld('petAPI', {
   peerCommand: (action, arg) => ipcRenderer.invoke('peer:command', action, arg),
   /* 自己发出去的话在本机桌宠头顶冒一次泡（对面由对方那边负责） */
   sayLocal: (text, ms) => ipcRenderer.invoke('peer:say-local', { text: text, ms: ms }),
+  /* 撤回时把还挂着的那句泡收掉 */
+  clearSay: () => ipcRenderer.send('peer:clear-say'),
+  /* 当前前台软件：进房时补一次，不然要等用户切换软件才有活动 */
+  appNow: () => ipcRenderer.invoke('pet:app-now'),
+  /* 聊天照片：缩略图按需取，原图只在点开大图时取一次 */
+  peerImageThumb: (id) => ipcRenderer.invoke('peer:image-thumb', id),
+  peerImageFull: (id) => ipcRenderer.invoke('peer:image-full', id),
   sendPeerFrame: (snap) => ipcRenderer.send('peer:frame', snap),
   /* 渲染层真正 connect 完把结果报回主进程，面板才知道「指令发出去了」≠「连上了」 */
   sendPeerConnectResult: (r) => ipcRenderer.send('peer:connect-result', r),
@@ -78,6 +85,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   onAnchor: (cb) => ipcRenderer.on('pet:anchor', (_e, a) => cb(a)),
   openPeerPanel: () => ipcRenderer.invoke('peer-panel:open'),
   closePeerPanel: () => ipcRenderer.send('peer-panel:close'),
+  onPeerPanelFocus: (cb) => ipcRenderer.on('peer:focus-note', () => cb()),
 
   // 更新
   updateStatus: () => ipcRenderer.invoke('update:status'),

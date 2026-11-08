@@ -237,3 +237,21 @@ test('相对资产地址继承索引的 sharecode，跨域绝对地址不受影�
   assert.equal(u._resolveAsset('https://cdn.other.com/x.zip?a=1'),
     'https://cdn.other.com/x.zip?a=1');
 });
+
+test('reschedule 立刻按新配置重排；关掉自动更新就清掉定时器', () => {
+  const u = mkUpdater({ peerUpdateMode: 'notify', peerUpdateEvery: 60 });
+  u.timer = setTimeout(() => {}, 60000);
+  const old = u.timer;
+  u.reschedule();
+  assert.notEqual(u.timer, old, '旧定时器必须被换掉');
+  assert.ok(u.timer, '新模式不是 off 时应排上下一次');
+  clearTimeout(u.timer);
+  u.timer = null;
+
+  const off = mkUpdater({ peerUpdateMode: 'off', peerUpdateEvery: 60 });
+  off.timer = setTimeout(() => {}, 60000);
+  const old2 = off.timer;
+  off.reschedule();
+  assert.equal(off.timer, null, '关闭后不应再排');
+  clearTimeout(old2);
+});

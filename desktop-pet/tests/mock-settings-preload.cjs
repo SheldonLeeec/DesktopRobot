@@ -13,12 +13,20 @@ const cfg = {
   autoPage: false,
   pageLimit: 30,
   hideWithBridge: true,
-  answerHotkey: 'CommandOrControl+Alt+A'
+  answerHotkey: 'CommandOrControl+Alt+A',
+  /* 启动与更新：这些是桌宠级设置，入口在主设置里 */
+  peerAutoStart: false,
+  peerAutoJoin: true,
+  peerUpdateMode: 'notify',
+  peerUpdateEvery: 60,
+  peerUpdateBase: ''
 };
 
 window.__saved = null;
 window.__closed = 0;
 window.__dietSaved = [];
+window.__updChecks = 0;
+window.__updInstalls = 0;
 
 const diet = {
   profile: { sex: 'male', birthYear: 2000, heightCm: 175, weightKg: 70, targetWeightKg: 65, activity: 1.375, deficit: 500, allergies: '' },
@@ -40,8 +48,14 @@ window.petAPI = {
   },
   saveConfig: async (next) => {
     window.__saved = next;
-    return { ok: true, hotkey: { ok: true, accel: next.answerHotkey }, pushed: true };
+    /* 主进程会把登录项的真实结果回填；测试里按请求值原样返回 */
+    return { ok: true, hotkey: { ok: true, accel: next.answerHotkey }, pushed: true, autoStart: next.peerAutoStart === true };
   },
+  updateStatus: async () => ({ ok: true, status: { version: '0.23.1', source: 'https://example.com/pet/', staged: '', writable: true } }),
+  updateCheck: async () => { window.__updChecks += 1; return { ok: true, state: 'latest' }; },
+  updateInstall: async () => { window.__updInstalls += 1; return { ok: true, state: 'latest' }; },
+  updateRollback: async () => ({ ok: true, state: 'rolling' }),
+  onUpdate: () => {},
   closeSettings: () => { window.__closed += 1; },
   dragSettingsStart: () => {},
   dragSettingsEnd: () => {},

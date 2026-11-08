@@ -44,6 +44,11 @@
     seqWin: new P.SeqWindow(),
     dedupe: new P.EventDeduper({ max: 1024, ttlMs: 300000 }),
     limiter: new P.RateLimiter({ capacity: 40, refillPerSec: 12 }),
+    /* 图片单独一只桶：一张 300KB 的照片就是 30-80 片，走聊天那只 40 容量的桶
+       会在第 41 片开始整片整片地丢，图永远拼不起来。
+       这里放宽到 220 片（约 1.7MB）突发，之后 60 片/秒，
+       真正的上限在收端：同时 6 张、单张 4MB、45 秒超时。 */
+    imgLimiter: new P.RateLimiter({ capacity: 220, refillPerSec: 60 }),
     anchor: null,
     sessionStart: 0,
     joinedAt: 0,          // 墙上时间（ms）：用来判断对面是「本来就在」还是「跟我一起到」
@@ -61,6 +66,11 @@
     ackSeen: new Set(),     // 实际回过 ack 的 fp（兼容不声明能力但会回执的版本）
     hintAt: 0,              // 「对方不回执」提示的节流时间
     hideReceipts: false,    // 设置里的「隐藏互动回执提示」
+    allowDing: true,        // 允许别人叮我（响铃）
+    shareActivity: true,    // 把「我正在用什么软件」发给房间里的人
+    note: '',               // 我的木牌留言
+    activity: { k: '', n: '' },
+    imgs: new Map(),        // 收图中的分片：fp|iid -> 聚合行
     entering: new Map(),
     helloAt: new Map(),
     lastPose: null,
@@ -168,7 +178,7 @@
     receiptNote(text);
   }
 
-  function interactive(type, payload, to, localEvent) {
+  function interactive(type, payload, to, localEvent, opts) {
     const peers = Array.from(S.peerIds.keys())
       .filter(fp => (!to || fp === to) && S.verified.has(S.peerIds.get(fp)));
     if (!peers.length) { feedback('未发送：房间里还没有已连接的朋友'); return false; }
@@ -198,7 +208,11 @@
 
     const row = { targets: new Set(ackers), timer: null };
     pendingReceipts.set(id, row);
-    if (ackers.length === peers.length) receiptNote('互动已提交，等待对方回执…');
+    /* 叮是随手动作，不要「已提交」+「已响铃」两条系统消息；
+       其余互动保留过程提示，隐藏回执开关仍然有效。 */
+    if ((!opts || opts.quiet !== true) && ackers.length === peers.length) {
+      receiptNote('互动已提交，等待对方回执…');
+    }
     row.timer = setTimeout(() => {
       if (pendingReceipts.delete(id)) {
         hintOnce('未收到 ' + row.targets.size + ' 位朋友的回执：对方可能刚断线或窗口正忙，' +
@@ -210,7 +224,7 @@
   function receipt(env, fp, result) {
     if (!env.eventId) return;
     send('ack', { ref: env.eventId, ok: !!result.ok, why: String(result.why || '').slice(0, 32),
-      level: result.level || 0, kind: env.type }, { to: fp });
+      level: result.level || 0, kind: String(result.kind || env.type).slice(0, 16) }, { to: fp });
   }
 
   function readLook() {
@@ -246,9 +260,14 @@
          只看「我启动了几秒」是不够的 —— 握手本身就要几秒，
          同时开机的人永远落在 5 秒窗口里，结果两边都不演入场。 */
       joinedAt: S.joinedAt || Date.now(),
+      /* 木牌与活动随 hello 带一次：后进房的人立刻能看到，
+         不用等 3 秒心跳。老版本不认识这两个字段，会直接忽略。 */
+      note: S.note,
+      act: S.activity.k,
+      actn: S.activity.n,
       /* 'ack' 是能力声明：对方据此判断该不该等我回执，
          老版本收到不认识的字符串会直接忽略，不影响兼容。 */
-      caps: ['chat', 'duo', 'pat', 'ack']
+      caps: ['chat', 'duo', 'pat', 'ack', 'img', 'recall', 'note', 'act', 'ding']
     });
     /* 记住 hello 时带的外观，之后只有「真的变了」才补发 appearance */
     const look = lookState();
@@ -280,17 +299,26 @@
     }
   }
 
-  /* 面板要的历史：最多 80 条，超出丢最旧的 */
+  /* 面板要的历史：最多 500 条，超出丢最旧的。
+     图片只留 id/尺寸，不留 dataURL：这份日志每 60ms 会随帧走一遍 IPC，
+     塞几张原图就能把一秒钟的 IPC 撑到几十兆。缩略图由面板按需来取。 */
   function pushChat(entry) {
     if (!entry) return;
     S.chatLog.push({
       at: entry.at || Date.now(),
+      id: String(entry.id || '').slice(0, 64),
       fp: String(entry.fp || ''),
       nick: String(entry.nick || '').slice(0, 24),
       text: String(entry.text || '').slice(0, 200),
       emoji: !!entry.emoji,
       self: !!entry.self,
-      sys: !!entry.sys
+      sys: !!entry.sys,
+      img: entry.img ? {
+        id: String(entry.img.id || '').slice(0, 64),
+        w: Number(entry.img.w) || 0,
+        h: Number(entry.img.h) || 0
+      } : null,
+      recalled: !!entry.recalled
     });
     if (S.chatLog.length > 500) S.chatLog.splice(0, S.chatLog.length - 500);
   }
@@ -313,6 +341,9 @@
             md: p.md,
             mv: p.mv,
             away: p.away,
+            note: p.note || '',
+            act: p.act || '',
+            actn: p.actn || '',
             state: p.state,
             lost: p.state === 'suspect',
             entering: S.entering.get(p.fp) !== false,
@@ -329,6 +360,136 @@
         });
       } catch (e) {}
     }, 60);
+  }
+
+  /* ---------------- 照片 ----------------
+   * 一张照片切成若干条 img 信封，每片 12000 个 base64 字符。
+   * 为什么是 12000：trystero 在 16KB 附近会从「直发」切到「先发文件提案」，
+   * 而访客层只接了 onMessage —— 超过就会静默收不到。
+   *
+   * 接收端按 (发送者, 图片 id) 聚合。集齐后交给主进程落盘 + 生成缩略图，
+   * 渲染层只保留 id 和尺寸，避免聊天记录把原图带着到处跑。
+   */
+  const IMG_CHUNK = 12000;
+  const IMG_MAX_CHUNKS = 120;
+  const IMG_MAX_BYTES = 4 * 1024 * 1024;
+  const IMG_TIMEOUT = 45000;
+
+  function parseDataUrl(s) {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(s || ''));
+    if (!m) return null;
+    return { mime: m[1], b64: m[2] };
+  }
+
+  function dropImage(key) {
+    const row = S.imgs.get(key);
+    if (!row) return;
+    clearTimeout(row.timer);
+    S.imgs.delete(key);
+  }
+
+  async function sendImage(dataUrl, name, w, h) {
+    const p = parseDataUrl(dataUrl);
+    if (!p) return { ok: false, reason: 'bad-image' };
+    if (!S.on) return { ok: false, reason: 'offline' };
+    /* 没有已连接的人就别「发」了：trystero 对空房间也会 resolve，
+       不先看一眼会变成「本机存了一张、聊天记录里也显示发出去了」。 */
+    const audience = S.table
+      ? S.table.list().filter((x) => S.verified.has(x.peerId))
+      : [];
+    if (!audience.length) return { ok: false, reason: 'nobody' };
+    const n = Math.ceil(p.b64.length / IMG_CHUNK);
+    if (!n || n > IMG_MAX_CHUNKS) return { ok: false, reason: 'too-big' };
+
+    const iid = eid();
+    for (let i = 0; i < n; i++) {
+      const piece = p.b64.slice(i * IMG_CHUNK, (i + 1) * IMG_CHUNK);
+      const ok = send('img', { iid: iid, idx: i, n: n, m: p.mime, d: piece },
+        { eventId: iid + '-' + i });
+      if (!ok) return { ok: false, reason: 'send-fail' };
+      /* 每 6 片让出一次事件循环：一口气怼 40 条会把状态泵和拖拽帧饿住 */
+      if (i % 6 === 5) await new Promise((r) => setTimeout(r, 16));
+    }
+
+    let saved = null;
+    try {
+      saved = await api.peerCommand('image-in', {
+        iid: iid, data: dataUrl, w: Number(w) || 0, h: Number(h) || 0, name: String(name || '')
+      });
+    } catch (e) {}
+    if (!saved || !saved.ok) return { ok: false, reason: 'save-fail' };
+
+    pushChat({
+      id: iid, fp: 'self', nick: S.nick || '我', self: true,
+      img: { id: iid, w: saved.w || Number(w) || 0, h: saved.h || Number(h) || 0 }
+    });
+    flushFrame();
+    return { ok: true, id: iid };
+  }
+
+  function onImgChunk(env, fp, snap) {
+    const q = env.payload || {};
+    const iid = String(q.iid || '');
+    const idx = Number(q.idx);
+    const n = Number(q.n);
+    const mime = String(q.m || '');
+    if (!/^[\w-]{6,48}$/.test(iid)) return;
+    if (!Number.isInteger(idx) || !Number.isInteger(n)) return;
+    if (n < 1 || n > IMG_MAX_CHUNKS || idx < 0 || idx >= n) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(mime)) return;
+    const d = String(q.d || '');
+    if (d.length > IMG_CHUNK) return;
+
+    const key = fp + '|' + iid;
+    let row = S.imgs.get(key);
+    if (!row) {
+      /* 同时在收的图最多 6 张：多人房里有人连发时，先丢最旧的那张，
+         宁可让一张失败，也别把内存吃光。 */
+      if (S.imgs.size >= 6) dropImage(S.imgs.keys().next().value);
+      row = {
+        iid: iid, fp: fp, nick: String((snap && snap.nick) || ''), n: n, mime: mime,
+        parts: new Array(n), got: 0, bytes: 0, timer: 0
+      };
+      row.timer = setTimeout(() => dropImage(key), IMG_TIMEOUT);
+      S.imgs.set(key, row);
+    }
+    if (row.n !== n || row.mime !== mime) return;
+
+    if (row.parts[idx] == null) {
+      row.parts[idx] = d;
+      row.got++;
+      row.bytes += d.length;
+      if (row.bytes > IMG_MAX_BYTES) { dropImage(key); return; }
+    }
+    if (row.got < row.n) return;
+
+    clearTimeout(row.timer);
+    S.imgs.delete(key);
+    const b64 = row.parts.join('');
+    if (!/^[A-Za-z0-9+/=]+$/.test(b64)) return;
+    finishImage(row, 'data:' + row.mime + ';base64,' + b64);
+  }
+
+  async function finishImage(row, dataUrl) {
+    let saved = null;
+    try {
+      saved = await api.peerCommand('image-in', {
+        iid: row.iid, data: dataUrl, from: row.fp, nick: row.nick
+      });
+    } catch (e) {}
+    if (!saved || !saved.ok) {
+      feedback('收到一张照片，但没能保存（可能太大或格式不支持）');
+      return;
+    }
+    const img = { id: row.iid, w: saved.w || 0, h: saved.h || 0 };
+    pushChat({ id: row.iid, fp: row.fp, nick: row.nick, text: '', img: img });
+    /* 桌面气泡也看一眼缩略图：缩略图只在这一次事件里带，不进聊天记录 */
+    S.events.push({
+      k: 'chat', fp: row.fp, nick: row.nick, text: '', ms: 5400,
+      mid: row.iid,
+      img: { id: row.iid, thumb: String(saved.thumb || ''), w: img.w, h: img.h }
+    });
+    flushFrame();
   }
 
   function onJoin(peerId) {
@@ -430,7 +591,8 @@
     }
 
     const cost = P.COST[env.type] == null ? 1 : P.COST[env.type];
-    if (!S.limiter.take(peerId, cost, performance.now())) {
+    const bucket = env.type === 'img' ? S.imgLimiter : S.limiter;
+    if (!bucket.take(peerId, env.type === 'img' ? 1 : cost, performance.now())) {
       log('rate-limited:' + env.type);
       return;
     }
@@ -454,21 +616,48 @@
       case 'friend':
         api.peerCommand('friends-offer-in', {fp:fp,secret:env.payload.secret}).catch(()=>{});
         break;
-      case 'chat':
+      case 'chat': {
+        /* mid 是这条消息的稳定 id：撤回时两边都靠它对上号。
+           老版本没有 mid，就退回信封的 eventId（它本来就是这条消息的 id）。 */
+        const mid = String(env.payload.mid || env.eventId || '').slice(0, 64);
         S.events.push({
           k: 'chat',
           fp: fp,
+          mid: mid,
           nick: String(env.payload.nick || snap.nick || '').slice(0, 24),
           text: P.sanitizeText(env.payload.text, 200),
           emoji: !!env.payload.emoji,
           ms: P.clampNum(env.payload.ms, 1200, 8000, 4200)
         });
         pushChat({
+          id: mid,
           fp: fp,
           nick: String(env.payload.nick || snap.nick || ''),
           text: P.sanitizeText(env.payload.text, 200),
           emoji: !!env.payload.emoji
         });
+        break;
+      }
+
+      case 'recall': {
+        /* 只认「这条消息原本就是他发的」：不能撤回别人的话。 */
+        const ref = String(env.payload.ref || '').slice(0, 64);
+        if (!ref) break;
+        for (let i = S.chatLog.length - 1; i >= 0; i--) {
+          const m = S.chatLog[i];
+          if (m.id === ref && m.fp === fp && !m.self) {
+            m.recalled = true;
+            m.text = '';
+            m.img = null;
+            break;
+          }
+        }
+        S.events.push({ k: 'recall', fp: fp, id: ref });
+        break;
+      }
+
+      case 'img':
+        onImgChunk(env, fp, snap);
         break;
 
       case 'action':
@@ -479,6 +668,15 @@
         if (env.payload.k === 'pat') { S.events.push({ k: 'pat', fp: fp }); receipt(env, fp, { ok: true }); }
         /* 「他那边有提醒」：只有信号，没有文字 */
         else if (env.payload.k === 'notice') S.events.push({ k: 'notice', fp: fp });
+        /* 叮：对方点铃铛，我这边响一声。声音在主窗放 —— 访客层可能因为
+           共享屏幕 / 隐藏客人被临时收起，主窗一直在。 */
+        else if (env.payload.k === 'ding') {
+          if (!S.allowDing) { receipt(env, fp, { ok: false, why: 'off' }); break; }
+          try { if (Q.peerExtra) Q.peerExtra.playDing(); } catch (e) {}
+          try { api.sayLocal('🔔 ' + String(snap.nick || '朋友').slice(0, 24) + ' 叮了你一下', 5200); } catch (e) {}
+          S.events.push({ k: 'ding', fp: fp });
+          receipt(env, fp, { ok: true, kind: 'ding' });
+        }
         break;
 
       case 'duo':
@@ -509,6 +707,7 @@
         if (!row.targets.size) { clearTimeout(row.timer); pendingReceipts.delete(r.ref); }
         const name = String(snap.nick || '朋友').slice(0, 24);
         receiptNote(name + '：' + (!r.ok ? (resultLabels[r.why] || '执行失败，请稍后重试')
+          : r.kind === 'ding' ? '铃铛已经响了'
           : r.kind === 'prank' && r.level > 1 ? '已执行系统互动'
           : '已接收，动画已交给播放队列'));
         break;
@@ -555,7 +754,7 @@
 
   /* ---------------- 位姿泵 ---------------- */
 
-  function pumpState() {
+  function pumpState(force) {
     if (!S.on || !S.anchor) return;
     const el = Q.mascot.getEl();
     if (!el) return;
@@ -567,7 +766,10 @@
       st: el.dataset.state || 'idle',
       md: el.dataset.mood || '',
       mv: el.dataset.walk === '1' ? 1 : 0,
-      away: document.hidden ? 1 : 0
+      away: document.hidden ? 1 : 0,
+      note: S.note,
+      act: S.shareActivity ? S.activity.k : '',
+      actn: S.shareActivity ? S.activity.n : ''
     };
 
     const last = S.lastPose;
@@ -576,11 +778,16 @@
       if (Math.abs(cur.nx - last.nx) > 0.002) changed = true;
       if (Math.abs(cur.ny - last.ny) > 0.002) changed = true;
       if (cur.st !== last.st || cur.md !== last.md ||
-          cur.mv !== last.mv || cur.away !== last.away) changed = true;
+          cur.mv !== last.mv || cur.away !== last.away ||
+          cur.note !== last.note || cur.act !== last.act || cur.actn !== last.actn) changed = true;
     }
     const since = now - S.lastPoseAt;
-    if (!changed && since < 3000) return;   // 静止时 3 秒一条 keepalive
-    if (since < 100) return;                // 最多 10Hz
+    /* force：换留言 / 关掉活动分享这类「用户刚刚做的动作」要立刻生效，
+       不能等下一次 3 秒心跳。 */
+    if (!force) {
+      if (!changed && since < 3000) return;   // 静止时 3 秒一条 keepalive
+      if (since < 100) return;                // 最多 10Hz
+    }
 
     send('state', Object.assign({ at: Date.now() }, cur));
     S.lastPose = cur;
@@ -618,6 +825,10 @@
     S.nick = String(cfg.nick || '');
     S.maxPeople = P.clampNum(cfg.maxPeople, 2, 8, 4);
     S.hideReceipts = !!cfg.hideReceipts;
+    S.allowDing = cfg.allowDing !== false;
+    S.shareActivity = cfg.shareActivity !== false;
+    S.note = P.sanitizeText(cfg.note || '', 24);
+    if (!S.shareActivity) S.activity = { k: '', n: '' };
     S.sessionId = String(cfg.sessionId || eid());
     S.sessionStart = performance.now();
     S.joinedAt = Date.now();
@@ -627,6 +838,7 @@
     S.seqWin.reset();
     S.dedupe.clear();
     S.limiter.reset();
+    S.imgLimiter.reset();
     S.peerIds.clear();
     S.peerFp.clear();
     S.verified.clear();
@@ -635,6 +847,7 @@
     S.entering.clear();
     S.helloAt.clear();
     S.events.length = 0;
+    for (const key of Array.from(S.imgs.keys())) dropImage(key);
     for (const row of pendingReceipts.values()) clearTimeout(row.timer);
     pendingReceipts.clear();
     S.chatLog.length = 0;
@@ -682,6 +895,11 @@
     pushChat({ sys: true, text: '你加入了房间' });
 
     reportConnect(true, '');
+    /* 刚进房时 app-watch 可能还没有「切换」事件，活动会一直是空的。
+       主动问一次当前前台软件，别让朋友看到「他在用电脑但不知道在干嘛」。 */
+    try {
+      if (api.appNow) api.appNow().then(setActivity).catch(() => {});
+    } catch (e) {}
     flushFrame();
     return { ok: true, sessionId: S.sessionId };
   }
@@ -698,10 +916,13 @@
     S.verified.clear();
     S.ackSeen.clear();
     S.hintAt = 0;
+    S.limiter.reset();
+    S.imgLimiter.reset();
     S.peerIds.clear();
     S.peerFp.clear();
     S.entering.clear();
     S.events.length = 0;
+    for (const key of Array.from(S.imgs.keys())) dropImage(key);
     S.lastPose = null;
     for (const row of pendingReceipts.values()) clearTimeout(row.timer);
     pendingReceipts.clear();
@@ -731,7 +952,17 @@
     }
     if (action === 'connect') return connect(cmd);
     /* 设置页改完开关，主进程把新值推过来，当前会话立刻生效，不用重连。 */
-    if (action === 'flags') { S.hideReceipts = !!cmd.hideReceipts; return { ok: true }; }
+    if (action === 'flags') {
+      S.hideReceipts = !!cmd.hideReceipts;
+      S.allowDing = cmd.allowDing !== false;
+      const wasShare = S.shareActivity;
+      S.shareActivity = cmd.shareActivity !== false;
+      if (typeof cmd.note === 'string') S.note = P.sanitizeText(cmd.note, 24);
+      if (!S.shareActivity) S.activity = { k: '', n: '' };
+      /* 留言 / 活动都是「立刻要让对面看见」的状态，不能等 3 秒心跳 */
+      if (S.on && (wasShare !== S.shareActivity || typeof cmd.note === 'string')) pumpState(true);
+      return { ok: true };
+    }
     if (action === 'leave') return leave();
     if (action === 'status') {
       return {
@@ -740,13 +971,63 @@
       };
     }
 
+    /* 立 / 改木牌。主进程负责落盘，这里只负责让房间里的其他人马上看到。 */
+    if (action === 'note') {
+      S.note = P.sanitizeText(cmd.text, 24);
+      pumpState(true);
+      return { ok: true, note: S.note };
+    }
+
+    /* 发照片：面板已经在 canvas 里压过一遍，这里只做分片和投递。 */
+    if (action === 'image') {
+      sendImage(cmd.data, cmd.name, cmd.w, cmd.h).then((r) => {
+        if (r && r.ok) return;
+        feedback(r && r.reason === 'too-big'
+          ? '这张照片太大，换一张小一点的再发'
+          : r && r.reason === 'nobody'
+            ? '照片没发出去：房间里还没有已连接的朋友'
+            : '照片没发出去，检查一下连接后重试');
+      }).catch(() => feedback('照片没发出去，检查一下连接后重试'));
+      return { ok: true };
+    }
+
+    /* 撤回自己的消息。2 分钟内有效 —— 再久就当成聊天记录的一部分。 */
+    if (action === 'recall') {
+      const id = String(cmd.id || '').slice(0, 64);
+      if (!id) return { ok: false, reason: 'bad-id' };
+      let row = null;
+      for (let i = S.chatLog.length - 1; i >= 0; i--) {
+        const m = S.chatLog[i];
+        if (m.id === id && m.self) { row = m; break; }
+      }
+      if (!row) return { ok: false, reason: 'gone' };
+      if (Date.now() - row.at > 120000) return { ok: false, reason: 'late' };
+      if (!send('recall', { ref: id }, { eventId: eid() })) return { ok: false, reason: 'offline' };
+      row.recalled = true;
+      row.text = '';
+      row.img = null;
+      /* 自己头顶的气泡如果还挂着，一起收掉 */
+      try { api.clearSay(); } catch (e) {}
+      flushFrame();
+      return { ok: true };
+    }
+
+    /* 叮一下：对方电脑响铃。必须能指定人，否则多人房里就是群扰。 */
+    if (action === 'ding') {
+      const to = String(cmd.to || '');
+      return { ok: interactive('effect', { k: 'ding' }, to, null, { quiet: true }) };
+    }
+
     if (action === 'say') {
       const text = P.sanitizeText(cmd.text, 200);
       if (!text) return { ok: false, reason: 'empty' };
-      const ok = send('chat', { text: text, emoji: !!cmd.emoji }, { to: cmd.to || '', eventId: eid() });
+      /* 消息 id 由发送方生成：撤回时发送方和接收方都要靠它对上号。 */
+      const mid = eid();
+      const ok = send('chat', { text: text, emoji: !!cmd.emoji, mid: mid },
+        { to: cmd.to || '', eventId: mid });
       if (ok) {
         pushChat({
-          fp: 'self', nick: S.nick || '我', text: text,
+          id: mid, fp: 'self', nick: S.nick || '我', text: text,
           emoji: !!cmd.emoji, self: true
         });
         /* 本机桌宠也要冒一次泡：面板里打字，屏幕上那只才像在「说」这句话。
@@ -789,9 +1070,11 @@
       if (!/^(fakecursor|giant|runby|peek|shake|steal)$/.test(kind)) {
         return { ok: false, reason: 'bad-kind' };
       }
-      /* 本地事件也用真实 kind：以前 level>1 一律当 peek，
-         于是「抢鼠标」在自己屏幕上永远长得像探头。 */
-      return { ok: interactive('prank', { kind: kind, level: level }, cmd.to, { k: 'prank', kind: kind }) };
+      /* 本地预览演在「我」身上。以前这里推的是每个 peer 的 fp，
+         于是自己屏幕上变大的是对面、对面屏幕上变大的才是我 —— 正好反了。 */
+      const ok = interactive('prank', { kind: kind, level: level }, cmd.to, null);
+      if (ok) S.events.push({ k: 'prank-self', fp: '__self__', kind: kind });
+      return { ok: ok };
     }
 
     /* 远端到场：本地桌宠回应一下，不回传（origin=remote 由 pet.js 负责） */
@@ -821,6 +1104,19 @@
 
   api.onAnchor((a) => { S.anchor = a; });
   api.onPeerCmd((cmd) => { try { Q.peer.command(cmd); } catch (e) {} });
+
+  /* ---------------- 我正在用什么 ----------------
+   * app-watch 只在「换了前台软件」时推一条；这里只记类别和软件名，
+   * 窗口标题永远不过网。关掉「让朋友看到我正在用什么」后就不再上报，
+   * 并且立刻发一条空状态把对面已经看到的那条清掉。 */
+  function setActivity(info) {
+    const k = info ? String(info.key || '').slice(0, 16) : '';
+    const n = info ? String(info.name || '').slice(0, 24) : '';
+    if (S.activity.k === k && S.activity.n === n) return;
+    S.activity = { k: k, n: n };
+    if (S.on) pumpState(true);
+  }
+  try { if (api.onApp) api.onApp(setActivity); } catch (e) {}
 
   /* 调试面板 / UI 测试用，不参与业务 */
   window.__peerDebug = S;

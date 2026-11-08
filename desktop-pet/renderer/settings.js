@@ -107,6 +107,50 @@
     }
   }
 
+  /* ---------------- 自动更新 ----------------
+   * 更新是桌宠自己的事，和房间无关，所以入口在主设置里。
+   * 失败时别把机器码甩给用户：404 / 403 在换源和私有仓库时很常见。
+   */
+  const UPD_ERR = {
+    rate: '更新源请求配额用完，过一会儿再试',
+    'http-404': '更新源上没找到版本索引（HTTP 404）。当前版本照常用，不影响联机',
+    'http-403': '更新源拒绝访问（HTTP 403）：分享链接不完整时会出现，检查更新源是否填了完整地址',
+    'http-429': '请求太频繁，过一会儿再试',
+    source: '更新源地址不合法，只接受 https 开头的完整地址',
+    'no-updater': '更新模块没启动，重启桌宠再试',
+    'bad-sender': '窗口校验没过，关掉设置重新打开再试',
+    busy: '上一次检查还没结束，稍等一下',
+    assets: '这个版本没有对应的更新包',
+    version: '更新包版本号不合法，已忽略',
+    json: '更新源返回的内容不对',
+    signature: '签名校验失败，已拒绝安装',
+    'zip-hash': '安装包哈希不对，已拒绝安装',
+    'not-writable': '程序目录不可写，把整个文件夹移到非系统目录再试',
+    'no-backup': '没有可回滚的备份',
+    'apply-failed': '没能排上退出时安装，重启桌宠再试'
+  };
+  function updErrText(reason) {
+    const r = String(reason || '');
+    if (UPD_ERR[r]) return UPD_ERR[r];
+    if (/^http-5\d\d$/.test(r)) return '更新源暂时不可用（' + r + '），过一会儿再试';
+    if (/timeout|fetch|network|ENOTFOUND|ECONN|abort/i.test(r)) return '网络连不上更新源，检查网络后重试';
+    return r ? ('暂时没查到（' + r + '）') : '未知原因';
+  }
+
+  async function refreshUpd() {
+    try {
+      const r = await api.updateStatus();
+      const st = r && r.status;
+      if (!st) return;
+      let host = '';
+      try { host = st.source ? new URL(st.source).host : ''; } catch (e) {}
+      $('updStatus').textContent = '当前版本 ' + st.version +
+        (host ? ' · 更新源 ' + host : '') +
+        (st.staged ? ' · 已下载 ' + st.staged : '') +
+        (st.writable ? '' : ' · 目录不可写');
+    } catch (e) {}
+  }
+
   async function load() {
     if (!api || !api.getConfig) return;
     const cfg = await api.getConfig();
@@ -119,6 +163,14 @@
     $('appLevel').value = String(cfg.appLevel == null ? 3 : cfg.appLevel);
     const ps = Number(cfg.petScale);
     $('petScale').value = [0.7, 0.8, 0.9, 1].indexOf(ps) >= 0 ? String(ps) : '1';
+
+    /* 启动与更新：这是整个桌宠的行为，不归「好友与联机」管 */
+    setSw($('swAutoStart'), cfg.peerAutoStart === true);
+    setSw($('swAutoJoin'), cfg.peerAutoJoin !== false);
+    $('updMode').value = cfg.peerUpdateMode || 'notify';
+    $('updEvery').value = String(cfg.peerUpdateEvery == null ? 60 : cfg.peerUpdateEvery);
+    $('updBase').value = cfg.peerUpdateBase || '';
+    refreshUpd();
 
     setSw($('swAuto'), cfg.autoFill !== false);
     setSw($('swAutoPage'), !!cfg.autoPage);
@@ -170,7 +222,13 @@
       shotMode: swOn($('swShot')),
       visionModel: $('visionModel').value.trim(),
       visionBaseUrl: $('visionBaseUrl').value.trim(),
-      visionApiKey: $('visionApiKey').value.trim()
+      visionApiKey: $('visionApiKey').value.trim(),
+      /* 启动与更新：桌宠级设置，跟着「保存」一起落盘 */
+      peerAutoStart: swOn($('swAutoStart')),
+      peerAutoJoin: swOn($('swAutoJoin')),
+      peerUpdateMode: $('updMode').value,
+      peerUpdateEvery: Number($('updEvery').value) || 0,
+      peerUpdateBase: $('updBase').value.trim()
     };
 
     // 和扩展一样的联动：翻页必须填；不填就不翻页
@@ -198,7 +256,24 @@
     try {
       const r = await api.saveConfig(cfg);
       if (!r || !r.ok) {
-        msg('保存失败，检查文件权限');
+        /* 联机/启动字段由主进程的白名单校验，失败时带的是 peer:key:reason，
+           别一律显示「检查文件权限」 */
+        const er = String((r && r.error) || '');
+        if (er.indexOf('peer:') === 0) {
+          const parts = er.split(':');
+          msg(parts[2] === 'url' ? '更新源要填完整的 https 地址'
+            : parts[2] === 'too-long' ? '更新源地址太长了'
+            : '保存失败：' + (parts[1] || '设置') + ' ' + (parts[2] || '格式不对'));
+        } else {
+          msg('保存失败，检查文件权限');
+        }
+        return;
+      }
+
+      /* 开机自启由系统登录项决定：写不进去就留在这一页说清楚，别假装成功 */
+      if (cfg.peerAutoStart === true && r.autoStart === false) {
+        setSw($('swAutoStart'), false);
+        msg('其它设置已保存，但系统没有接受开机自启；可以稍后再试，或手动把启动快捷方式放进「启动」文件夹');
         return;
       }
 
@@ -272,6 +347,54 @@
 
   $('swHide').addEventListener('click', () => setSw($('swHide'), !swOn($('swHide'))));
   $('swShot').addEventListener('click', () => setSw($('swShot'), !swOn($('swShot'))));
+  $('swAutoStart').addEventListener('click', () => setSw($('swAutoStart'), !swOn($('swAutoStart'))));
+  $('swAutoJoin').addEventListener('click', () => setSw($('swAutoJoin'), !swOn($('swAutoJoin'))));
+
+  /* ---------------- 更新按钮 ---------------- */
+
+  $('updCheck').addEventListener('click', async () => {
+    $('updStatus').textContent = '正在检查…';
+    const r = await api.updateCheck(true).catch(() => null);
+    if (!r || !r.ok) {
+      $('updStatus').textContent = '检查失败：' + updErrText(r && r.reason);
+      return;
+    }
+    if (r.state === 'latest') $('updStatus').textContent = '已是最新版本';
+    else if (r.state === 'available') $('updStatus').textContent = '发现 ' + r.version + '；点「下载并安装」';
+    else if (r.state === 'staged') $('updStatus').textContent = '已下载 ' + r.version + '，退出后安装';
+    else if (r.state === 'off') $('updStatus').textContent = '自动检查已关闭';
+    else $('updStatus').textContent = '状态：' + (r.state || '未知');
+  });
+
+  $('updInstall').addEventListener('click', async () => {
+    $('updStatus').textContent = '正在下载并校验…';
+    const r = await api.updateInstall().catch(() => null);
+    if (!r || !r.ok) {
+      $('updStatus').textContent = '没能安装：' + updErrText(r && r.reason);
+      return;
+    }
+    if (r.state === 'installing') {
+      $('updStatus').textContent = '正在退出并安装 ' + (r.version || '') + '…';
+      return;
+    }
+    $('updStatus').textContent = r.state === 'latest' ? '已是最新版本' : '状态：' + (r.state || '未知');
+  });
+
+  $('updRollback').addEventListener('click', async () => {
+    const r = await api.updateRollback().catch(() => null);
+    if (!r || !r.ok) $('updStatus').textContent = '回滚失败：' + updErrText(r && r.reason);
+    else $('updStatus').textContent = '正在回滚并重启…';
+  });
+
+  /* 后台检查完也要能推到这里，不用用户手动点 */
+  if (api.onUpdate) {
+    api.onUpdate((s) => {
+      if (!s) return;
+      if (s.state === 'available') $('updStatus').textContent = '发现新版本 ' + s.version;
+      else if (s.state === 'staged') $('updStatus').textContent = '已下载 ' + s.version + '，退出后安装';
+      else if (s.state === 'error') $('updStatus').textContent = '检查失败：' + updErrText(s.reason);
+    });
+  }
 
 
   ['swDWater', 'swDFruit', 'swDVeg', 'swDProtein', 'swDLog'].forEach((id) => {

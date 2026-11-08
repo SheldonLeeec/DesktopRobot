@@ -39,6 +39,10 @@ if (process.env.PET_TMP_PROFILE) {
   } catch (e) {}
 }
 
+/* 叮一下要在对方没有任何输入的情况下响。Chromium 默认会等一次用户手势，
+   透明覆盖层永远等不到，所以直接放开自动播放限制。 */
+try { app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); } catch (e) {}
+
 /* 窗口比机器人本身大一圈：左右两侧都要能放下气泡（气泡最宽 240 + 间距 54）。
    机器人钉在窗口中偏右的位置，靠屏幕左缘时气泡翻到右边也不会被裁 */
 const WIN_W = 990;
@@ -465,6 +469,21 @@ function menuTemplate(forTray) {
     ] },
     { label: '🎨  衣橱与换装', click: () => send({ type: 'wardrobe' }) },
     { type: 'separator' },
+    /* 立牌子是「随口一句」的动作：给几个常用预设，不用开面板。
+       要写别的再进面板，低频操作不占菜单。 */
+    {
+      label: '🪧  我的留言',
+      submenu: [
+        { label: '去自习了', click: () => setPeerNote('去自习了') },
+        { label: '去吃饭', click: () => setPeerNote('去吃饭') },
+        { label: '去睡觉了', click: () => setPeerNote('去睡觉了') },
+        { label: '打游戏', click: () => setPeerNote('打游戏') },
+        { label: '忙一会儿，别打扰', click: () => setPeerNote('忙一会儿') },
+        { type: 'separator' },
+        { label: '自定义…', click: () => openPeerPanel('note') },
+        { label: '收起牌子', click: () => setPeerNote('') }
+      ]
+    },
     { label: '🌐  好友与联机…', accelerator: 'Ctrl+Alt+M', click: openPeerPanel },
     { type: 'separator' },
     { label: '⌖  找回桌宠（移到右下角）', click: recenter }
@@ -686,7 +705,11 @@ function configSenderOk(e) {
 
 ipcMain.handle('settings:get', (e) => {
   if (!configSenderOk(e)) return {};
-  return Object.assign({}, loadConfig(), { hotkeyActive: answerHotkey });
+  return Object.assign({}, loadConfig(), {
+    hotkeyActive: answerHotkey,
+    /* 登录项的真实状态以系统为准：用户可能在任务管理器里手动禁用过 */
+    peerAutoStart: readAutoStart()
+  });
 });
 
 ipcMain.handle('settings:save', async (e, cfg) => {
@@ -706,6 +729,14 @@ ipcMain.handle('settings:save', async (e, cfg) => {
   const next = Object.assign({}, DEFAULT_CONFIG, prev, cfg || {}, peerCheck.value);
   next.petScale = Math.max(0.7, Math.min(1, Number(next.petScale) || 1));
 
+  /* 开机自启归主设置管：系统登录项写不进去就把配置回填成实际值，
+     返回给设置页，让它别显示一个假的「已开启」。 */
+  let autoStart = null;
+  if ('peerAutoStart' in peerCheck.value) {
+    autoStart = applyAutoStart(next.peerAutoStart === true);
+    next.peerAutoStart = autoStart;
+  }
+
   /* 快捷键先试：被别的软件占了就保留原来的，别让设置页显示一个按了没反应的键 */
   const wanted = String(next.answerHotkey == null ? DEFAULT_CONFIG.answerHotkey : next.answerHotkey).trim();
   let hotkey = { ok: true, accel: wanted };
@@ -724,6 +755,13 @@ ipcMain.handle('settings:save', async (e, cfg) => {
     // 写盘失败就把快捷键换回上一个，别留下一个只在内存里生效的键
     registerAnswerHotkey(String(prev.answerHotkey || ''));
     return { ok: false, hotkey: hotkey };
+  }
+
+  /* 自动更新的方式和频率也在这一页：改完立刻按新值重排，
+     否则要等旧定时器到点（最长 24 小时）才生效。 */
+  if (updater && (next.peerUpdateMode !== prev.peerUpdateMode ||
+      Number(next.peerUpdateEvery) !== Number(prev.peerUpdateEvery))) {
+    try { updater.reschedule(); } catch (e) {}
   }
 
   // 说话频率改完立刻生效，不用重启桌宠
@@ -746,7 +784,8 @@ ipcMain.handle('settings:save', async (e, cfg) => {
     ok: true,
     hotkey: hotkey,
     pushed: !!pushed.ok,
-    pushError: pushed.ok ? '' : String(pushed.error || '')
+    pushError: pushed.ok ? '' : String(pushed.error || ''),
+    autoStart: autoStart
   };
 });
 
@@ -817,7 +856,12 @@ function peerConnectArgs(cfg, room) {
     maxPeople: cfg.peerMaxPeople,
     turn: cfg.peerTurn || '',
     relayUrls: cfg.peerRelayUrls || '',
-    hideReceipts: !!cfg.peerHideReceipts
+    hideReceipts: !!cfg.peerHideReceipts,
+    /* 进房时把「我的木牌」和两个隐私开关一起带上：
+       第一次 state 还没发出去的时候，对面就已经能看到牌子和活动。 */
+    note: cfg.peerNote || '',
+    allowDing: cfg.peerAllowDing !== false,
+    shareActivity: cfg.peerShareActivity !== false
   };
 }
 
@@ -865,11 +909,172 @@ function togglePeers() {
   return !muted;
 }
 
-/* 聊天窗贴着桌宠上方出现。主窗是整窗穿透的，输入必须有自己的窗口。 */
-function openPeerPanel() {
+/* ---------------- 聊天照片：落盘 + 缩略图 ----------------
+ * 原图只在点开大图时读一次；聊天记录里只放 id 和尺寸。
+ * 读盘路径严格按 id 白名单拼，不接受调用方传路径。
+ */
+const IMG_MIME_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const IMG_EXT_MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const thumbCache = new Map();          // id -> dataURL（LRU 60）
+const imgDir = () => path.join(app.getPath('userData'), 'peer-images');
+const imgIdOk = (id) => /^[\w-]{6,48}$/.test(String(id || ''));
+let imgSaveCount = 0;
+
+/* 照片会一直留在 userData 里。留 500 张（大约几百 MB 上限内），
+   再多就按修改时间删最旧的 —— 聊天记录本身也有 500 条上限。 */
+function prunePeerImages() {
+  try {
+    const dir = imgDir();
+    if (!fs.existsSync(dir)) return;
+    const names = fs.readdirSync(dir).filter((n) => /\.(jpg|png|webp)$/i.test(n));
+    if (names.length <= 500) return;
+    const rows = names.map((n) => {
+      const p = path.join(dir, n);
+      let t = 0;
+      try { t = fs.statSync(p).mtimeMs; } catch (e) {}
+      return { p: p, t: t };
+    }).sort((a, b) => a.t - b.t);
+    for (const row of rows.slice(0, names.length - 500)) {
+      try { fs.unlinkSync(row.p); } catch (e) {}
+    }
+  } catch (e) {}
+}
+
+function peerImageSave(q) {
+  const iid = String((q && q.iid) || '');
+  if (!imgIdOk(iid)) return { ok: false, reason: 'bad-id' };
+  const data = String((q && q.data) || '');
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(data);
+  if (!m) return { ok: false, reason: 'bad-data' };
+  let buf;
+  try { buf = Buffer.from(m[2], 'base64'); } catch (e) { return { ok: false, reason: 'bad-data' }; }
+  if (!buf.length || buf.length > 6 * 1024 * 1024) return { ok: false, reason: 'size' };
+
+  let img = nativeImage.createFromBuffer(buf);
+  if (img.isEmpty()) return { ok: false, reason: 'decode' };
+  const size = img.getSize();
+
+  try {
+    fs.mkdirSync(imgDir(), { recursive: true });
+    fs.writeFileSync(path.join(imgDir(), iid + '.' + IMG_MIME_EXT[m[1]]), buf);
+  } catch (e) {
+    return { ok: false, reason: 'write' };
+  }
+
+  /* 缩略图最长边 360：聊天里显示 160 左右，高 DPI 下也够清楚。 */
+  let thumb = '';
+  try {
+    const small = size.width > 360 ? img.resize({ width: 360, quality: 'good' }) : img;
+    thumb = 'data:image/jpeg;base64,' + small.toJPEG(72).toString('base64');
+  } catch (e) {}
+  if (thumb) {
+    thumbCache.set(iid, thumb);
+    while (thumbCache.size > 60) thumbCache.delete(thumbCache.keys().next().value);
+  }
+  /* 每 10 张扫一次目录，别每次都读盘 */
+  if (++imgSaveCount % 10 === 0) prunePeerImages();
+  return { ok: true, id: iid, w: size.width, h: size.height, bytes: buf.length, thumb: thumb };
+}
+
+function peerImagePath(id) {
+  if (!imgIdOk(id)) return '';
+  for (const ext of ['jpg', 'png', 'webp']) {
+    const p = path.join(imgDir(), id + '.' + ext);
+    if (fs.existsSync(p)) return p;
+  }
+  return '';
+}
+
+/* 重启后内存缓存是空的：第一次要缩略图就从磁盘现做一张。 */
+function peerImageThumb(id) {
+  if (!imgIdOk(id)) return { ok: false };
+  if (thumbCache.has(id)) return { ok: true, data: thumbCache.get(id) };
+  const p = peerImagePath(id);
+  if (!p) return { ok: false, reason: 'missing' };
+  try {
+    const img = nativeImage.createFromPath(p);
+    if (img.isEmpty()) return { ok: false, reason: 'decode' };
+    const s = img.getSize();
+    const small = s.width > 360 ? img.resize({ width: 360, quality: 'good' }) : img;
+    const data = 'data:image/jpeg;base64,' + small.toJPEG(72).toString('base64');
+    thumbCache.set(id, data);
+    while (thumbCache.size > 60) thumbCache.delete(thumbCache.keys().next().value);
+    return { ok: true, data: data };
+  } catch (e) {
+    return { ok: false, reason: 'read' };
+  }
+}
+
+function peerImageFull(id) {
+  const p = peerImagePath(id);
+  if (!p) return { ok: false, reason: 'missing' };
+  try {
+    const buf = fs.readFileSync(p);
+    if (buf.length > 8 * 1024 * 1024) return { ok: false, reason: 'size' };
+    const ext = path.extname(p).slice(1);
+    return {
+      ok: true,
+      data: 'data:' + (IMG_EXT_MIME[ext] || 'image/jpeg') + ';base64,' + buf.toString('base64')
+    };
+  } catch (e) {
+    return { ok: false, reason: 'read' };
+  }
+}
+
+/* 图片相关的调用只认这四个窗口，别让任意渲染进程读别人的照片。 */
+function imgSenderOk(e) {
+  return !!(win && !win.isDestroyed() && e.sender === win.webContents) ||
+    !!(peerHub && peerHub.overlayWin() === e.sender) ||
+    isPeerPanelSender(e) || isSettingsSender(e);
+}
+
+/* ---------------- 木牌留言 ---------------- */
+
+function setPeerNote(text) {
+  const vr = validatePatch({ peerNote: String(text == null ? '' : text) });
+  if (!vr.ok) return { ok: false, reason: 'invalid' };
+  const cfg = Object.assign({}, loadConfig(), vr.value);
+  saveConfig(cfg);
+  /* 两处都要更新：本机桌宠旁边的牌子，和房间里的其他人 */
+  send({ type: 'note', text: cfg.peerNote });
+  peerSend({ action: 'note', text: cfg.peerNote });
+  return { ok: true, note: cfg.peerNote };
+}
+
+/* ---------------- 开机自启 ----------------
+ * 用 Electron 的登录项接口，不要自己写注册表 Run 键：
+ * 绿色版被移动到别的目录后，登录项里的路径会跟着更新。
+ * 开发态（electron.exe .）必须把 app 目录当参数带上；
+ * 打包成 exe 之后 execPath 自己就是入口，不能再多带参数。
+ */
+function readAutoStart() {
+  try { return !!app.getLoginItemSettings().openAtLogin; } catch (e) { return false; }
+}
+
+function applyAutoStart(on) {
+  try {
+    const opts = { openAtLogin: !!on };
+    if (process.defaultApp) {
+      opts.path = process.execPath;
+      opts.args = [app.getAppPath()];
+    }
+    app.setLoginItemSettings(opts);
+    return readAutoStart();
+  } catch (e) {
+    return false;
+  }
+}
+
+
+/* 聊天窗贴着桌宠上方出现。主窗是整窗穿透的，输入必须有自己的窗口。
+   focus='note' 时打开面板并直接弹「我的留言」编辑框（托盘菜单的自定义入口）。
+   注意：菜单回调会把 MenuItem 当第一个参数传进来，所以只认严格等于 'note'。 */
+function openPeerPanel(focus) {
+  const wantNote = focus === 'note';
   if (peerPanelWin && !peerPanelWin.isDestroyed()) {
     peerPanelWin.show();
     peerPanelWin.focus();
+    if (wantNote) { try { peerPanelWin.webContents.send('peer:focus-note'); } catch (e) {} }
     return peerPanelWin;
   }
 
@@ -916,7 +1121,10 @@ function openPeerPanel() {
   const w = peerPanelWin;
   w.setMenuBarVisibility(false);
   w.loadFile(path.join(__dirname, 'renderer', 'peer-panel.html'));
-  w.once('ready-to-show', () => { if (!w.isDestroyed()) w.show(); });
+  w.once('ready-to-show', () => {
+    if (!w.isDestroyed()) w.show();
+    if (wantNote) setTimeout(() => { try { w.webContents.send('peer:focus-note'); } catch (e) {} }, 350);
+  });
   /* 只清自己：关掉后立刻重开，旧窗口的 closed 回调可能晚于新窗口创建，
      无条件 peerPanelWin = null 会把新窗口的引用抹掉（多开 + 所有 IPC 变成 bad-sender）。 */
   w.on('closed', () => { if (peerPanelWin === w) peerPanelWin = null; });
@@ -1289,7 +1497,9 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       ok: true,
       cfg: Object.assign(publicSnapshot(c), {
         peerTurn: c.peerTurn || '',
-        peerLastRoom: c.peerLastRoom || ''
+        peerLastRoom: c.peerLastRoom || '',
+        /* 登录项的真实状态以系统为准：用户可能在任务管理器里手动禁用过 */
+        peerAutoStart: readAutoStart()
       })
     };
   }
@@ -1297,12 +1507,55 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     const vr = validatePatch(arg || {});
     if (!vr.ok) return { ok: false, errors: vr.errors };
     const cfg = Object.assign({}, loadConfig(), vr.value);
+    /* 开机自启的真实状态由系统说了算：写失败时把配置回填成实际值，
+       别让设置页显示「已开启」而登录项里其实什么都没有。 */
+    if ('peerAutoStart' in vr.value) cfg.peerAutoStart = applyAutoStart(vr.value.peerAutoStart);
     saveConfig(cfg);
     if (peerHub) peerHub.setSnapshot(peerHub.lastSnap || { peers: [] });
     /* 开关类设置改完要立刻作用在当前会话上，不能等下次重连。
        以前 hideReceipts 只在 connect 时读取，用户打开开关仍会继续看到回执提示。 */
-    peerSend({ action: 'flags', hideReceipts: !!cfg.peerHideReceipts });
+    peerSend({
+      action: 'flags',
+      hideReceipts: !!cfg.peerHideReceipts,
+      allowDing: cfg.peerAllowDing !== false,
+      shareActivity: cfg.peerShareActivity !== false,
+      note: cfg.peerNote || ''
+    });
+    if ('peerNote' in vr.value) send({ type: 'note', text: cfg.peerNote || '' });
     return { ok: true, cfg: publicSnapshot(cfg) };
+  }
+  /* 托盘菜单里点「立个牌子」：落盘 + 通知本机和房间 */
+  if (a === 'note') {
+    return setPeerNote((arg && typeof arg === 'object') ? arg.text : arg);
+  }
+  /* 照片：面板压好图后交过来，转发给主窗分片发送。
+     上限 1.5MB base64 —— 协议本身最多 120 片 × 12000 字符，
+     再大也发不出去，没必要先搬一遍。 */
+  if (a === 'image') {
+    const q = arg || {};
+    const data = String(q.data || '');
+    if (data.length > 1.5 * 1024 * 1024) return { ok: false, reason: 'too-big' };
+    const ok = peerSend({
+      action: 'image', data: data,
+      w: Number(q.w) || 0, h: Number(q.h) || 0,
+      name: String(q.name || '').slice(0, 64)
+    });
+    return { ok: ok };
+  }
+  if (a === 'image-in') {
+    if (!fromMain && !fromOverlay) return { ok: false, reason: 'bad-sender' };
+    return peerImageSave(arg || {});
+  }
+  if (a === 'image-thumb') {
+    if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+    return peerImageThumb(String(arg || ''));
+  }
+  if (a === 'image-full') {
+    if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+    return peerImageFull(String(arg || ''));
+  }
+  if (a === 'ding' || a === 'recall') {
+    return { ok: peerSend(Object.assign({}, arg || {}, { action: a })) };
   }
   if (a === 'overlay-ready') { if (peerHub) peerHub.setReady(); return { ok: true }; }
   if (a === 'status') {
@@ -1382,6 +1635,19 @@ ipcMain.handle('peer:say-local', (e, arg) => {
   const ms = Math.min(Math.max(Number(arg && arg.ms) || 4200, 1200), 8000);
   send({ type: 'say', text: text, ms: ms });
   return { ok: true };
+});
+
+/* 撤回后把还挂在头顶的那句泡收掉 */
+ipcMain.on('peer:clear-say', (e) => {
+  const ok = !!(win && !win.isDestroyed() && e.sender === win.webContents) || isPeerPanelSender(e);
+  if (!ok) return;
+  send({ type: 'bubbleClear' });
+});
+
+/* 进房时补一次「当前前台软件」：app-watch 只在切换时推 */
+ipcMain.handle('pet:app-now', (e) => {
+  if (!(win && !win.isDestroyed() && e.sender === win.webContents)) return null;
+  return appWatch.last || null;
 });
 
 ipcMain.on('peer:log', (e, line) => {
@@ -2891,6 +3157,10 @@ if (!gotLock) {
         }, 1500);
       });
     }
+
+    /* 登录项可能被系统清理（换目录、清理启动项、更新后路径变了）。
+       每次启动按配置校正一次；失败不打扰用户，设置页会显示真实状态。 */
+    if (bootCfg.peerAutoStart) applyAutoStart(true);
 
     // 前台换了软件就跟一句，说什么是 81-lines.js 里的事
     appWatch.on('change', (info) => {
