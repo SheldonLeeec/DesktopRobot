@@ -1750,3 +1750,12 @@ A STUCK、B/C MOVED。
 主进程只在 `peer:command` 分支里实现，通道本身没有 handle。补同名 handler，
 并加 `tests/ipc-channels.test.js`：preload 的每个 invoke 都必须能在 main 里找到
 `ipcMain.handle`，防止同类问题再被 mock 掩盖。
+
+
+### 0.24.2（未发布）
+
+- Ctrl+Alt+H 与托盘共用 `toggleWin()`，显示走 `showPet()`。
+- `showPet()`：`resetOverlayInput(true)` + `resetPetInput()` + `raisePet()`。
+- 新增 `startPetHoverPoll()`：160ms 检查光标是否在 `petRect()`，在内则强制
+  `setIgnoreMouseEvents(false)`，解决 hide/show 后 hover 转发丢失导致的拖不动。
+- 叮：`interactive('effect', {k:'ding'}, to, {k:'ding'})`，发送方本地播铃铛。

@@ -486,7 +486,7 @@ function menuTemplate(forTray) {
       ]
     },
     { label: '🌐  好友与联机…', accelerator: 'Ctrl+Alt+M', click: openPeerPanel },
-    { label: '🙈  收起桌宠（联机不断）', accelerator: 'Ctrl+Alt+H', click: hidePet },
+    { label: '🙈  收起 / 叫回桌宠（联机不断）', accelerator: 'Ctrl+Alt+H', click: toggleWin },
     { type: 'separator' },
     { label: '⌖  找回桌宠（移到右下角）', click: recenter }
   ];
@@ -516,21 +516,64 @@ function menuTemplate(forTray) {
 
 let hintedHide = false;
 
-/* 收起：只是把桌宠藏起来，联机 / 访客层 / 房间都还在。
-   和「退出」不是一回事，也不需要关窗口。 */
-function hidePet() {
-  if (!win || win.isDestroyed()) return;
-  stage?.restore('hide');
-  if (!win.isVisible()) return;
-  win.hide();
-  if (tray && tray.displayBalloon) {
-    try {
-      tray.displayBalloon({
-        title: '桌宠收起来了',
-        content: '联机还在。点托盘图标或按 Ctrl+Alt+H 叫它回来'
-      });
-    } catch (e) {}
+/* 主窗重新显示后，把穿透状态拉回一个有确定起点的值：
+   先允许鼠标事件（renderer 才能收到 mousemove 并重新判断 hover），
+   240ms 后无论有没有人碰它，都恢复「默认穿透 + 转发鼠标移动」。
+   不这样做的话，hide/show 之后 Windows 的实际穿透状态可能和
+   ignoreState 这个缓存变量脱节，表现就是鼠标放上去不变手形、拖不动。 */
+function cursorOnPet() {
+  try {
+    if (!win || win.isDestroyed()) return false;
+    const p = screen.getCursorScreenPoint();
+    const r = petRect();
+    return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+  } catch (e) {
+    return false;
   }
+}
+
+function resetPetInput() {
+  if (!win || win.isDestroyed()) return;
+  petHoverOn = false;
+  ignoreState = false;
+  try { win.setIgnoreMouseEvents(false); } catch (e) {}
+  setTimeout(() => {
+    if (!win || win.isDestroyed() || petHoverOn || cursorOnPet()) return;
+    ignoreState = true;
+    try { win.setIgnoreMouseEvents(true, { forward: true }); } catch (e) {}
+  }, 300);
+}
+
+function showPet() {
+  if (!win || win.isDestroyed()) return;
+  win.show();
+  /* 联机时访客层是一块全屏透明窗口。重新显示主窗后它可能还停在
+     「临时接管鼠标」的状态，整块屏幕都被它盖住 —— 自己的桌宠就拖不动了。
+     这里把命中盒、拖动标记和穿透一起复位，让下一次心跳重新上报。 */
+  try { resetOverlayInput(true); } catch (e) {}
+  resetPetInput();
+  raisePet();
+  win.focus();
+}
+
+/* 主进程自己盯着光标是否落在桌宠身上。
+   hide/show 之后 Chromium 的 mousemove 转发偶尔会断，renderer 收不到
+   hover 就永远不把窗口切成可交互，表现正是「鼠标放上去不变手形、拖不动」。
+   这里只在「光标确实在桌宠上」时单向打开鼠标事件，离开仍然交给
+   renderer 的 mouseleave 处理，不会影响气泡 / 聊天面板这些更大的 UI。 */
+let petHoverTimer = null;
+function startPetHoverPoll() {
+  if (petHoverTimer) clearInterval(petHoverTimer);
+  petHoverTimer = setInterval(() => {
+    try {
+      if (!win || win.isDestroyed() || !win.isVisible()) return;
+      if (followTarget === win || petHoverOn) return;
+      if (!cursorOnPet()) return;
+      if (ignoreState === false) return;
+      ignoreState = false;
+      win.setIgnoreMouseEvents(false);
+    } catch (e) {}
+  }, 160);
 }
 
 /* 全屏浏览器 / 视频 / 游戏会把普通置顶窗口压到下面。
@@ -571,20 +614,21 @@ function toggleWin() {
   stage?.restore('toggle');
   if (win.isVisible()) {
     win.hide();
+    /* 主窗藏起来后，访客层可能还停在「接管鼠标」的状态；
+       复位一次，别让一块看不见的全屏窗口挡着桌面。 */
+    try { resetOverlayInput(true); } catch (e) {}
     // 藏起来就找不回来了（skipTaskbar + 托盘图标可能缩在 ^ 里），所以留一句话
     if (!hintedHide && tray && tray.displayBalloon) {
       hintedHide = true;
       try {
         tray.displayBalloon({
           title: '桌宠收起来了',
-          content: '点托盘图标，或按 Ctrl+Alt+Q 叫它回来'
+          content: '联机还在。点托盘图标，或再按 Ctrl+Alt+H / Ctrl+Alt+Q 叫它回来'
         });
       } catch (e) {}
     }
   } else {
-    win.show();
-    raisePet();
-    win.focus();
+    showPet();
   }
 }
 
@@ -2972,9 +3016,11 @@ ipcMain.on('note:dragEnd', () => stopFollow());
 /* 记录当前的穿透状态：拖动时反复调用 setIgnoreMouseEvents 会让 Windows
    重建分层窗口，指针捕获被打断，拖到一半就断——所以只在真的变化时才调 */
 let ignoreState = true;
+let petHoverOn = false;
 
 ipcMain.on('pet:setInteractive', (e, on) => {
   if (!win || e.sender !== win.webContents) return;
+  petHoverOn = !!on;
   const ignore = !on;
   if (ignore === ignoreState) return;
   ignoreState = ignore;
@@ -3210,13 +3256,14 @@ if (!gotLock) {
       ['CommandOrControl+Alt+D', openDiet],
       ['CommandOrControl+Alt+O', togglePeers],
       ['CommandOrControl+Alt+M', openPeerPanel],
-      ['CommandOrControl+Alt+H', hidePet],
+      ['CommandOrControl+Alt+H', toggleWin],
       ['CommandOrControl+Alt+Shift+X', () => { if (prank) prank.panic(); peerSend({ action: 'leave' }); }]
     ], (key, fallback) => console.warn('[shortcut]', key, fallback ? 'fallback: ' + fallback : 'unavailable'));
     initAnswerHotkey();
 
     createWindow();
     createTray();
+    startPetHoverPoll();
 
     /* 更新脚本替完文件后会写这个标记并重新拉起桌宠。
        起来后说一句「更到哪个版本了」，否则用户只看到它自己重启，不知道成没成。 */

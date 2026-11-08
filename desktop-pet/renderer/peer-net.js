@@ -1012,10 +1012,12 @@
       return { ok: true };
     }
 
-    /* 叮一下：对方电脑响铃。必须能指定人，否则多人房里就是群扰。 */
+    /* 叮一下：对方电脑响铃。必须能指定人，否则多人房里就是群扰。
+       本地也推一条 ding 事件：发送方能在对方桌宠头上看到铃铛 + 抖动 +
+       「叮！」气泡，否则点完完全没反馈，不知道到底发出去没有。 */
     if (action === 'ding') {
       const to = String(cmd.to || '');
-      return { ok: interactive('effect', { k: 'ding' }, to, null, { quiet: true }) };
+      return { ok: interactive('effect', { k: 'ding' }, to, { k: 'ding' }, { quiet: true }) };
     }
 
     if (action === 'say') {
