@@ -219,7 +219,14 @@ class PeerHub extends EventEmitter {
     if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true);
     try { win.moveTop(); } catch (e) {}
     const pw = this.getPetWin();
-    if (pw && !pw.isDestroyed()) pw.moveTop();
+    /* Windows 上 moveTop() 会把隐藏的窗口重新显示出来。
+       用户用 Ctrl+Alt+H 收起桌宠后，覆盖层每次刷新都调到这里，
+       以前无条件 pw.moveTop()，结果下一帧就把桌宠拉回来（闪一下又出现），
+       而且绕过了 showPet() 的输入复位，随后两只桌宠都点不动。
+       隐藏时只抬覆盖层，绝不动主窗。 */
+    if (pw && !pw.isDestroyed() && pw.isVisible()) {
+      try { pw.moveTop(); } catch (e) {}
+    }
     // Every raise path, including snapshot-driven raises, must reconcile input.
     this.emit('input-reset', { clearRects: false });
     return true;

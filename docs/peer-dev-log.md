@@ -1756,6 +1756,9 @@ A STUCK、B/C MOVED。
 
 - Ctrl+Alt+H 与托盘共用 `toggleWin()`，显示走 `showPet()`。
 - `showPet()`：`resetOverlayInput(true)` + `resetPetInput()` + `raisePet()`。
+- 真根因：`BrowserWindow.moveTop()` 会显示隐藏窗口；`PeerHub.raise()` 原来无条件
+  `pw.moveTop()`，隐藏后下一帧被拉起。改为 `pw.isVisible()` 才抬。
+- `peer-raise-visibility.cjs` 用真窗口复现/防回归。
 - 新增 `startPetHoverPoll()`：160ms 检查光标是否在 `petRect()`，在内则强制
   `setIgnoreMouseEvents(false)`，解决 hide/show 后 hover 转发丢失导致的拖不动。
 - 叮：`interactive('effect', {k:'ding'}, to, {k:'ding'})`，发送方本地播铃铛。

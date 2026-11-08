@@ -10,7 +10,11 @@
 - **Ctrl+Alt+H 只能藏、不能叫回**：之前绑的是一个只做 `hide()` 的入口，
   第二次按直接 return。现在和托盘「收起 / 叫回」共用 `toggleWin()`，
   显示时完整走 `showPet()`。
-- **联机时藏过再显示，自己的桌宠拖不动**：两个原因一起修：
+- **联机时藏过再显示，自己的桌宠拖不动**：三个原因一起修：
+  - **真正根因**：Windows 上 `BrowserWindow.moveTop()` 会把**已隐藏**的窗口
+    重新显示。访客层每次刷新都调 `peerHub.raise()`，里面无条件
+    `pw.moveTop()`，所以 Ctrl+Alt+H 刚藏就被下一帧拉回来（闪一下又出现），
+    而且绕过了 `showPet()` 的输入复位。现在只在主窗可见时才 `moveTop`。
   - 访客层是全屏透明窗，重新显示后可能还停在「临时接管鼠标」的状态，
     现在显示时 `resetOverlayInput(true)` 清命中盒、拖动标记和穿透；
   - hide/show 后 Chromium 的 mousemove 转发偶尔会断，renderer 收不到 hover

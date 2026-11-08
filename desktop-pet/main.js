@@ -2704,7 +2704,7 @@ async function runCeremony(r) {
   ceremonyAbort = '';
   send({ type: 'prepWalk' });
   await waitMs(120);
-  if (win && !win.isDestroyed()) win.moveTop();
+  if (win && !win.isDestroyed() && win.isVisible()) win.moveTop();
 
   let note = null;
 
@@ -2770,7 +2770,7 @@ async function runCeremony(r) {
   moveWindow(note, grab.noteX, grab.noteY, NOTE_W, NOTE_H);
   note.setOpacity(1);
   note.showInactive();
-  if (win && !win.isDestroyed()) win.moveTop();
+  if (win && !win.isDestroyed() && win.isVisible()) win.moveTop();
   if (process.env.WALK_SHOT) {
     try { console.log('NOTE_START=x' + note.getBounds().x + ' w' + note.getBounds().width); } catch (e) {}
   }
@@ -2882,7 +2882,7 @@ async function runCeremony(r) {
   });
   if (!ceremonyAbort) moveWindow(note, to.noteX, to.noteY, NOTE_W, NOTE_H);
 
-  if (win && !win.isDestroyed()) win.moveTop();
+  if (win && !win.isDestroyed() && win.isVisible()) win.moveTop();
   if (to.side === 'left') send({ type: 'bubbleSide', dir: 'right' });
   send({ type: 'say', text: lineOf(r), ms: 7000 });
   send({ type: 'hop' });
@@ -3177,7 +3177,9 @@ ipcMain.on('settings:resize', (e, h) => {
 });
 ipcMain.on('pet:focus', () => {
   if (!win || win.isDestroyed()) return;
-  if (!win.isVisible()) win.show();
+  /* 从隐藏状态被叫出来时也走 showPet：否则窗口显示了，但穿透/hover
+     还停在隐藏前那一套，鼠标放上去一样没反应。 */
+  if (!win.isVisible()) showPet();
   win.setAlwaysOnTop(true, 'screen-saver');
   win.moveTop();
   win.focus();
@@ -3204,7 +3206,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (win) { win.showInactive(); }
+    if (win) showPet();
   });
 
   app.whenReady().then(async () => {

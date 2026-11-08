@@ -24,3 +24,12 @@ test('重新显示时复位访客层输入和主窗穿透', () => {
 test('叮一下发送后本地也播一个铃铛事件', () => {
   assert.match(net, /interactive\('effect', \{ k: 'ding' \}, to, \{ k: 'ding' \}/);
 });
+
+test('访客层抬升时不能 moveTop 已隐藏的主窗（Windows 会把它显示出来）', () => {
+  const hub = fs.readFileSync(path.join(__dirname, '../peer-hub.js'), 'utf8');
+  const i = hub.indexOf('raise() {');
+  assert.ok(i > 0);
+  const block = hub.slice(i, i + 1400);
+  assert.match(block, /pw\.isVisible\(\)/, 'moveTop 前必须判断主窗可见');
+  assert.match(block, /if \(pw && !pw\.isDestroyed\(\) && pw\.isVisible\(\)\)/);
+});
