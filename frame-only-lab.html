@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>仅隔离内嵌页 · 识别实验</title>
+<style>body{max-width:720px;margin:40px auto;padding:0 18px;font:16px/1.6 system-ui}iframe{width:100%;height:145px;border:1px solid #8794aa;border-radius:8px}</style>
+<h1>仅隔离内嵌页</h1><p>本页唯一的题目在下方框内。让桌宠读题，观察气泡是否提示内嵌页读不到。</p>
+<iframe title="隔离的练习题" sandbox srcdoc="<fieldset><legend>Which season follows winter?</legend><label><input type=radio name=s>Spring</label> <label><input type=radio name=s>Autumn</label></fieldset>"></iframe>
+<p id="result"></p>
+<script src="quiz-copilot/content/00-core.js"></script><script src="quiz-copilot/content/10-choice.js"></script><script src="quiz-copilot/content/20-blank.js"></script><script src="quiz-copilot/content/40-extract.js"></script>
+<script>window.addEventListener('load',()=>{const q=window.__QC;document.querySelector('#result').textContent='可读内嵌页 '+q.countFrames().readable+' / '+q.countFrames().total+'，识别到的选择题 '+q.extractFromInputs().length+' 道。诊断结果：'+q.noQuestionHint();});</script></html>

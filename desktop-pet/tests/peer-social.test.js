@@ -120,7 +120,8 @@ test('clear 之后不会残留上一个人的木牌', () => {
 
 test('新增配置字段都有默认值', () => {
   assert.equal(S.DEFAULT_PEER_CONFIG.peerNote, '');
-  assert.equal(S.DEFAULT_PEER_CONFIG.peerAutoStart, false);
+  // 0.26 起默认开机自启：目标用户不会主动去设置里找这个开关
+  assert.equal(S.DEFAULT_PEER_CONFIG.peerAutoStart, true);
   assert.equal(S.DEFAULT_PEER_CONFIG.peerAllowDing, true);
   assert.equal(S.DEFAULT_PEER_CONFIG.peerShareActivity, true);
 });

@@ -106,6 +106,12 @@ contextBridge.exposeInMainWorld('petAPI', {
   getAppearance: () => ipcRenderer.invoke('appearance:get'),
   onAppearance: (cb) => ipcRenderer.on('appearance:changed', (_e, a) => cb(a)),
   closeSettings: () => ipcRenderer.send('settings:close'),
+  /* 首次运行向导：设置页和托盘都能再打开一次 */
+  openWelcome: () => ipcRenderer.send('welcome:open'),
+  closeWelcome: () => ipcRenderer.send('welcome:close'),
+  welcomeDone: (p) => ipcRenderer.invoke('welcome:done', p),
+  dragWelcomeStart: () => ipcRenderer.send('welcome:dragStart'),
+  dragWelcomeEnd: () => ipcRenderer.send('welcome:dragEnd'),
   dragWardrobeStart: () => ipcRenderer.send('wardrobe:dragStart'),
   dragWardrobeEnd: () => ipcRenderer.send('wardrobe:dragEnd'),
   wardrobeReady: () => ipcRenderer.send('wardrobe:ready'),

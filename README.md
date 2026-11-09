@@ -50,7 +50,8 @@ Key 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请�
 <https://github.com/sheldonlecc/quiz-copilot/releases/latest>
 
 认准 `quizcopilot-pet-<版本>-win-x64.zip`（约 156 MB，浏览器扩展不需要，桌宠自带运行环境）。
-解压后双击 `desktop-pet\launch.vbs`。不需要装 Node。
+**解压后双击最上面的 `QuizCopilot.exe`**，不需要装 Node。第一次打开会有一个五步小向导，
+不想看可以点「跳过」；之后右键桌宠 →「再看一次新手引导」随时能补。
 
 ## 使用
 
@@ -383,13 +384,16 @@ node tools/pack-dist.js
 产物是 `dist/quizcopilot-pet-<版本>-win-x64.zip`（约 156 MB），里面已经摆好：
 
 ```
-quizcopilot-pet-0.22.0-win-x64/
-├─ desktop-pet/        ← 双击 launch.vbs 启动
+quizcopilot-pet-0.26.0-win-x64/
+├─ QuizCopilot.exe     ← 唯一的入口，双击这个（带图标）
+├─ *.dll / locales/    ← Electron 运行时，必须和 exe 同级
+├─ desktop-pet/        ← 程序代码，不用点
 ├─ quiz-copilot/       ← 桌宠的贴图与台词从这里读
-└─ 开始使用.txt        ← 给朋友看的一页说明
+└─ 使用说明.txt        ← 给朋友看的一页说明
 ```
 
-对方解压到任意目录，双击 `desktop-pet\launch.vbs` 就能用——不用装 Node，不用 npm install。
+运行时（dll/pak/locales）是**搬**到包根的，不是复制——包体积没变，只是把入口提到了第一层。
+对方解压到任意目录，双击 `QuizCopilot.exe` 就能用——不用装 Node，不用 npm install。
 **别放 `C:\Program Files`**，那里没有写权限，自动更新会装不上。
 
 第一次运行 Windows 可能弹「已保护你的电脑」，点「更多信息 → 仍要运行」即可

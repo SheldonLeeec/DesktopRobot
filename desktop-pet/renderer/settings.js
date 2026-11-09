@@ -545,6 +545,10 @@
 
   $('save').addEventListener('click', save);
 
+  /* 重看新手引导：不关设置窗口，向导会浮在上面 */
+  const replay = $('replayWelcome');
+  if (replay) replay.addEventListener('click', () => api.openWelcome());
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') api.closeSettings();
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();

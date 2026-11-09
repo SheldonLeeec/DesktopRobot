@@ -7,7 +7,10 @@ test('默认值覆盖全部字段，而且是冻结的', () => {
   assert.ok(Object.isFrozen(S.DEFAULT_PEER_CONFIG));
   assert.equal(S.DEFAULT_PEER_CONFIG.peerMaxPeople, 4);
   assert.equal(S.DEFAULT_PEER_CONFIG.peerPrankLevel, 1);
-  assert.equal(S.DEFAULT_PEER_CONFIG.peerUpdateMode, 'notify');
+  /* 0.26 起默认「自动更新 + 开机自启」：对电脑不熟的人不会自己去设置页勾，
+     向导里也会把这两项摆在明面上让用户取消。 */
+  assert.equal(S.DEFAULT_PEER_CONFIG.peerUpdateMode, 'auto');
+  assert.equal(S.DEFAULT_PEER_CONFIG.peerAutoStart, true);
 });
 
 test('未知键只记录不报错，已知键照常通过', () => {

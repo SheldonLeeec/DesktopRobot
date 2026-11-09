@@ -23,7 +23,7 @@
     peerLastRoom:   { type: 'string', max: 512, def: '', secret: true },
     peerAutoJoin:   { type: 'bool',   def: true },
     /* 开机自启：写进系统的登录项，不是写注册表 Run 键的私有格式。 */
-    peerAutoStart:  { type: 'bool',   def: false },
+    peerAutoStart:  { type: 'bool',   def: true },
     peerMaxPeople:  { type: 'int',    min: 2, max: 8, def: 4 },
     peerShowPeers:  { type: 'bool',   def: true },
     peerNoCapture:  { type: 'bool',   def: true },
@@ -54,7 +54,7 @@
     peerSaveChat:   { type: 'bool',   def: false },
     peerRelayUrls:  { type: 'string', max: 512, def: '' },
     peerTurn:       { type: 'string', max: 512, def: '', secret: true },
-    peerUpdateMode: { type: 'enum',   values: ['auto', 'notify', 'off'], def: 'notify' },
+    peerUpdateMode: { type: 'enum',   values: ['auto', 'notify', 'off'], def: 'auto' },
     peerUpdateEvery:{ type: 'int',    values: [0, 15, 60, 180, 1440], def: 60 },
     /* 留空 = 用内置公开更新源。只收 https，避免把 file:// / 内网地址塞进后台请求 */
     peerUpdateBase: { type: 'url',    max: 512, def: '' },

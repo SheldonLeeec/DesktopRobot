@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>QuizCopilot 框架识别实验</title>
+<h1>框架识别实验</h1><p>在这段顶层文字和下方两个框中分别划词，比较插件图标。普通框内有两道不同题目，隔离框用于验证访问边界。预期读到普通框的两题。</p>
+<section><h2>普通同源框</h2><iframe title="同源" id="normal"></iframe></section>
+<section><h2>隔离框</h2><iframe title="隔离" sandbox id="isolated"></iframe></section>
+<button id="check">检测本页题目</button><pre id="result"></pre>
+<script src="quiz-copilot/content/00-core.js"></script><script src="quiz-copilot/content/10-choice.js"></script>
+<script>
+const sample='<fieldset><legend>Which color is the sky on a clear day?</legend><label><input type="radio" name="color">Blue</label><label><input type="radio" name="color">Green</label></fieldset>';
+const frames=Array.from(document.querySelectorAll('iframe'));
+function check(){const questions=window.__QC.extractFromInputs();document.querySelector('#result').textContent=frames.map(f=>f.title+'框可读取文档：'+Boolean(f.contentDocument)).join('\n')+'\n项目读取到的题数：'+questions.length;}
+frames.forEach(f=>{f.onload=check;f.srcdoc=f.id==='normal' ? sample + '<fieldset><legend>Which season follows winter?</legend><label><input type=radio name=season>Spring</label><label><input type=radio name=season>Autumn</label></fieldset>' : sample;});
+document.querySelector('#check').onclick=check;
+</script>
+

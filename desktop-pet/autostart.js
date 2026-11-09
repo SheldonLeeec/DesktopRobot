@@ -28,14 +28,19 @@ const VALUE_NAME = 'QuizCopilotPet';
  *
  * 以前是「wscript.exe + launch.vbs」，但 Windows 11 25H2 起 VBScript 默认
  * 作为可选功能关闭，脚本宿主直接不执行、也不报错 —— 表现为「启动项明明写了，
- * 开机就是不起来」。所以现在优先直接启动 exe：
- *   - 打包版：execPath 自己就是入口，不带参数；
- *   - 开发态：electron.exe + app 目录（electron.exe 是 GUI 子进程，没有黑框）。
- * VBS 只保留给用户手动双击，不再进启动项。 */
+ * 开机就是不起来」。
+ *
+ * 现在统一直接启动 exe。要不要带 app 目录，看 exe 和程序目录是不是同一级：
+ *   - 开发态：electron.exe + 程序目录；
+ *   - 绿色版（0.26 起）：exe 在包根、程序在 desktop-pet/，同样要带目录；
+ *   - asar 打包：程序就在 exe 旁边的 resources 里，不带参数。
+ * 只认 exe 文件名（electron.exe）的老写法在改名成 QuizCopilot.exe 之后会漏参数，
+ * 开机会起一个没有界面的空壳。 */
 function launchCommand(appDir) {
   const exe = process.execPath;
-  const isElectronBin = /[\\/]electron(\.exe)?$/i.test(exe);
-  return isElectronBin ? '"' + exe + '" "' + appDir + '"' : '"' + exe + '"';
+  const sameDir = !!appDir && path.resolve(appDir) === path.resolve(path.dirname(exe));
+  if (sameDir || !appDir) return '"' + exe + '"';
+  return '"' + exe + '" "' + appDir + '"';
 }
 
 function startupDir() {

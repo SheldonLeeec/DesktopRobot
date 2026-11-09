@@ -63,6 +63,7 @@ let stage = null;        // 表演舞台：史诗动画时临时向上长高
 let pomoWin = null;      // 番茄钟窗口
 let todoWin = null;      // 待办与提醒窗口
 let dietWin = null;      // 今天吃了什么
+let welcomeWin = null;   // 首次运行向导
 let peerHub = null;      // 联机访客层
 let peerIdentity = null; // 联机身份（私钥只在主进程）
 let peerPanelWin = null; // 好友与联机（独立面板）
@@ -488,6 +489,7 @@ function menuTemplate(forTray) {
     { label: '🌐  好友与联机…', accelerator: 'Ctrl+Alt+M', click: openPeerPanel },
     { label: '🙈  收起 / 叫回桌宠（联机不断）', accelerator: 'Ctrl+Alt+H', click: toggleWin },
     { type: 'separator' },
+    { label: '🎓  新手引导（五步）', click: openWelcome },
     { label: '⌖  找回桌宠（移到右下角）', click: recenter }
   ];
 
@@ -2379,6 +2381,84 @@ function closeDiet() {
   dietWin = null;
 }
 
+/* ---------------- 首次运行向导 ----------------
+ * 只做一件事：把「我在哪、右键有什么、快捷键、数据在哪、两个开关」
+ * 讲完就退场。窗口独立、无边框、居中，不依赖主窗口是否可见。 */
+
+function openWelcome() {
+  if (welcomeWin && !welcomeWin.isDestroyed()) {
+    if (welcomeWin.isMinimized()) welcomeWin.restore();
+    welcomeWin.show();
+    welcomeWin.focus();
+    return;
+  }
+
+  welcomeWin = new BrowserWindow({
+    width: 600,
+    height: 470,
+    center: true,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  welcomeWin.setAlwaysOnTop(true, 'floating');
+  welcomeWin.setMenuBarVisibility(false);
+  welcomeWin.loadFile(path.join(__dirname, 'renderer', 'welcome.html'));
+
+  welcomeWin.once('ready-to-show', () => {
+    if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.show();
+  });
+  welcomeWin.on('closed', () => { welcomeWin = null; });
+}
+
+function closeWelcome() {
+  if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.close();
+  welcomeWin = null;
+}
+
+/* 向导结束时把两个开关落地：开机自启写系统，更新方式写配置。
+   用户点「跳过」也走这里，只是用的是默认勾选值。 */
+ipcMain.handle('welcome:done', (e, payload) => {
+  if (!welcomeWin || e.sender !== welcomeWin.webContents) return { ok: false };
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const cfg = loadConfig();
+  let applied = null;
+
+  if (typeof p.autoStart === 'boolean') {
+    try { applied = applyAutoStart(p.autoStart); } catch (err) { applied = false; }
+    cfg.peerAutoStart = applied === true;
+  }
+  if (typeof p.updateMode === 'string') {
+    cfg.peerUpdateMode = ['auto', 'notify', 'off'].includes(p.updateMode) ? p.updateMode : cfg.peerUpdateMode;
+  }
+  saveConfig(cfg);
+
+  if (updater) {
+    try { updater.reschedule(); } catch (err) {}
+  }
+  broadcastAppearance(cfg);
+  closeWelcome();
+  return { ok: true, autoStart: cfg.peerAutoStart, updateMode: cfg.peerUpdateMode };
+});
+
+ipcMain.on('welcome:open', () => openWelcome());
+ipcMain.on('welcome:close', () => closeWelcome());
+ipcMain.on('welcome:dragStart', () => startFollow(welcomeWin));
+ipcMain.on('welcome:dragEnd', () => stopFollow());
+
 /* 模型只负责「这是什么、多少克、标签写了什么」，热量一律回本地算 */
 const DIET_SYS = `你是饮食记录解析器。用户会用一句话说吃了什么，你只输出 JSON，不要解释。
 
@@ -3365,6 +3445,9 @@ if (!gotLock) {
     });
 
     // 先按存下来的大小算好机器人边界，再建窗口，首帧就不会按错尺寸贴边
+    /* 首次运行 = 配置文件还不存在。必须在任何 saveConfig 之前判断，
+       否则第一次写盘就把自己变成「老用户」，向导永远不弹。 */
+    const freshInstall = !fs.existsSync(configFile());
     const bootCfg = loadConfig();
     applyPetScale(bootCfg.petScale);
 
@@ -3501,8 +3584,17 @@ if (!gotLock) {
     /* 登录项可能被系统清理（换目录、清理启动项、更新后路径变了）。
        每次启动按配置校正一次；失败不打扰用户，设置页会显示真实状态。 */
     /* 每次启动校正一次登录项。放到启动完成之后做：
-       PowerShell 启动要几百毫秒，别让它卡住窗口出现。 */
-    if (bootCfg.peerAutoStart) setTimeout(() => { try { applyAutoStart(true); } catch (e) {} }, 3000);
+       PowerShell 启动要几百毫秒，别让它卡住窗口出现。
+       开发态（electron.exe 直接跑源码）不自动写启动项，否则每改一行代码都会
+       把开发目录塞进开机启动；打包版改名成 QuizCopilot.exe 后照常生效。 */
+    if (bootCfg.peerAutoStart && !/[\\/]electron(\.exe)?$/i.test(process.execPath)) {
+      setTimeout(() => { try { applyAutoStart(true); } catch (e) {} }, 3000);
+    }
+
+    /* 第一次装：等桌宠先露个脸，再弹五步向导。老用户（有配置文件）不打扰。 */
+    if (freshInstall) {
+      setTimeout(() => { try { openWelcome(); } catch (e) {} }, 1600);
+    }
 
     // 前台换了软件就跟一句，说什么是 81-lines.js 里的事
     appWatch.on('change', (info) => {
