@@ -131,3 +131,63 @@ test('快照可以完整序列化，提醒不丢', () => {
   assert.equal(back.data.reminders.length, 1);
   assert.equal(back.data.reminders[0].title, '喝水');
 });
+
+test('改提醒：只改标题保留原来的提醒状态', () => {
+  const { e, advance } = setup();
+  e.command('reminderAdd', { title: '叫报告', dueAt: BASE + 60000 });
+  const id = e.data.reminders[0].id;
+  advance(61000);
+  assert.equal(e.dueReminders().length, 1, '先让它响一次');
+
+  e.command('reminderUpdate', { id, title: '交报告', dueAt: BASE + 60000 });
+  const r = e.data.reminders[0];
+  assert.equal(r.title, '交报告');
+  assert.ok(r.firedAt > 0, '只改错别字不该清掉已提醒状态');
+  assert.equal(e.dueReminders().length, 0, '不会因为改标题再响一次');
+});
+
+test('改提醒：改了时间就重新计时，可以再触发', () => {
+  const { e, advance } = setup();
+  e.command('reminderAdd', { title: '关火', dueAt: BASE + 60000 });
+  const id = e.data.reminders[0].id;
+  advance(120000);
+  assert.equal(e.dueReminders().length, 1);
+  assert.ok(e.data.reminders[0].missedAt === null);
+
+  advance(10 * 3600 * 1000);
+  e.command('reminderUpdate', { id, title: '关火', dueAt: BASE + 12 * 3600000 });
+  const r = e.data.reminders[0];
+  assert.equal(r.firedAt, null);
+  assert.equal(r.missedAt, null);
+  assert.equal(r.dismissedAt, null);
+  assert.equal(r.doneAt, null);
+  assert.equal(r.dueAt, BASE + 12 * 3600000);
+  assert.equal(e.dueReminders().length, 0, '新的时间还没到');
+
+  advance(2 * 3600000);
+  assert.equal(e.dueReminders().length, 1, '到新时间重新提醒');
+});
+
+test('改提醒：空标题、过去时间、不存在的 id 都拒绝', () => {
+  const { e, advance } = setup();
+  e.command('reminderAdd', { title: '吃药', dueAt: BASE + 60000 });
+  const id = e.data.reminders[0].id;
+
+  assert.throws(() => e.command('reminderUpdate', { id, title: '   ' }), /内容/);
+  assert.throws(() => e.command('reminderUpdate', { id, title: '吃药', dueAt: 1 }), /已经过去/);
+  assert.throws(() => e.command('reminderUpdate', { id: 'nope', title: 'x' }), /不在了/);
+
+  advance(61000);
+  // 已经过点、但用户没动时间：允许改标题
+  e.command('reminderUpdate', { id, title: '吃药（饭后）', dueAt: BASE + 60000 });
+  assert.equal(e.data.reminders[0].title, '吃药（饭后）');
+});
+
+test('改提醒：时间变早会重新排序', () => {
+  const { e } = setup();
+  e.command('reminderAdd', { title: 'A', dueAt: BASE + 600000 });
+  e.command('reminderAdd', { title: 'B', dueAt: BASE + 900000 });
+  const a = e.data.reminders.find((r) => r.title === 'A');
+  e.command('reminderUpdate', { id: a.id, title: 'A', dueAt: BASE + 1200000 });
+  assert.deepEqual(e.data.reminders.map((r) => r.title), ['B', 'A']);
+});

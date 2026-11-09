@@ -1,4 +1,4 @@
-(() => {
+(async () => {
   const Q=window.__QC,api=window.petAPI;
   if(!Q?.mascot)return;
   if(document.body.dataset.wardrobe!=='window') {
@@ -8,6 +8,17 @@
   Q.ensureHost();const root=Q.S.shadow;
   const css=document.createElement('style');css.textContent=Q.mascot.CSS;root.append(css);
   const link=document.createElement('link');link.rel='stylesheet';link.href=new URL('./wardrobe.css',location.href).href;root.append(link);
+  /* 等「衣橱自己的样式表」和「主题」都就位再建界面。
+     以前是边建边等：先按没有样式表的裸结构画一帧，样式到了再跳一次，
+     主题再覆盖一次 —— 所以点开衣橱会闪两下。 */
+  const cssReady=new Promise((res)=>{link.addEventListener('load',()=>res(),{once:true});link.addEventListener('error',()=>res(),{once:true});setTimeout(res,900);});
+  const themeReady=new Promise((res)=>{
+    const t=window.QCTheme;
+    if(t&&t.ready){t.ready.then(()=>res(),()=>res());return;}
+    document.addEventListener('qc-theme-ready',()=>res(),{once:true});
+    setTimeout(res,1200);
+  });
+  await Promise.all([cssReady,themeReady]);
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const KINDS=['hat','ears','neck','outfit','prop'];
   const tabs=[['sets','搭配推荐'],['hat','帽子'],['ears','耳饰'],['neck','颈饰'],['outfit','服装'],['prop','手持道具'],['saved','我的收藏']];
@@ -76,6 +87,18 @@
     <section class="collection"><nav aria-label="配饰分类"></nav><div class="collection-heading"><h2></h2><span class="count"></span></div><input class="search" type="search" aria-label="搜索当前分类" placeholder="搜索当前分类，例如：帽、猫、星…"><div class="grid"></div></section></main>
     <footer><span class="status" role="status" aria-live="polite">选中即穿戴 · 自动保存</span><button class="done">穿好了</button></footer>`;
   root.append(card);
+  /* 窗口拖动：shadow DOM 里的 -webkit-app-region: drag 不生效，
+     和其他窗口一样交给主进程跟随式拖动（startFollow / stopFollow）。 */
+  const hd=card.querySelector('header');
+  hd.addEventListener('pointerdown',(e)=>{
+    if(e.button!==0)return;
+    if(e.target.closest('button'))return;
+    api?.dragWardrobeStart?.();
+    e.preventDefault();
+  });
+  window.addEventListener('pointerup',()=>api?.dragWardrobeEnd?.());
+  window.addEventListener('pointercancel',()=>api?.dragWardrobeEnd?.());
+  window.addEventListener('blur',()=>api?.dragWardrobeEnd?.());
   const picker=card.querySelector('.action-picker');
   const epicGroup=document.createElement('optgroup');
   epicGroup.label='史诗表演 · 6~9 秒';
@@ -134,4 +157,6 @@
   window.addEventListener('keydown',e=>{if(e.key==='Escape')api?.closeWardrobe();});
   render();
   window.__wardrobe={current:()=>current,apply,presets};
+  /* 样式和内容都画完了，再让主进程把窗口显示出来 */
+  api?.wardrobeReady?.();
 })();

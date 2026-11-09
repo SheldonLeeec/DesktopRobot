@@ -24,14 +24,18 @@ const { execFileSync, execFile } = require('child_process');
 const RUN_KEY = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const VALUE_NAME = 'QuizCopilotPet';
 
-/* 启动项里要执行的命令。优先用 launch.vbs（无黑框），
-   没有就用 electron.exe + app 目录。 */
+/* 启动项里要执行的命令。
+ *
+ * 以前是「wscript.exe + launch.vbs」，但 Windows 11 25H2 起 VBScript 默认
+ * 作为可选功能关闭，脚本宿主直接不执行、也不报错 —— 表现为「启动项明明写了，
+ * 开机就是不起来」。所以现在优先直接启动 exe：
+ *   - 打包版：execPath 自己就是入口，不带参数；
+ *   - 开发态：electron.exe + app 目录（electron.exe 是 GUI 子进程，没有黑框）。
+ * VBS 只保留给用户手动双击，不再进启动项。 */
 function launchCommand(appDir) {
-  const vbs = path.join(appDir, 'launch.vbs');
-  if (fs.existsSync(vbs)) {
-    return '"' + path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe') + '" "' + vbs + '"';
-  }
-  return '"' + process.execPath + '" "' + appDir + '"';
+  const exe = process.execPath;
+  const isElectronBin = /[\\/]electron(\.exe)?$/i.test(exe);
+  return isElectronBin ? '"' + exe + '" "' + appDir + '"' : '"' + exe + '"';
 }
 
 function startupDir() {
@@ -104,17 +108,16 @@ function writeRunKey(appDir) {
   return out === '1';
 }
 
+/* 启动文件夹兜底：直接指向 exe，不再绕脚本宿主（25H2 上脚本宿主默认不可用）。 */
 function writeShortcut(appDir) {
   const dir = startupDir();
   fs.mkdirSync(dir, { recursive: true });
-  const target = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
-  const vbs = path.join(appDir, 'launch.vbs');
-  const useVbs = fs.existsSync(vbs);
+  const isElectronBin = /[\\/]electron(\.exe)?$/i.test(process.execPath);
   const script = [
     '$ws = New-Object -ComObject WScript.Shell',
     '$s = $ws.CreateShortcut(' + psQuote(lnkPath()) + ')',
-    '$s.TargetPath = ' + psQuote(useVbs ? target : process.execPath),
-    '$s.Arguments = ' + psQuote(useVbs ? '"' + vbs + '"' : '"' + appDir + '"'),
+    '$s.TargetPath = ' + psQuote(process.execPath),
+    '$s.Arguments = ' + psQuote(isElectronBin ? '"' + appDir + '"' : ''),
     '$s.WorkingDirectory = ' + psQuote(appDir),
     '$s.WindowStyle = 7',
     '$s.Description = "QuizCopilot 桌宠"',

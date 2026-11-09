@@ -60,9 +60,9 @@
   <div class="card">
     <h2>下载完整包</h2>
     <p>第一次使用请下载完整包。不需要装 Node，也不需要 npm。</p>
-    <a class="btn" id="dlFull" href="quizcopilot-pet-0.24.1-win-x64.zip" data-dl>下载 Windows 完整包</a>
-    <a class="btn ghost" id="dlUpdate" href="desktop-pet-0.24.1.zip" data-dl style="margin-left:8px">只下载更新包</a>
-    <p class="meta" id="version">当前版本 0.24.1 · 完整包约 156 MB · 更新包约 353 KB</p>
+    <a class="btn" id="dlFull" href="quizcopilot-pet-0.25.1-win-x64.zip" data-dl>下载 Windows 完整包</a>
+    <a class="btn ghost" id="dlUpdate" href="desktop-pet-0.25.1.zip" data-dl style="margin-left:8px">只下载更新包</a>
+    <p class="meta" id="version">当前版本 0.25.1 · 首次安装下完整包，已装过只需更新包</p>
     <ol>
       <li>把 zip 解压到任意文件夹（<b>不要</b>放进 <code>C:\Program Files</code>）</li>
       <li>双击 <code>desktop-pet\launch.vbs</code> 启动，等 3～5 秒桌宠出现在右下角</li>
@@ -73,8 +73,8 @@
   </div>
 
   <div class="card">
-    <h2>0.24 有什么新东西</h2>
-    <ul>
+    <h2 id="whatsNewTitle">最近更新</h2>
+    <ul id="whatsNewList">
       <li><b>乱码修好了</b>：B 站、雅思哥、鸣潮这类中文进程名不再显示成方块；认不出来的软件只说「在用电脑」</li>
       <li><b>全屏也在</b>：浏览器 / 视频全屏时，自己的桌宠不会再被压到下面</li>
       <li><b>安静就是安静</b>：话痨调到 0，一句都不主动说</li>
@@ -86,6 +86,7 @@
       <li><b>照片缩略图</b>：修好了「照片一直显示读取失败」——缩略图 IPC 通道之前没注册</li>
       <li><b>历史版本</b>：下面可以展开看每个版本改了什么，下载仍然保留的旧安装包</li>
     </ul>
+    <p class="meta">这一栏会自动读取最新版本的更新说明；读不到索引时显示的是内置摘要。</p>
   </div>
 
   <div class="card">
@@ -118,12 +119,18 @@
   });
 
   /* 以后发新版只要替换文件和 releases.json，页面会自动指向最新版本。
-     索引读不到时保留上面写死的 0.24.1 链接，页面依然可用。 */
+     下面写死的文件名只是「索引读不到」时的兜底，sync-site-history.js 每次发版
+     会自动把它们改成最新版本号，不要手改。 */
   function newer(a, b) {
     var x = String(a).replace(/^pet-v/, '').split('.').map(Number);
     var y = String(b).replace(/^pet-v/, '').split('.').map(Number);
     for (var i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); }
     return 0;
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
   }
   fetch('releases.json' + q).then(function (r) { return r.ok ? r.json() : null; })
     .then(function (list) {
@@ -137,15 +144,23 @@
       document.getElementById('dlFull').href = withShare('quizcopilot-pet-' + v + '-win-x64.zip');
       document.getElementById('dlUpdate').href = withShare('desktop-pet-' + v + '.zip');
       document.getElementById('version').textContent = '当前版本 ' + v + ' · 首次安装下完整包，已装过只需更新包';
+
+      /* 「有什么新东西」也跟着索引走：标题带版本号，条目来自这一版的发布说明。
+         说明按中文分号 / 句号切开，一条一项；读不到就保留 HTML 里的兜底内容。 */
+      document.getElementById('whatsNewTitle').textContent = 'v' + v + ' 有什么新东西';
+      var body = String(rels[0].body || '').replace(/\s+/g, ' ').trim();
+      if (body) {
+        var parts = body.split(/[；;。]\s*/).map(function (s) { return s.trim(); }).filter(Boolean);
+        if (parts.length) {
+          document.getElementById('whatsNewList').innerHTML = parts.map(function (p) {
+            return '<li>' + esc(p) + '</li>';
+          }).join('');
+        }
+      }
     }).catch(function () {});
 
   /* 历史版本：完整包 / 更新包有就显示下载，没有就说明只保留日志。
-     所有链接同样要带 sharecode 查询串。 */
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
-  }
+     所有链接同样要带 sharecode 查询串。（esc 在上面统一定义） */
   fetch('history.json' + q).then(function (r) { return r.ok ? r.json() : null; })
     .then(function (list) {
       if (!Array.isArray(list) || !list.length) {

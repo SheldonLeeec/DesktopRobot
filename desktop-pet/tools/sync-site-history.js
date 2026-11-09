@@ -123,6 +123,24 @@ function main() {
   }
   fs.writeFileSync(path.join(SITE, 'history.json'), JSON.stringify(history, null, 2) + '\n');
 
+  /* 4) index.html 里写死的兜底文件名 / 版本号也顺手改成最新，
+     否则浏览器里 JS 没跑起来（或 releases.json 读不到）时，页面还指着上一版。 */
+  try {
+    const idx = path.join(SITE, 'index.html');
+    if (fs.existsSync(idx) && history.length) {
+      const v = history[0].version;
+      const before = fs.readFileSync(idx, 'utf8');
+      let html = before
+        .replace(/quizcopilot-pet-\d+\.\d+\.\d+-win-x64\.zip/g, 'quizcopilot-pet-' + v + '-win-x64.zip')
+        .replace(/desktop-pet-\d+\.\d+\.\d+\.zip/g, 'desktop-pet-' + v + '.zip')
+        .replace(/当前版本 \d+\.\d+\.\d+[^<]*/, '当前版本 ' + v + ' · 首次安装下完整包，已装过只需更新包');
+      if (html !== before) fs.writeFileSync(idx, html);
+      console.log('index.html 兜底版本 ->', v, html !== before ? '(已更新)' : '(无需改动)');
+    }
+  } catch (e) {
+    console.log('index.html 兜底版本跳过:', e.message);
+  }
+
   const withFull = history.filter((h) => h.full).map((h) => h.version).join(', ');
   const withUpdate = history.filter((h) => h.update).length;
   console.log('history versions:', history.length);

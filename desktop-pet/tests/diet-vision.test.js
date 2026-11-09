@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { analyzePhoto } = require('../diet-vision');
+const { analyzePhoto, PROMPT } = require('../diet-vision');
 
 const IMG = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -62,4 +62,55 @@ test('图里没认出东西时明确报错，不返回空餐', async () => {
     () => analyzePhoto({ image: IMG, cfg: { apiKey: 'k', baseUrl: 'https://api.deepseek.com/v1' }, fetchImpl: f }),
     /没认出/
   );
+});
+
+test('提示词里写了「两半 vs 两份」要靠馅料镜像来判断', () => {
+  assert.match(PROMPT, /镜像/);
+  assert.match(PROMPT, /面包片数按单份记/);
+});
+
+test('营养成分表、构成、配料原样带出来，不在这一层算', async () => {
+  const f = fakeFetch({
+    slot: 'lunch',
+    kcalGiven: 0,
+    items: [{
+      name: '乳清蛋白粉',
+      grams: 50,
+      basis: 'label',
+      label: { servingG: 30, kcal: 120, protein: 24, fat: 1.5, carb: 3 },
+      structure: [{ part: '乳清蛋白', count: '2勺', grams: 50 }],
+      ingredients: '乳清蛋白粉、可可粉、三氯蔗糖',
+      confidence: 0.9,
+      uncertain: ['有没有加牛奶']
+    }]
+  });
+  const r = await analyzePhoto({
+    image: IMG,
+    hint: '喝了 50 克蛋白粉',
+    cfg: { apiKey: 'k', visionBaseUrl: 'https://api.deepseek.com/v1' },
+    fetchImpl: f
+  });
+
+  const it = r.items[0];
+  assert.equal(it.basis, 'label');
+  assert.equal(it.label.servingG, 30);
+  assert.equal(it.label.kcal, 120);
+  assert.equal(it.structure[0].part, '乳清蛋白');
+  assert.match(it.ingredients, /乳清蛋白粉/);
+  assert.equal(it.uncertain[0], '有没有加牛奶');
+  // 这一层不许出现算好的总热量
+  assert.equal(it.kcal, undefined);
+});
+
+test('用户明说整餐热量时，kcalGiven 透传给引擎', async () => {
+  const f = fakeFetch({ slot: 'snack', kcalGiven: 50, items: [{ name: '蛋白棒', grams: 40, per100: { kcal: 380, protein: 30 } }] });
+  const r = await analyzePhoto({ image: IMG, cfg: { apiKey: 'k', baseUrl: 'https://api.deepseek.com/v1' }, fetchImpl: f });
+  assert.equal(r.kcalGiven, 50);
+});
+
+test('只给了千焦就留着 kj，不在这层换算', async () => {
+  const f = fakeFetch({ items: [{ name: '某饮料', grams: 250, basis: 'label', label: { servingG: 250, kj: 450 } }] });
+  const r = await analyzePhoto({ image: IMG, cfg: { apiKey: 'k', baseUrl: 'https://api.deepseek.com/v1' }, fetchImpl: f });
+  assert.equal(r.items[0].label.kj, 450);
+  assert.equal(r.items[0].label.kcal, undefined);
 });

@@ -4,7 +4,7 @@
  * 只做四件事：算目标、记账、算两条轨（能量 / 营养）、判空热量。
  * 所有热量和营养素都由「克数 × 食物库每 100g」乘出来，模型不参与算术。
  */
-const { lookup } = require('./diet-foods');
+const { lookup, normKey } = require('./diet-foods');
 
 const DEF_PROFILE = {
   sex: 'male',
@@ -86,80 +86,196 @@ function hhmm(s, fallback) {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-/* 一条食物 → 营养。没命中库的条目必须带上自己的数值（模型给的），并标 source */
-function nutrientOf(name, grams, hint) {
-  const g = Math.max(1, Math.round(Number(grams) || 0));
-  // 先按名字查库（带别名）；查不到才用调用方给的数值
-  const direct = hint && hint.food;
-  const hit = direct ? { food: direct } : lookup(name);
-  const food = hit && hit.food;
-  if (food) {
-    const r = g / 100;
-    const vegG = food.grp === '蔬菜' ? g : Math.round(g * (DISH_VEG[food.id] || 0));
-    return {
-      name: food.n,
-      foodId: food.id,
-      grams: g,
-      grp: food.grp,
-      vg: vegG,
-      source: 'db',
-      kcal: Math.round(food.k * r),
-      protein: round1(food.p * r),
-      fat: round1(food.f * r),
-      carb: round1(food.c * r),
-      fiber: round1(food.fi * r),
-      ca: round1(food.ca * r),
-      fe: round1(food.fe * r),
-      zn: round1(food.zn * r),
-      va: round1(food.va * r),
-      vc: round1(food.vc * r),
-      k: round1(food.ka * r)
-    };
+/* ---------------- 一条食物 → 营养 ----------------
+ * 数值从哪来，优先级从高到低：
+ *   ① 你直接给的整份值（「这顿 50 大卡」）   → manual
+ *   ② 包装上的营养成分表                     → label
+ *   ③ 库里精确命中（家常菜每次同一个数）     → db
+ *   ④ 模型估的每 100g                        → llm
+ *   ⑤ 以前估过、存下来的                      → cache
+ *   ⑥ 库里模糊命中（名字像但不完全对）       → db + fuzzy
+ *   ⑦ 什么都没查到，按 1.5 kcal/g 粗记       → guess
+ *
+ * 乘法和千焦换算都在这里，模型永远不参与算术。
+ */
+
+const KJ_PER_KCAL = 4.184;
+const MICRO_KEYS = ['protein', 'fat', 'carb', 'fiber', 'ca', 'fe', 'zn', 'va', 'vc', 'k'];
+
+const num0 = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+/* 统一成「每 100g」。label 是「每份」，在这里折算，模型不算。 */
+function per100Of(item) {
+  if (!item) return null;
+
+  const p = item.per100;
+  if (p) {
+    const kcal = num0(p.kcal) || num0(p.kj) / KJ_PER_KCAL;
+    if (kcal > 0) {
+      const out = { kcal };
+      for (const k of MICRO_KEYS) out[k] = num0(p[k]);
+      return out;
+    }
   }
 
-  // 库里没有：用调用方给的数值（模型估的），并标出来
-  const src = hint && hint.nutrients ? hint.nutrients : hint;
-  if (src && Number.isFinite(Number(src.kcal))) {
-    const scale = g / (Number(src.grams) || g);
-    return {
-      name: String(name || '未命名').slice(0, 24),
-      foodId: '',
-      grams: g,
-      grp: '未知',
-      source: 'llm',
-      kcal: Math.round(Number(src.kcal) * scale),
-      protein: round1(Number(src.protein || 0) * scale),
-      fat: round1(Number(src.fat || 0) * scale),
-      carb: round1(Number(src.carb || 0) * scale),
-      fiber: round1(Number(src.fiber || 0) * scale),
-      ca: round1(Number(src.ca || 0) * scale),
-      fe: round1(Number(src.fe || 0) * scale),
-      zn: round1(Number(src.zn || 0) * scale),
-      va: round1(Number(src.va || 0) * scale),
-      vc: round1(Number(src.vc || 0) * scale),
-      k: round1(Number(src.k || 0) * scale)
-    };
+  const L = item.label;
+  const serving = Number(L && L.servingG);
+  if (L && serving > 0) {
+    const r = 100 / serving;
+    const kcal = (num0(L.kcal) || num0(L.kj) / KJ_PER_KCAL) * r;
+    if (kcal > 0) {
+      const out = { kcal };
+      for (const k of MICRO_KEYS) out[k] = num0(L[k]) * r;
+      return out;
+    }
   }
+  return null;
+}
 
-  // 认不出也没数据：给一个保守的占位，标低置信度，不让它装成「查到了」
-  return {
+/* 老形状：{nutrients:{kcal,...}, grams:参考克数}，模型按某个份量给的数 */
+function legacyPer100(item, grams) {
+  const n = item && item.nutrients;
+  if (!n) return null;
+  const base = Number(n.grams) || Number(grams) || 100;
+  if (!(base > 0)) return null;
+  const r = 100 / base;
+  const kcal = num0(n.kcal) * r;
+  if (!(kcal > 0)) return null;
+  const out = { kcal };
+  for (const k of MICRO_KEYS) out[k] = num0(n[k]) * r;
+  return out;
+}
+
+const foodPer100 = (f) => ({
+  kcal: f.k, protein: f.p, fat: f.f, carb: f.c, fiber: f.fi,
+  ca: f.ca, fe: f.fe, zn: f.zn, va: f.va, vc: f.vc, k: f.ka
+});
+
+function roundPer100(p) {
+  const out = { kcal: Math.round(p.kcal) };
+  for (const k of MICRO_KEYS) out[k] = round1(p[k]);
+  return out;
+}
+
+/* per100 + 克数 → 一条记录。opt.food 只用来借分类/蔬菜量/微量，不一定同源。 */
+function pack(name, grams, p100, source, opt = {}) {
+  const r = grams / 100;
+  const food = opt.food || null;
+  const grp = (food && food.grp) || opt.grp || '未知';
+  const vegG = opt.veg != null
+    ? opt.veg
+    : food
+      ? (food.grp === '蔬菜' ? grams : Math.round(grams * (DISH_VEG[food.id] || 0)))
+      : 0;
+
+  const it = {
     name: String(name || '未命名').slice(0, 24),
-    foodId: '',
-    grams: g,
-    grp: '未知',
-    source: 'guess',
-    kcal: Math.round(g * 1.5),
-    protein: round1(g * 0.06),
-    fat: round1(g * 0.05),
-    carb: round1(g * 0.18),
-    fiber: round1(g * 0.01),
-    ca: round1(g * 0.2),
-    fe: round1(g * 0.01),
-    zn: round1(g * 0.01),
-    va: 0,
-    vc: 0,
-    k: round1(g * 0.8)
+    foodId: opt.foodId != null ? opt.foodId : (food && food.id) || '',
+    grams,
+    grp,
+    vg: Math.max(0, Math.round(vegG)),
+    source,
+    kcal: Math.round(p100.kcal * r),
+    protein: round1(p100.protein * r),
+    fat: round1(p100.fat * r),
+    carb: round1(p100.carb * r),
+    fiber: round1(p100.fiber * r),
+    ca: round1(p100.ca * r),
+    fe: round1(p100.fe * r),
+    zn: round1(p100.zn * r),
+    va: round1(p100.va * r),
+    vc: round1(p100.vc * r),
+    k: round1(p100.k * r)
   };
+
+  /* 标签常常只写宏量，微量拿同名的库条目补上；补不到就留 0 */
+  if (food) {
+    if (!p100.ca) it.ca = round1(food.ca * r);
+    if (!p100.fe) it.fe = round1(food.fe * r);
+    if (!p100.zn) it.zn = round1(food.zn * r);
+    if (!p100.va) it.va = round1(food.va * r);
+    if (!p100.vc) it.vc = round1(food.vc * r);
+    if (!p100.k) it.k = round1(food.ka * r);
+  }
+
+  /* 4/9/4 交叉校验：标签或模型给的数和宏量对不上时标出来。
+     库里的条目都校对过，不用重复检查。 */
+  if (source === 'label' || source === 'llm') {
+    const macro = p100.protein * 4 + p100.fat * 9 + p100.carb * 4;
+    if (p100.kcal > 0) {
+      const gap = (macro - p100.kcal) / p100.kcal;
+      if (Math.abs(gap) > 0.15) it.check = Math.round(gap * 100);
+    }
+  }
+
+  /* 非库来源把 per100 一起存下来：改份量时按它重算，不用再问一次模型 */
+  if (source !== 'db') it.per100 = roundPer100(p100);
+  return it;
+}
+
+function nutrientOf(name, grams, hint = {}) {
+  const g = Math.max(1, Math.round(Number(grams) || 0));
+  const nm = String(name || '未命名').slice(0, 24);
+  const h = hint || {};
+  const cache = h.cache;
+  const srcHint = h.source;
+
+  // ① 你直接给的整份数值：不乘，按你说的记
+  if (h.abs && num0(h.abs.kcal) > 0) {
+    const r = 100 / g;
+    const p100 = { kcal: num0(h.abs.kcal) * r };
+    for (const k of MICRO_KEYS) p100[k] = num0(h.abs[k]) * r;
+    return pack(nm, g, p100, 'manual');
+  }
+
+  const p100 = per100Of(h) || legacyPer100(h, g);
+  const hit = h.food ? { food: h.food, score: 1 } : lookup(nm);
+  const exact = !!(hit && hit.score >= 0.95);
+
+  // ② 营养成分表：比库更可信，哪怕名字和库里一模一样
+  if (p100 && (h.basis === 'label' || srcHint === 'label')) {
+    return pack(nm, g, p100, 'label', { food: exact ? hit.food : null });
+  }
+
+  // ③ 库里精确命中：同一道家常菜每次同一个数
+  if (exact) return pack(hit.food.n, g, foodPer100(hit.food), 'db', { food: hit.food });
+
+  // ④ 模型估的每 100g（顺手存进缓存，下次不用再问）
+  if (p100) {
+    const src = srcHint === 'manual' || srcHint === 'cache' || srcHint === 'guess' ? srcHint : 'llm';
+    if (cache && src === 'llm') cache[normKey(nm)] = roundPer100(p100);
+    return pack(nm, g, p100, src, { food: hit ? hit.food : null, foodId: '' });
+  }
+
+  // ⑤ 以前估过、存下来的
+  if (cache) {
+    const c = cache[normKey(nm)];
+    if (c) return pack(nm, g, c, 'cache', { food: hit ? hit.food : null, foodId: '' });
+  }
+
+  // ⑥ 库里模糊命中：名字像，但不是同一个东西，标 fuzzy 让界面说「约」
+  if (hit) {
+    const it = pack(nm, g, foodPer100(hit.food), 'db', { food: hit.food, foodId: '' });
+    it.fuzzy = 1;
+    it.per100 = roundPer100(foodPer100(hit.food));   // 改份量时还能按同一个基准重算
+    return it;
+  }
+
+  // ⑦ 兜底：按 1.5 kcal/g 粗记，别装成查到了
+  return pack(nm, g, { kcal: 150, protein: 6, fat: 5, carb: 18, fiber: 1, ca: 20, fe: 0.1, zn: 0.1, va: 0, vc: 0, k: 80 }, 'guess');
+}
+
+/* 按系数缩放一条记录（用于「这顿其实只有 50 大卡」） */
+function scaleItem(it, f) {
+  it.kcal = Math.round(it.kcal * f);
+  for (const k of MICRO_KEYS) it[k] = round1(it[k] * f);
+  if (it.per100) {
+    it.per100.kcal = Math.round(it.per100.kcal * f);
+    for (const k of MICRO_KEYS) it.per100[k] = round1(it.per100[k] * f);
+  }
 }
 
 function sumItems(items) {
@@ -182,6 +298,7 @@ class DietEngine {
       water: [],
       sentKeys: [],
       sentAt: {},
+      cache: {},          // 模型估过的 per100，按菜名存，下次直接复用
       ...saved
     };
     this.data.profile = { ...DEF_PROFILE, ...(saved.profile || {}) };
@@ -191,6 +308,7 @@ class DietEngine {
     if (!Array.isArray(this.data.water)) this.data.water = [];
     if (!Array.isArray(this.data.sentKeys)) this.data.sentKeys = [];
     if (!this.data.sentAt || typeof this.data.sentAt !== 'object') this.data.sentAt = {};
+    if (!this.data.cache || typeof this.data.cache !== 'object') this.data.cache = {};
   }
 
   /* ---------------- 档案与目标 ---------------- */
@@ -285,14 +403,34 @@ class DietEngine {
       if (!name && !raw.foodId) continue;
       const grams = Number(raw.grams) || 0;
       if (!(grams > 0)) continue;
-      out.push(nutrientOf(name, grams, raw));
+      const it = nutrientOf(name, grams, { ...raw, cache: this.data.cache });
+      /* 模型给的解释性字段原样留着，界面上要展示「怎么算出来的」 */
+      if (Array.isArray(raw.structure) && raw.structure.length) it.structure = raw.structure;
+      if (raw.ingredients) it.ingredients = String(raw.ingredients).slice(0, 160);
+      if (Array.isArray(raw.uncertain) && raw.uncertain.length) it.uncertain = raw.uncertain;
+      if (raw.confidence != null) it.conf = Math.round((Number(raw.confidence) || 0) * 100) / 100;
+      out.push(it);
     }
     return out;
   }
 
-  addMeal({ slot, date, at, source, hint, photo, items, note } = {}) {
+  addMeal({ slot, date, at, source, hint, photo, items, note, kcalOverride } = {}) {
     const list = this._normalizeItems(items);
     if (!list.length) throw Error('没有识别出任何食物，换个说法或补一句份量');
+
+    /* 用户直接说了「这顿 200 大卡」：按比例缩到那个数，而不是另算一遍。
+       存一份 override，界面上要能看出这行是被你改过的。 */
+    let override = 0;
+    const target = Math.round(Number(kcalOverride) || 0);
+    if (target > 0) {
+      const total = list.reduce((n, i) => n + Number(i.kcal || 0), 0);
+      if (total > 0) {
+        const f = target / total;
+        for (const it of list) scaleItem(it, f);
+        override = target;
+      }
+    }
+
     const ts = Number(at) || this.now();
     const meal = {
       id: 'm' + ts.toString(36) + Math.random().toString(36).slice(2, 5),
@@ -306,6 +444,7 @@ class DietEngine {
       totals: sumItems(list),
       note: String(note || '').slice(0, 60)
     };
+    if (override) meal.override = override;
     this.data.meals.push(meal);
     this.data.meals.sort((a, b) => a.at - b.at);
     this.data.meals = this.data.meals.slice(-2000);
@@ -320,7 +459,7 @@ class DietEngine {
     if (!it) throw Error('这条食物找不到了');
     const g = Number(grams);
     if (!(g > 0)) throw Error('份量要大于 0');
-    const next = nutrientOf(name || it.name, g, { foodId: it.foodId, food: null, ...it });
+    const next = nutrientOf(name || it.name, g, { ...it, food: null, cache: this.data.cache });
     meal.items[i] = next;
     meal.totals = sumItems(meal.items);
     return meal;

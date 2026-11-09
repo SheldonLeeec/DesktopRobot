@@ -2,6 +2,75 @@
   const api = window.petAPI;
   const $ = (id) => document.getElementById(id);
   const msg = (t) => { $('msg').textContent = t || ''; };
+  let appearance = { palette: 'cream', skin: 'cabin', font: 'system', fontWeight: 400 };
+
+  function renderAppearance() {
+    const t = window.QCTheme;
+    if (!t || !$('paletteGrid') || !$('skinGrid')) return;
+    $('paletteGrid').innerHTML = Object.entries(t.palettes).map(([id, p]) =>
+      `<button type="button" class="palette-card" data-palette="${id}" aria-pressed="${appearance.palette === id}">` +
+      `<span class="swatches">${p.colors.map((c) => `<i style="background:${c}"></i>`).join('')}</span><b>${p.name}</b></button>`
+    ).join('');
+    const v = t.frameVersion || '';
+    const swatch = (s) => {
+      const fr = s.frame;
+      const url = "url('" + new URL(fr.src, location.href).href + '?v=' + v + "')";
+      return `<i class="skin-swatch" style="border-image:${url} ${fr.st} ${fr.sr} ${fr.sb} ${fr.sl} / 12px stretch"></i>`;
+    };
+    $('skinGrid').innerHTML = Object.entries(t.skins).map(([id, s]) =>
+      `<button type="button" class="skin-card" data-skin="${id}" aria-pressed="${appearance.skin === id}">` +
+      `<b>${s.name}</b><span>${s.note}</span>${swatch(s)}</button>`
+    ).join('');
+    /* 只列本机真的装了的字体：FONT_READY 是 theme.js 用 canvas 量出来的。
+       如果配置里选了一个这台机器没有的字体，自动退回系统默认，避免显示成方块。 */
+    const ready = t.fontReady || {};
+    const fontIds = Object.keys(t.fonts).filter((id) => ready[id] !== false);
+    if (!t.fonts[appearance.font] || ready[appearance.font] === false) appearance.font = 'system';
+    $('fontList').innerHTML = fontIds.map((id) => {
+      const f = t.fonts[id];
+      const stack = f.stack === 'inherit' ? '' : f.stack.replace(/"/g, "'");
+      return `<button type="button" class="font-card" data-font="${id}" aria-pressed="${appearance.font === id}" title="${f.note}">` +
+        `<b style="font-family:${stack || 'inherit'}">${f.name}</b></button>`;
+    }).join('');
+    $('fontCount').textContent = fontIds.length + ' 款 · 本机已安装';
+    $('fontWeightRow').innerHTML = t.weights.map((w) =>
+      `<button type="button" data-weight="${w.v}" aria-pressed="${appearance.fontWeight === w.v}">${w.name}</button>`).join('');
+
+    const p = t.palettes[appearance.palette];
+    const s = t.skins[appearance.skin];
+    $('appearanceTitle').textContent = s.name + ' · ' + (appearance.skin === 'cloud' ? '晴空试作' : p.name);
+    $('appearanceDesc').textContent = s.note + '；' + (appearance.skin === 'cloud' ? '本款使用专属晴空配色，切回其他皮肤后恢复所选配色' : p.note) + '。';
+    t.apply(appearance);
+    paintFontPreview();
+  }
+
+  /* 预览用的是同一套字体栈，所以看到的就是窗口里实际生效的样子 */
+  function paintFontPreview() {
+    const t = window.QCTheme;
+    if (!t) return;
+    const f = t.fonts[appearance.font] || t.fonts.system;
+    const stack = f.stack === 'inherit' ? '' : f.stack;
+    ['fontPreviewCn', 'fontPreviewEn', 'fontPreviewNum'].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.style.fontFamily = stack;
+      el.style.fontWeight = String(appearance.fontWeight);
+    });
+    $('fontNote').textContent = '当前：' + f.name + ' · ' + appWeights() + '。只列出这台电脑真的装了的字体，没装的不显示、选了也不会掉字。';
+  }
+  function appWeights() {
+    const t = window.QCTheme;
+    const w = (t && t.weights || []).find((x) => x.v === appearance.fontWeight);
+    return w ? w.name : '常规';
+  }
+
+  function chooseAppearance(kind, value) {
+    const t = window.QCTheme;
+    if (!t || !t[kind + 's'] || !t[kind + 's'][value]) return;
+    appearance[kind] = value;
+    if (kind === 'skin' && value === 'cloud') appearance.font = 'system';
+    renderAppearance();
+  }
 
   /* 开关：class 只管好看，aria-checked 给读屏和测试用 */
   function setSw(el, on) {
@@ -176,6 +245,14 @@
     if (!api || !api.getConfig) return;
     const cfg = await api.getConfig();
 
+    appearance = {
+      palette: window.QCTheme && window.QCTheme.palettes[cfg.appearancePalette] ? cfg.appearancePalette : 'cream',
+      skin: window.QCTheme && window.QCTheme.skins[cfg.appearanceSkin] ? cfg.appearanceSkin : 'cabin',
+      font: window.QCTheme && window.QCTheme.fonts[cfg.appearanceFont] ? cfg.appearanceFont : 'system',
+      fontWeight: [300, 400, 500, 600].includes(Number(cfg.appearanceFontWeight)) ? Number(cfg.appearanceFontWeight) : 400
+    };
+    renderAppearance();
+
     $('baseUrl').value = cfg.baseUrl || '';
     $('model').value = cfg.model || '';
     $('apiKey').value = cfg.apiKey || '';
@@ -236,6 +313,10 @@
       chatLevel: Number($('chatLevel').value),
       appLevel: Number($('appLevel').value),
       petScale: Number($('petScale').value) || 1,
+      appearancePalette: appearance.palette,
+      appearanceSkin: appearance.skin,
+      appearanceFont: appearance.font,
+      appearanceFontWeight: appearance.fontWeight,
       autoFill: swOn($('swAuto')),
       autoPage: swOn($('swAutoPage')),
       pageLimit: Number($('pageLimit').value) || 30,
@@ -307,6 +388,21 @@
         return;
       }
 
+      /* 主进程会用白名单校验外观。如果它还是旧版本（比如新加了一套皮肤之后
+         没有重启桌宠），这里会被静默退回上一套皮肤 —— 表现就是「点了保存但没锁住」。
+         保存后回读一次，对不上就直说，别让用户反复点。 */
+      try {
+        const got = await api.getAppearance();
+        if (got && got.skin !== cfg.appearanceSkin) {
+          msg('外观没写进去：正在运行的桌宠还是旧版本，退出桌宠后重新启动再试');
+          return;
+        }
+        if (got && got.palette !== cfg.appearancePalette) {
+          msg('配色没写进去：正在运行的桌宠还是旧版本，退出桌宠后重新启动再试');
+          return;
+        }
+      } catch (_) {}
+
       /* 保存成功就留在这一页。以前会自动关窗，但用户常常还要接着改下一项；
          而且「窗口自己消失」很像保存失败，体验很怪。 */
       loadedAnswer = answerUi();
@@ -354,6 +450,28 @@
   }
   document.querySelectorAll('[data-pane]').forEach((b) => {
     b.addEventListener('click', () => showPane(b.getAttribute('data-pane')));
+  });
+
+  $('paletteGrid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-palette]');
+    if (b) chooseAppearance('palette', b.dataset.palette);
+  });
+  $('fontList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-font]');
+    if (!b) return;
+    appearance.font = b.dataset.font;
+    renderAppearance();
+  });
+  $('fontWeightRow').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-weight]');
+    if (!b) return;
+    appearance.fontWeight = Number(b.dataset.weight);
+    renderAppearance();
+  });
+
+  $('skinGrid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-skin]');
+    if (b) chooseAppearance('skin', b.dataset.skin);
   });
 
   $('swAuto').addEventListener('click', () => {

@@ -150,6 +150,45 @@ app.whenReady().then(async () => {
     assert.equal(engine.data.meals[0].totals.kcal, before + 90);
     results.push('one spoon of oil adds 90 kcal');
 
+    // 标签 + 构成：编辑面板要把「这个数怎么来的」摊开
+    engine.addMeal({
+      slot: 'lunch',
+      source: 'photo+text',
+      items: [{
+        name: '乳清蛋白粉',
+        grams: 50,
+        basis: 'label',
+        label: { servingG: 30, kcal: 120, protein: 24, fat: 1.5, carb: 3 },
+        structure: [{ part: '乳清蛋白粉', count: '2勺', grams: 50 }],
+        ingredients: '乳清蛋白粉、可可粉'
+      }]
+    });
+    win.webContents.send('diet:state', engine.get());
+    await pause(240);
+    await exec("var b=document.querySelectorAll('[data-edit-meal]');b[b.length-1].click()");
+    await pause(240);
+    const esub = await exec("document.querySelector('.esub').textContent");
+    assert.match(esub, /200 kcal/);
+    assert.match(esub, /2勺/);
+    assert.match(esub, /配料：乳清蛋白粉/);
+    assert.match(await exec("document.querySelector('.src').textContent"), /标签/);
+    const lastK = await exec("(function(){var a=document.querySelectorAll('[data-meal] .k');return a[a.length-1].textContent})()");
+    assert.equal(lastK.trim(), '200');          // 标签是准数，不加「约」
+    results.push('label, structure and ingredients shown in edit sheet');
+    await shot('diet-label.png');
+
+    // 模型估的那条要带「约」，让人一眼看出不是查库来的
+    engine.addMeal({
+      slot: 'dinner',
+      source: 'photo',
+      items: [{ name: '牛肉厚蛋全麦三明治', grams: 295, per100: { kcal: 179, protein: 12.9, fat: 7.1, carb: 16.6, fiber: 2 } }]
+    });
+    win.webContents.send('diet:state', engine.get());
+    await pause(220);
+    const estK = await exec("(function(){var a=document.querySelectorAll('[data-meal] .k');return a[a.length-1].textContent})()");
+    assert.match(estK, /≈/);
+    results.push('estimated meal is marked with ≈');
+
     // 详情
     await exec("document.querySelector('[data-edit-close]').click();document.querySelector('[data-detail]').click()");
     await pause(260);

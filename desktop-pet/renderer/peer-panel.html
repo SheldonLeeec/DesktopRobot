@@ -143,13 +143,23 @@
   .msg.sys .bubble { background: transparent; color: #748092; font-size: 11px; padding: 2px 0; }
   .msg.emoji .bubble { font-size: 26px; line-height: 1.2; padding: 4px 8px; background: transparent; }
 
-  .composer { flex-shrink: 0; border-top: 1px solid rgba(255, 255, 255, .07); padding: 8px 12px 12px; }
-  .emoji { display: flex; gap: 3px; margin-bottom: 7px; }
-  .emoji button {
-    flex: 1; height: 26px; border-radius: 7px; cursor: pointer;
-    background: transparent; border: 1px solid transparent; font-size: 15px; line-height: 1; padding: 0;
+  .composer { position: relative; flex-shrink: 0; border-top: 1px solid rgba(255, 255, 255, .07); padding: 8px 12px 12px; }
+  /* 表情收进右下角的弹出面板：不再常年占一行，点 😊 才出来 */
+  .emoji-pop {
+    position: absolute; right: 12px; bottom: 54px; z-index: 8;
+    display: grid; grid-template-columns: repeat(6, 32px); gap: 3px;
+    padding: 8px; border-radius: 12px;
+    background: rgba(24, 30, 43, .97);
+    border: 1px solid rgba(255, 255, 255, .12);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, .5);
   }
-  .emoji button:hover { background: rgba(255, 255, 255, .09); border-color: rgba(255, 255, 255, .08); }
+  .emoji-pop[hidden] { display: none; }
+  .emoji-pop button {
+    width: 32px; height: 32px; border-radius: 8px; cursor: pointer;
+    background: transparent; border: 1px solid transparent; font-size: 18px; line-height: 1; padding: 0;
+  }
+  .emoji-pop button:hover { background: rgba(255, 255, 255, .10); border-color: rgba(255, 255, 255, .10); }
+  .emoji-pop button:disabled { opacity: .4; cursor: not-allowed; }
   .inputrow { display: flex; gap: 8px; }
   .inputrow input {
     flex: 1; min-width: 0; height: 34px;
@@ -254,6 +264,11 @@
     display: flex; align-items: center; justify-content: center; padding: 24px;
   }
   .modal[hidden] { display: none; }
+  /* 弹窗是 inset:0 盖住整个窗口的，会把标题栏的拖动区一起盖掉。
+     这里让弹窗的标题和说明文字充当拖动把手（按钮/输入框仍然是 no-drag）。 */
+  .modal .sheet h3, .modal .sheet > p { -webkit-app-region: drag; }
+  .modal .sheet button, .modal .sheet input, .modal .sheet textarea,
+  .modal .sheet .row, .modal .sheet a { -webkit-app-region: no-drag; }
   .sheet {
     width: 100%; background: #1b2130;
     border: 1px solid rgba(255, 255, 255, .10);
@@ -402,6 +417,7 @@
     font-size: 16px; line-height: 1; cursor: pointer;
   }
   .inputrow .photo:hover { background: rgba(255,255,255,.10); }
+  .inputrow .photo.on { background: rgba(110,160,255,.22); border-color: rgba(110,160,255,.55); color: #eaf1ff; }
   .inputrow .photo[disabled] { opacity: .4; cursor: not-allowed; }
   .msg .bubble.media { align-self: flex-start; padding: 4px; background: rgba(255,255,255,.05); }
   .msg.self .bubble.media { align-self: flex-end; background: linear-gradient(180deg, #3f6ad0, #3559b6); }
@@ -531,10 +547,11 @@
         <div class="log" id="log" hidden aria-label="聊天记录，可向上滚动"></div>
         <button id="chatLatest" class="chat-latest" hidden aria-label="回到最新消息" title="回到最新消息">↓</button>
         <div class="composer" id="composer" hidden>
-          <div class="emoji" id="emoji"></div>
+          <div class="emoji-pop" id="emojiPop" hidden role="dialog" aria-label="选择表情"></div>
           <div class="inputrow">
             <button class="photo" id="btnPhoto" type="button" title="发送照片（也可以直接粘贴图片）">🖼</button>
             <input id="text" maxlength="60" placeholder="说点什么…（回车发送）" autocomplete="off">
+            <button class="photo" id="btnEmoji" type="button" title="表情" aria-label="表情" aria-expanded="false">😊</button>
             <button class="btn primary" id="btnSend" style="height:34px">发送</button>
           </div>
           <input type="file" id="filePick" accept="image/*" hidden>
@@ -745,6 +762,7 @@
 
 <div class="grip" id="grip" title="拖动调整窗口大小"></div>
 <!-- 活动和留言的文案与桌宠上保持一致（只取文案函数，不挂样式） -->
+<script src="./theme.js"></script>
 <script src="./peer-extra.js"></script>
 <script src="./peer-panel.js"></script>
 </body>

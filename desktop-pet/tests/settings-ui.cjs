@@ -69,6 +69,51 @@ app.whenReady().then(async () => {
     assert.equal(st.dWater, true, '喝水提醒默认开');
     results.push('initial switches');
 
+    // 1a. 外观：10 套配色 + 特色皮肤（数量随版本增长），点选后实时预览
+    const ap0 = await read(`({
+      palettes: document.querySelectorAll('[data-palette]').length,
+      skins: document.querySelectorAll('[data-skin]').length,
+      palette: document.documentElement.dataset.qcPalette,
+      skin: document.documentElement.dataset.qcSkin
+    })`);
+    assert.equal(ap0.palettes, 10, '基础配色应有 10 套');
+    assert.ok(ap0.skins >= 8, '特色皮肤至少 8 套（当前 ' + ap0.skins + '）');
+    assert.equal(ap0.palette, 'cream');
+    assert.equal(ap0.skin, 'cabin');
+    await read(`document.querySelector('[data-palette="moon"]').click(); document.querySelector('[data-skin="cosmos"]').click()`);
+    const ap1 = await read(`({
+      palette: document.documentElement.dataset.qcPalette,
+      skin: document.documentElement.dataset.qcSkin,
+      title: document.getElementById('appearanceTitle').textContent
+    })`);
+    assert.equal(ap1.palette, 'moon');
+    assert.equal(ap1.skin, 'cosmos');
+    assert.ok(ap1.title.includes('星际漫游') && ap1.title.includes('月光蓝'));
+    results.push(`10 palettes & ${ap0.skins} live skins`);
+
+    // 1a-2. 字体：只列本机可用字体，能切字体栈、能调字重
+    const ft0 = await read(`({
+      cards: document.querySelectorAll('[data-font]').length,
+      weights: document.querySelectorAll('[data-weight]').length,
+      ready: Object.entries(window.QCTheme.fontReady).filter(([, v]) => v).map(([k]) => k)
+    })`);
+    assert.ok(ft0.cards >= 1, '字体列表至少要有一项');
+    assert.equal(ft0.weights, 4, '字重应有 4 档（细/常规/中粗/加粗）');
+    assert.ok(ft0.ready.includes('system'), '系统默认始终可用');
+    if (ft0.ready.length > 1) {
+      const pick = ft0.ready.find((id) => id !== 'system');
+      await read(`document.querySelector('[data-font="${pick}"]').click(); document.querySelector('[data-weight="600"]').click()`);
+      const ft1 = await read(`({
+        font: getComputedStyle(document.documentElement).getPropertyValue('--qc-display-font'),
+        weight: getComputedStyle(document.documentElement).getPropertyValue('--qc-font-weight').trim(),
+        pressed: document.querySelector('[data-font="${pick}"]').getAttribute('aria-pressed')
+      })`);
+      assert.ok(ft1.font.length > 3, '选字体后 --qc-display-font 要真的有字体栈');
+      assert.equal(ft1.weight, '600', '字重要写进 --qc-font-weight');
+      assert.equal(ft1.pressed, 'true');
+    }
+    results.push('fonts & weights');
+
     // 1b. 启动与更新：入口在主设置，不在好友面板
     await read(`document.querySelector('[data-pane="startup"]').click()`);
     await pause(150);
@@ -142,6 +187,10 @@ app.whenReady().then(async () => {
     assert.equal(saved.answerHotkey, 'CommandOrControl+Alt+S');
     assert.equal(saved.apiKey, 'sk-test');
     assert.equal(saved.petScale, 0.7, '桌宠大小要一起保存');
+    assert.equal(saved.appearancePalette, 'moon', '配色要一起保存');
+    assert.equal(saved.appearanceSkin, 'cosmos', '特色皮肤要一起保存');
+    assert.ok(typeof saved.appearanceFont === 'string' && saved.appearanceFont.length > 0, '字体要一起保存');
+    assert.equal(saved.appearanceFontWeight, 600, '字重要一起保存');
     assert.equal(saved.shotMode, true, '截图开关要一起保存');
     assert.equal(saved.visionModel, 'gpt-4o-mini');
     assert.equal(saved.visionBaseUrl, 'https://api.openai.com/v1');

@@ -254,3 +254,103 @@ test('16:8 关掉后 summary 不再带窗口', () => {
   const e = mk({});
   assert.equal(e.summary().fasting.on, false);
 });
+
+/* ---------------- 营养成分表 / 每 100g / 覆盖值 ---------------- */
+
+test('图里有营养成分表：按标签算，不按库里那条通用值算', () => {
+  const e = mk({});
+  const m = e.addMeal({
+    items: [{ name: '牛奶', grams: 250, basis: 'label', label: { servingG: 250, kcal: 160, protein: 8, fat: 5, carb: 24 } }]
+  });
+  assert.equal(m.totals.kcal, 160);      // 库里牛奶是 54/100g = 135，标签更可信
+  assert.equal(m.items[0].source, 'label');
+  assert.equal(m.items[0].protein, 8);
+});
+
+test('标签按「每份」换算：30g 一份 120kcal，喝 50g 就是 200', () => {
+  const e = mk({});
+  const m = e.addMeal({
+    items: [{ name: '乳清蛋白粉', grams: 50, basis: 'label', label: { servingG: 30, kcal: 120, protein: 24, fat: 1.5, carb: 3 } }]
+  });
+  assert.equal(m.totals.kcal, 200);
+  assert.equal(m.totals.protein, 40);
+});
+
+test('只标了千焦也能算：180kJ/100g × 250g ≈ 108kcal', () => {
+  const e = mk({});
+  const m = e.addMeal({ items: [{ name: '某能量饮料', grams: 250, per100: { kj: 180 } }] });
+  assert.ok(Math.abs(m.totals.kcal - 108) <= 1, `kcal=${m.totals.kcal}`);
+});
+
+test('你直接说「这顿 50 大卡」：按 50 记，不按估的记', () => {
+  const e = mk({});
+  const m = e.addMeal({ items: [{ name: '米饭', grams: 200 }], kcalOverride: 50 });
+  assert.equal(m.totals.kcal, 50);
+  assert.equal(m.override, 50);
+  assert.equal(e.summary().energy.intake, 50);
+});
+
+test('蛋白粉不再被当成蛋清：50g 是 190kcal / 39g 蛋白', () => {
+  const e = mk({});
+  const m = e.addMeal({ items: [{ name: '蛋白粉', grams: 50 }] });
+  assert.equal(m.items[0].foodId, 'whey');
+  assert.equal(m.totals.kcal, 190);
+  assert.equal(m.totals.protein, 39);
+});
+
+test('名字只是「像」库里的，用模型给的每 100g，不要硬套别人的数', () => {
+  const e = mk({});
+  const m = e.addMeal({
+    items: [{
+      name: '牛肉厚蛋全麦三明治', grams: 470,
+      per100: { kcal: 187, protein: 12.5, fat: 7.2, carb: 19.1, fiber: 2.4 }
+    }]
+  });
+  assert.ok(Math.abs(m.totals.kcal - 879) <= 2, `kcal=${m.totals.kcal}`);
+  assert.equal(m.items[0].source, 'llm');
+  assert.notEqual(m.items[0].foodId, 'sandwich');
+});
+
+test('估过一次就记住：同名再记直接复用，不用再问模型', () => {
+  const e = mk({});
+  const first = e.addMeal({ items: [{ name: '私房减脂餐', grams: 200, per100: { kcal: 150, protein: 10, fat: 5, carb: 15 } }] });
+  assert.equal(first.totals.kcal, 300);
+  const again = e.addMeal({ items: [{ name: '私房减脂餐', grams: 200 }] });
+  assert.equal(again.totals.kcal, 300);
+  assert.equal(again.items[0].source, 'cache');
+});
+
+test('能量和宏量对不上会标出来，不装作是对的', () => {
+  const e = mk({});
+  const m = e.addMeal({
+    items: [{ name: '某代餐棒', grams: 60, basis: 'label', label: { servingG: 60, kcal: 100, protein: 20, fat: 10, carb: 30 } }]
+  });
+  assert.ok(typeof m.items[0].check === 'number', 'should flag mismatch');
+  assert.ok(m.items[0].check > 15);
+});
+
+test('标签来源的条目改份量，仍然按标签的每 100g 重算', () => {
+  const e = mk({});
+  const m = e.addMeal({
+    items: [{ name: '乳清蛋白粉', grams: 50, basis: 'label', label: { servingG: 30, kcal: 120, protein: 24 } }]
+  });
+  e.updateItem({ mealId: m.id, index: 0, grams: 100 });
+  assert.equal(e.data.meals[0].totals.kcal, 400);
+  assert.equal(e.data.meals[0].items[0].source, 'label');
+});
+
+test('复合名不拆：草莓牛奶是一条，不是草莓 + 牛奶', () => {
+  const p = parseMeal('早饭一杯草莓牛奶');
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].name, '草莓牛奶');
+
+  const e = mk({});
+  const m = e.addMeal({ items: p.items });
+  assert.equal(m.totals.kcal, 155);      // 62/100g × 250g
+});
+
+test('份量写名字后面也认：蛋白粉30克', () => {
+  assert.equal(parseMeal('蛋白粉30克').items[0].grams, 30);
+  assert.equal(parseMeal('一杯蛋白粉 30克').items[0].grams, 30);
+  assert.equal(parseMeal('喝了50克蛋白粉').items[0].grams, 50);
+});

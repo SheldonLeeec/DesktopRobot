@@ -23,6 +23,25 @@ const SLOT_RULES = [
   { slot: 'snack', re: /(加餐|夜宵|宵夜|零食|下午茶)/ }
 ];
 
+/* 「蛋白粉」「鸡蛋饼」「土豆片」：词根后面还接着这个字，基本是另一种东西了。
+   不这么挡，「蛋白粉」会被当成蛋清，「草莓牛奶」会被拆成草莓 + 牛奶。 */
+const FORM_CHAR = /[粉浆露饮汁奶粉水茶酒膏丸片棒饼糕卷精干]/;
+
+/* 用户直接给热量：「这顿 50 大卡」「200kcal」「650 千焦」 */
+function parseKcal(input) {
+  const text = String(input == null ? '' : input);
+  const re = /(\d+(?:\.\d+)?)\s*(大卡|千卡|千焦|kcal|kj)/gi;
+  let kcal = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    const n = Number(m[1]);
+    const u = m[2].toLowerCase();
+    const v = u === '千焦' || u === 'kj' ? n / 4.184 : n;
+    if (v > 0 && v < 20000) kcal = v;   // 写了多处的取最后一个
+  }
+  return kcal > 0 ? Math.round(kcal) : 0;
+}
+
 function normalize(text) {
   return String(text == null ? '' : text)
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
@@ -76,6 +95,18 @@ function quantityBefore(text, pos) {
   return null;
 }
 
+/* 在 pos 往后找份量：「蛋白粉30克」「米饭200g」。
+   只认阿拉伯数字：中文数字后面常接别的东西（「鸡蛋 一碗米饭」），容易误伤。 */
+function quantityAfter(text, pos) {
+  const after = text.slice(pos, pos + 10);
+  const m = after.match(/^\s*(\d+(?:\.\d+)?)\s*(克|g|G|毫升|ml|ML|斤|两|个|份|片|块)/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  const grams = unit === '斤' ? n * 500 : unit === '两' ? n * 50 : unit === '克' || unit === 'g' || unit === '毫升' || unit === 'ml' ? n : NaN;
+  return { qty: n, unit: m[2], grams, hit: m[0] };
+}
+
 function gramsFor(food, q) {
   if (!q) return { grams: food.g || 100, assumed: true };
   if (Number.isFinite(q.grams)) return { grams: q.grams, assumed: false };
@@ -97,11 +128,11 @@ const CANDS = candidates();
 
 /**
  * @param {string} input 用户原话
- * @returns {{slot:string, items:Array, leftover:string, hit:boolean}}
+ * @returns {{slot:string, items:Array, leftover:string, hit:boolean, kcal:number}}
  */
 function parseMeal(input) {
   const text = normalize(input);
-  if (!text) return { slot: detectSlot(''), items: [], leftover: '', hit: false };
+  if (!text) return { slot: detectSlot(''), items: [], leftover: '', hit: false, kcal: 0 };
 
   const slot = detectSlot(text);
   const lower = text.toLowerCase();
@@ -124,8 +155,14 @@ function parseMeal(input) {
         const next = lower[end] || '';
         if (/[\u4e00-\u9fa5]/.test(prev) || /[\u4e00-\u9fa5]/.test(next)) continue;
       }
+      // 后面还接着「粉/片/饼/奶…」：这是更长的一个词，别拿词根冒充
+      if (FORM_CHAR.test(lower[end] || '')) continue;
       used.push([at, end]);
-      const q = quantityBefore(text, at);
+      /* 前后都找一下：「喝了50克蛋白粉」和「蛋白粉30克」都得认。
+         明确写了克数的优先于「一杯」这种量词。 */
+      const qb = quantityBefore(text, at);
+      const qa = quantityAfter(text, end);
+      const q = qb && Number.isFinite(qb.grams) ? qb : qa || qb;
       const { grams, assumed } = gramsFor(c.food, q);
       items.push({
         name: c.food.n,
@@ -142,8 +179,33 @@ function parseMeal(input) {
 
   // 按在原文里出现的顺序排，跟说话顺序一致
   items.sort((a, b) => a.at - b.at);
-  for (const it of items) delete it.at;
-  return { slot, items, leftover: '', hit: items.length > 0 };
+
+  /* 相邻两段拼起来还是个产品名（草莓+牛奶 / 蓝莓+酸奶），合成一条，
+     标 needsModel 让上层去问模型，不要拆成两种食物各算一遍。 */
+  const merged = [];
+  for (const it of items) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.at + String(prev.matched).length === it.at) {
+      const combo = text.slice(prev.at, it.at + String(it.matched).length);
+      if (combo.length >= 3 && FORM_CHAR.test(combo.slice(-1))) {
+        merged[merged.length - 1] = {
+          name: combo,
+          foodId: '',
+          grams: /[奶茶饮汁水汤粥酒]/.test(combo.slice(-1)) ? 250 : 200,
+          confidence: 0.4,
+          assumed: true,
+          matched: combo,
+          at: prev.at,
+          needsModel: true
+        };
+        continue;
+      }
+    }
+    merged.push(it);
+  }
+
+  for (const it of merged) delete it.at;
+  return { slot, items: merged, leftover: '', hit: merged.length > 0, kcal: parseKcal(input) };
 }
 
-module.exports = { parseMeal, detectSlot, quantityBefore, normalize, UNIT_G };
+module.exports = { parseMeal, parseKcal, detectSlot, quantityBefore, normalize, UNIT_G };

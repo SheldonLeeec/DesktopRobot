@@ -535,7 +535,11 @@
     const progress = pomo.progress();
     const today = pomo.stats('today');
     const rounds = cfg.rounds || 4;
-    const filled = progress.completed % rounds || (progress.next === 'long' ? rounds : 0);
+    /* 亮点 = 今天做完的番茄数在本组里的位置，满 rounds 个就归零重来。
+       原来用的是 progress.completed（累计计数，跨天不清零），
+       所以「今天 0 个」的时候也会亮好几个点。 */
+    const todayCount = Math.max(0, Number(today.count) || 0);
+    const filled = todayCount === 0 ? 0 : (todayCount % rounds || rounds);
 
     /* 圆环明细：按小任务拆今天的时间（物理 / 数学各算各的，颜色也分开） */
     const byTopic = today.byTopic || {};
@@ -604,9 +608,9 @@
 
       <div class="qc-pw-stats">
         <div class="qc-pw-stat">
-          <b>${today.count}<em>/ ${cfg.goal}</em></b>
+          <b>${today.count}<em>/ ${cfg.goal || 4}</em></b>
           <span>今日番茄</span>
-          <div class="qc-pw-dots" title="每 ${rounds} 轮长休息" aria-label="本组进度">${Array.from(
+          <div class="qc-pw-dots" title="本组 ${filled} / ${rounds} · 每 ${rounds} 个番茄后长休息" aria-label="本组进度">${Array.from(
             { length: rounds },
             (_, i) => `<i class="${i < filled ? 'on' : ''}"></i>`
           ).join('')}</div>
@@ -679,7 +683,7 @@
           ? '适合不想被打断的深活；番茄钟适合需要固定节律的活。'
           : '完成后提醒你，下一轮不会自行开始。'
       }</p>
-      <details class="focus-settings"><summary>节奏设置 · ${cfg.focus} / ${cfg.short} / ${cfg.long} 分钟</summary>
+      <details class="focus-settings"><summary>节奏设置 · ${cfg.focus || 25} / ${cfg.short || 5} / ${cfg.long || 15} 分钟</summary>
       <form data-role="rhythm"><div class="focus-grid">${[['focus','专注分钟'],['short','短休息'],['long','长休息'],['rounds','几轮长休息'],['goal','每日目标']].map(([k,label])=>`<label>${label}<input name="${k}" type="number" min="1" max="${k==='rounds'?12:k==='goal'?30:180}" value="${cfg[k]}" required></label>`).join('')}</div>
       <label class="focus-quiet"><input name="quietFocus" type="checkbox" ${cfg.quietFocus?'checked':''}>专注时暂停桌宠闲聊</label>
       <button type="submit" class="qc-pw-chip">保存节奏</button><span data-role="rhythm-status" role="status"></span></form></details>
@@ -766,7 +770,10 @@
       const to = (acc / st.total) * 100;
       return `${s.color} ${from.toFixed(2)}% ${to.toFixed(2)}%`;
     });
-    const bg = st.total ? `conic-gradient(${stops.join(',')})` : 'conic-gradient(#252a35 0 100%)';
+    /* 没数据时那圈灰饼也别写死深色：浅色配色下会像一块墨 */
+    const bg = st.total
+      ? `conic-gradient(${stops.join(',')})`
+      : 'conic-gradient(color-mix(in srgb, var(--qc-text, #dfe5f0) 12%, transparent) 0 100%)';
 
     const legend = segs.length
       ? `<ul class="qc-pw-legend">${segs
@@ -777,7 +784,7 @@
               `<span class="v">${s.minutes} 分 · ${Math.round((s.minutes / st.total) * 100)}%</span></li>`
           )
           .join('')}</ul>`
-      : `<ul class="qc-pw-legend"><li><span class="n" style="color:#6f7787">这个时间段还没有记录</span></li></ul>`;
+      : `<ul class="qc-pw-legend"><li><span class="n" style="color:var(--qc-sub, #6f7787)">这个时间段还没有记录</span></li></ul>`;
 
     const maxDay = Math.max(1, ...st.byDay.map((d) => d.minutes));
     const WD = ['日', '一', '二', '三', '四', '五', '六'];
@@ -785,7 +792,7 @@
       .map((d) => {
         const h = d.minutes ? Math.max(6, Math.round((d.minutes / maxDay) * 56)) : 3;
         return `<div class="qc-pw-bar" title="${d.minutes} 分钟">
-          <i style="height:${h}px;${d.minutes ? '' : 'background:rgba(255,255,255,.09)'}"></i>
+          <i style="height:${h}px;${d.minutes ? '' : 'background:color-mix(in srgb, var(--qc-text, #dfe5f0) 12%, transparent)'}"></i>
           <em>${WD[d.date.getDay()]}</em>
         </div>`;
       })
@@ -839,6 +846,10 @@
     const body = tab === 'focus' ? focusHTML() : tab === 'tasks' ? catsHTML() : statsHTML();
     win.dataset.mode = mode;
     win.dataset.running = st.running ? '1' : '0';
+    /* 云端来信这类「按真实尺寸画一层底」的皮肤，底图是 .qc-pw 的子节点。
+       整块重写 innerHTML 会把它一起清掉，面板就只剩半透明——
+       先把底图摘出来，写完再塞回去。 */
+    const art = win.querySelector(':scope > .qc-cloud-art');
     win.innerHTML = `
       <div class="qc-pw-hd">
         <b>番茄钟</b>
@@ -852,6 +863,7 @@
       </div>
       <div class="qc-pw-body">${body}</div>
     `;
+    if (art) win.prepend(art);
 
     const mins = Number(S.pomoCustom) || 25;
     win.dataset.mins = String(mins);

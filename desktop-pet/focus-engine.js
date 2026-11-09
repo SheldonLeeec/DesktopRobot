@@ -43,6 +43,33 @@ class FocusEngine {
     return r;
   }
 
+  /* 改一条提醒。
+     只动标题：保留原来的提醒状态，改了错别字不会把它重新叫一遍。
+     动了时间：清掉 fired / missed / dismissed / done，让它在新的时间重新响。
+     时间只允许改到将来；如果原时间已经过去、而用户没动时间，就保持原样。 */
+  updateReminder({id,title,dueAt}={}) {
+    const r=this.data.reminders.find(x=>x.id===id);
+    if(!r) throw Error('这条提醒已经不在了');
+    const t=String(title!=null?title:r.title).trim().slice(0,40);
+    if(!t) throw Error('请填写提醒内容');
+    let at=r.dueAt;
+    if(dueAt!=null) {
+      const next=Math.floor(Number(dueAt)/60000)*60000;
+      if(!Number.isFinite(next)) throw Error('请选择提醒时间');
+      if(next!==r.dueAt) {
+        if(next<=this.now()) throw Error('提醒时间已经过去了');
+        at=next;
+      }
+    }
+    r.title=t;
+    if(at!==r.dueAt) {
+      r.dueAt=at;
+      r.firedAt=null; r.missedAt=null; r.dismissedAt=null; r.doneAt=null;
+      this.data.reminders.sort((a,b)=>a.dueAt-b.dueAt);
+    }
+    return r;
+  }
+
   pruneReminders() {
     const rs=this.data.reminders;
     if(rs.length<=200) return;
@@ -222,6 +249,7 @@ class FocusEngine {
         break;
       }
       case 'reminderAdd': this.addReminder(arg);break;
+      case 'reminderUpdate': this.updateReminder(arg);break;
       case 'reminderDelete': d.reminders=d.reminders.filter(r=>r.id!==arg.id);break;
       case 'reminderDone': {const r=d.reminders.find(x=>x.id===arg.id);if(r)r.doneAt=this.now();break;}
       case 'reminderDismiss': {const r=d.reminders.find(x=>x.id===arg.id);if(r)r.dismissedAt=this.now();break;}

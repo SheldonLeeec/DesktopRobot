@@ -242,9 +242,15 @@ Key 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请�
 3. `node tools/pack-dist.js` → 生成 `dist/quizcopilot-pet-<版本>-win-x64.zip` 整包
 4. 把这两组产物复制进 `pet-release-site/`，重新生成 `releases.json`
    （`tag_name` 必须是 `pet-v<版本>`，`assets` 写三件套的相对文件名）和无扩展名的 `releases` 副本
-5. 重新发布 `pet-release-site/` 目录，**保持同一个分享链接**。
-   下载页会从索引自动读取最新版本，不用每次改 HTML
-6. 客户端按设置频率自动检查，或在「设置 → 启动与更新」点「立即检查」
+5. `cd desktop-pet && node tools/sync-site-history.js` —— 重建 `history.json`
+   （从 `CHANGELOG.md` 解析，所以日志格式不能变），同时把 `index.html` 里
+   写死的兜底版本号改成最新
+6. 重新发布 `pet-release-site/` 目录，**保持同一个分享链接**。
+   下载页会从索引自动读取最新版本和这一版的更新说明，不用每次改 HTML
+7. 客户端按设置频率自动检查，或在「设置 → 启动与更新」点「立即检查」
+
+> 完整的发版命令、校验脚本、记录规范和踩坑清单见 **[AGENTS.md](AGENTS.md)**。
+> 换人 / 换 AI 接手时先读那一页，能少走很多弯路。
 
 注意：
 

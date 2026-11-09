@@ -96,7 +96,7 @@
     addTopic:(name,catId)=>command('topicAdd',{name,catId}),renameTopic:(id,name)=>command('topicRename',{id,name}),delTopic:id=>command('topicDelete',{id}),
     addCat:name=>command('catAdd',{name}),renameCat:(id,name)=>command('catRename',{id,name}),delCat:id=>command('catDelete',{id}),
     setTask:id=>command('select',{id}),addTask:(title,catId,dueAt)=>command('add',{title,catId,dueAt}),delTask:id=>command('delete',{id}),completeTask:id=>command('complete',{id}),setTaskDue:(id,dueAt)=>command('taskDue',{id,dueAt}),
-    reminders:()=>data.reminders||[],addReminder:(title,dueAt)=>command('reminderAdd',{title,dueAt}),delReminder:id=>command('reminderDelete',{id}),doneReminder:id=>command('reminderDone',{id}),dismissReminder:id=>command('reminderDismiss',{id}),
+    reminders:()=>data.reminders||[],addReminder:(title,dueAt)=>command('reminderAdd',{title,dueAt}),updReminder:(id,title,dueAt)=>command('reminderUpdate',{id,title,dueAt}),delReminder:id=>command('reminderDelete',{id}),doneReminder:id=>command('reminderDone',{id}),dismissReminder:id=>command('reminderDismiss',{id}),
     settings:()=>data.settings,configure:settings=>command('settings',settings),progress:()=>({completed:data.completed,next:data.next}),sessions:()=>data.sessions,
     FOCUS_MIN:[15,25,45,60],BREAK_MIN:[5,10,15]};
   setInterval(paint,500);

@@ -294,6 +294,15 @@
   }
   .eitem .del:hover { background: rgba(248,113,113,.18); color: #ffd7d7; }
   .eitem .src { flex: 0 0 auto; font-size: 9.5px; color: #6d778c; }
+  /* 一条记录 + 它的来历（热量 / 构成 / 配料 / 校验提示） */
+  .ewrap { margin-bottom: 6px; }
+  .ewrap .eitem { margin-bottom: 0; }
+  .esub {
+    padding: 3px 9px 0 9px;
+    font-size: 10px; line-height: 1.55; color: #6d778c;
+    word-break: break-all;
+  }
+  .esub b { color: var(--sub); font-weight: 500; }
   .eacts { display: flex; gap: 7px; margin-top: 10px; }
   .eacts button {
     flex: 1 1 auto; height: 32px; border-radius: 9px; cursor: pointer;
@@ -379,7 +388,7 @@
 
     <!-- 详情 -->
     <div class="sheet" data-sheet hidden>
-      <div class="sheet-hd">
+      <div class="sheet-hd" data-drag>
         <b>营养详情</b>
         <button class="close" data-sheet-close>×</button>
       </div>
@@ -412,7 +421,7 @@
 
     <!-- 喝水 -->
     <div class="sheet" data-water-sheet hidden>
-      <div class="sheet-hd">
+      <div class="sheet-hd" data-drag>
         <b>喝了多少水</b>
         <button class="close" data-water-close>×</button>
       </div>
@@ -434,7 +443,7 @@
 
     <!-- 改这顿 -->
     <div class="sheet" data-edit hidden>
-      <div class="sheet-hd">
+      <div class="sheet-hd" data-drag>
         <b data-edit-title>改这顿</b>
         <button class="close" data-edit-close>×</button>
       </div>
@@ -449,6 +458,7 @@
     </div>
   </div>
 
+  <script src="./theme.js"></script>
   <script src="./diet.js"></script>
 </body>
 </html>

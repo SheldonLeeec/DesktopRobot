@@ -200,7 +200,7 @@
     $('log').hidden = !joined;
     $('composer').hidden = !joined;
     $('btnLeave').disabled = !joined;
-    for (const b of document.querySelectorAll('#tab-play .card, #emoji button')) b.disabled = !hasPeers;
+    for (const b of document.querySelectorAll('#tab-play .card, #emojiPop button')) b.disabled = !hasPeers;
     $('btnInvite').disabled = !joined;
     if (!joined) {
       /* 传输层 connect 失败会由主进程带在 status.conn 里，立刻说清楚，
@@ -218,6 +218,8 @@
     $('text').disabled = !hasPeers;
     $('btnSend').disabled = !hasPeers;
     $('btnPhoto').disabled = !hasPeers;
+    $('btnEmoji').disabled = !hasPeers;
+    if (!hasPeers) closeEmoji();
     $('text').placeholder = hasPeers ? '说点什么…（回车发送）' : '等朋友进来再说话';
     for (const b of document.querySelectorAll('#tab-play .card')) {
       b.disabled = !hasPeers;
@@ -632,9 +634,31 @@
     b.textContent = e;
     b.type = 'button';
     b.title = '发这个表情';
-    b.addEventListener('click', () => sendChat(e, true));
-    $('emoji').appendChild(b);
+    b.addEventListener('click', () => { closeEmoji(); sendChat(e, true); });
+    $('emojiPop').appendChild(b);
   }
+
+  /* 表情面板：点 😊 开关，点空白处或 Esc 收起 */
+  function openEmoji() {
+    $('emojiPop').hidden = false;
+    $('btnEmoji').setAttribute('aria-expanded', 'true');
+    $('btnEmoji').classList.add('on');
+  }
+  function closeEmoji() {
+    $('emojiPop').hidden = true;
+    $('btnEmoji').setAttribute('aria-expanded', 'false');
+    $('btnEmoji').classList.remove('on');
+  }
+  $('btnEmoji').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if ($('emojiPop').hidden) openEmoji(); else closeEmoji();
+  });
+  document.addEventListener('click', (e) => {
+    if ($('emojiPop').hidden) return;
+    if (e.target.closest('#emojiPop') || e.target.closest('#btnEmoji')) return;
+    closeEmoji();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeEmoji(); });
 
   async function sendChat(text, emoji) {
     const t = String(text == null ? $('text').value : text).trim();

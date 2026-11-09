@@ -9,6 +9,10 @@ const cfg = {
   chatLevel: 3,
   appLevel: 3,
   petScale: 1,
+  appearancePalette: 'cream',
+  appearanceSkin: 'cabin',
+  appearanceFont: 'system',
+  appearanceFontWeight: 400,
   autoFill: true,
   autoPage: false,
   pageLimit: 30,
@@ -33,8 +37,21 @@ const diet = {
   settings: { remindWater: true, remindFruit: true, remindVeg: true, remindProtein: true, remindLog: true, quietFrom: '22:30', quietTo: '07:30', fastPlan: 'off' }
 };
 
+window.__mockFocus = {
+  current: { kind: 'focus', total: 1500000, remaining: 900000, end: Date.now() + 900000, startedAt: Date.now() - 600000, paused: false },
+  settings: { quietFocus: false, focus: 25, break: 5, long: 15, rounds: 4, autoNext: true },
+  sessions: [], notice: null, next: 'focus'
+};
+
 window.petAPI = {
+  wardrobeReady: () => { window.__wdReadyAt = Date.now(); },
   getConfig: async () => Object.assign({}, cfg),
+  /* 番茄钟窗口要用到的几个最小桩，设置页测试不触发，但截图/UI 验收需要 */
+  /* 一份“正在专注”的假状态，足够把番茄窗画出来 */
+  onFocusState: (cb) => setTimeout(() => cb(window.__mockFocus), 30),
+  focusCommand: async () => window.__mockFocus,
+  closePomo: () => {},
+  resizePomo: () => {},
   bridgeStatus: async () => ({ connected: false, page: null }),
   dietCommand: async (action, arg) => {
     if (action === 'profile') {
@@ -44,7 +61,8 @@ window.petAPI = {
       Object.assign(diet.settings, arg || {});
       window.__dietSaved.push(['settings', Object.assign({}, arg)]);
     }
-    return { profile: diet.profile, settings: diet.settings, targets: { kcal: 1795, warnings: [] }, weights: [], trend: {} };
+    return { profile: diet.profile, settings: diet.settings, targets: { kcal: 1795, water: 1700, warnings: [] }, weights: [], trend: {},
+      summary: { date: '2026-11-09', meals: [], energy: { delta: 1795, intake: 0, target: 1795, pct: 0, status: 'under' }, nutrition: { water: 0, rows: {}, missing: [] } } };
   },
   saveConfig: async (next) => {
     window.__saved = next;

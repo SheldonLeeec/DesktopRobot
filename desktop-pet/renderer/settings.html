@@ -50,7 +50,8 @@
   }
   .tabs button {
     flex: 1 1 0; height: 30px; border: 0; border-radius: 7px;
-    background: transparent; color: #8d97a9; font: inherit; font-size: 12px; cursor: pointer;
+    background: transparent; color: #8d97a9; font: inherit; font-size: 11.5px; cursor: pointer;
+    white-space: nowrap; padding: 0 4px; letter-spacing: -.2px;
   }
   .tabs button.on { background: rgba(59,123,255,.20); color: #dbe7ff; font-weight: 600; }
   .tabs button:hover:not(.on) { background: rgba(255,255,255,.05); color: #c3cad6; }
@@ -102,6 +103,63 @@
   .sw.on { background: rgba(110,140,255,.45); border-color: rgba(150,175,255,.5); }
   .sw.on::after { left: 20px; background: #eaf1ff; }
   .sw:focus-visible { outline: 2px solid #9abaff; outline-offset: 2px; }
+  /* 外观工作台：大预览 + 10 个色盘 + 6 个完整皮肤。 */
+  /* 预览卡直接用真实材质做一圈 11px 的九宫格边框，所见即所得 */
+  .appearance-hero {
+    position: relative; min-height: 170px; overflow: hidden;
+    border: 12px solid transparent;
+    border-image-source: var(--qcf-src);
+    border-image-slice: var(--qcf-st) var(--qcf-sr) var(--qcf-sb) var(--qcf-sl);
+    border-image-width: 12px;
+    border-image-repeat: stretch;
+    border-radius: 0;
+    background-image: linear-gradient(145deg,var(--qc-bg-1),var(--qc-bg-2) 55%,var(--qc-bg-3));
+    background-clip: padding-box;
+    box-shadow: 0 10px 24px var(--qc-shadow);
+    padding: 14px;
+  }
+  .appearance-kicker { color:var(--qc-accent); font-size:10px; font-weight:700; letter-spacing:1.8px; }
+  .appearance-hero h2 { margin:8px 0 4px; color:var(--qc-text); font:700 20px/1.25 var(--qc-display-font); }
+  .appearance-hero p { margin:0; max-width:315px; color:var(--qc-sub); font-size:11px; line-height:1.65; }
+  .appearance-mini { display:flex; gap:7px; margin-top:14px; }
+  .appearance-mini i { display:block; width:44px; height:8px; border-radius:4px; background:var(--qc-accent); box-shadow:54px 0 0 var(--qc-accent-2),108px 0 0 var(--qc-soft); }
+  .appearance-group { display:flex; flex-direction:column; gap:10px; }
+  .appearance-group-title { display:flex; align-items:baseline; gap:8px; color:var(--qc-text); font-size:12px; font-weight:650; }
+  .appearance-group-title span { color:var(--qc-dim); font-size:10px; font-weight:400; }
+  .palette-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:7px; }
+  .palette-card { min-width:0; padding:7px 6px!important; border-radius:9px!important; text-align:left; }
+  .palette-card[aria-pressed="true"], .skin-card[aria-pressed="true"] { border-color:var(--qc-accent)!important; box-shadow:0 0 0 2px color-mix(in srgb,var(--qc-accent) 22%,transparent); }
+  .swatches { display:flex; height:19px; overflow:hidden; border-radius:6px; margin-bottom:5px; border:1px solid rgba(0,0,0,.08); }
+  .swatches i { flex:1; }
+  .palette-card b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--qc-text); font-size:9.5px; font-weight:600; }
+  .skin-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .skin-card { position:relative; min-height:84px; padding:10px 56px 9px 11px!important; text-align:left; border-radius:11px!important; overflow:hidden; }
+  .skin-card b { display:block; color:var(--qc-text); font:650 12px/1.3 var(--qc-display-font); }
+  .skin-card span { display:block; color:var(--qc-sub); font-size:9.5px; line-height:1.45; margin-top:4px; }
+  .skin-swatch { position:absolute; right:8px; top:10px; width:46px; height:40px;
+    border: 12px solid transparent; border-image-width:12px; border-image-repeat:stretch;
+    background:linear-gradient(160deg,var(--qc-bg-2),var(--qc-bg-3)) padding-box;
+    box-shadow:0 3px 8px var(--qc-shadow); }
+  /* 字体工作台：左边实时预览，右边选字体，底下调字重 */
+  .font-workbench { display:grid; grid-template-columns:minmax(0,1fr) 196px; gap:10px; align-items:stretch; }
+  .font-preview {
+    display:flex; flex-direction:column; gap:3px; min-width:0;
+    padding:10px 12px; border:1px solid var(--qc-line); border-radius:12px; background:var(--qc-soft);
+  }
+  .font-preview-label { font-size:8.5px; letter-spacing:1.6px; color:var(--qc-dim); }
+  .font-preview-cn { font-size:19px; line-height:1.4; color:var(--qc-text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .font-preview-en { font-size:11.5px; line-height:1.5; color:var(--qc-sub); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .font-preview-num { font-size:10.5px; color:var(--qc-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .font-weight-row { display:flex; gap:5px; margin-top:auto; padding-top:8px; }
+  .font-weight-row button { flex:1 1 0; min-width:0; padding:5px 0; border-radius:8px; font-size:10px; }
+  .font-weight-row button[aria-pressed="true"] { border-color:var(--qc-accent)!important; background:color-mix(in srgb,var(--qc-accent) 20%,transparent)!important; color:var(--qc-text)!important; }
+  .font-list { display:grid; grid-template-columns:1fr 1fr; gap:5px; align-content:start; max-height:188px; overflow-y:auto; padding-right:2px; }
+  .font-card { display:flex; align-items:center; justify-content:center; padding:9px 8px!important; border-radius:9px!important; text-align:left; min-width:0; overflow:hidden; }
+  .font-card b { display:block; font-size:13.5px; font-weight:500; line-height:1.25; color:var(--qc-text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .font-card span { display:block; font-size:8.5px; color:var(--qc-sub); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .font-card[aria-pressed="true"] { border-color:var(--qc-accent)!important; box-shadow:0 0 0 2px color-mix(in srgb,var(--qc-accent) 22%,transparent); }
+  .font-note { margin:0; font-size:10px; line-height:1.55; color:var(--qc-dim); }
+  .appearance-note { margin:0; padding:9px 11px; color:var(--qc-sub); font-size:10.5px; line-height:1.6; border:1px dashed var(--qc-line); border-radius:9px; background:var(--qc-soft); }
   .foot {
     flex: 0 0 auto; display: flex; gap: 8px; align-items: center;
     padding: 10px 14px; border-top: 1px solid rgba(255,255,255,.07);
@@ -127,14 +185,48 @@
     </div>
 
     <div class="tabs" role="tablist">
-      <button data-pane="basic" class="on" role="tab">AI 与桌宠</button>
+      <button data-pane="appearance" class="on" role="tab">外观</button>
+      <button data-pane="basic" role="tab">AI 与桌宠</button>
       <button data-pane="answer" role="tab">答题</button>
       <button data-pane="life" role="tab">生活助手</button>
       <button data-pane="startup" role="tab">启动与更新</button>
     </div>
 
     <div class="body">
-      <section data-pane-body="basic">
+      <section data-pane-body="appearance">
+        <p class="pane-hint">配色和特色皮肤可以自由组合。点一下就会在上方实时预览，保存后聊天、番茄钟、待办、饮食、衣橱和好友窗口一起换。</p>
+        <div class="appearance-hero" id="appearanceHero">
+          <div class="appearance-kicker">YOUR LITTLE WORLD</div>
+          <h2 id="appearanceTitle">木屋来信 · 奶油拿铁</h2>
+          <p id="appearanceDesc">像一扇会发光的木屋小窗，让工具栏也有生活过的痕迹。</p>
+          <div class="appearance-mini"><i></i></div>
+        </div>
+        <div class="appearance-group">
+          <div class="appearance-group-title">基础配色 <span>10 套 · 决定明暗与主色</span></div>
+          <div class="palette-grid" id="paletteGrid"></div>
+        </div>
+        <div class="appearance-group">
+          <div class="appearance-group-title">特色皮肤 <span>7 套 · 改变材质、边框与装饰</span></div>
+          <div class="skin-grid" id="skinGrid"></div>
+        </div>
+        <div class="appearance-group">
+          <div class="appearance-group-title">字体 <span id="fontCount">只列本机已安装</span></div>
+          <div class="font-workbench">
+            <div class="font-preview">
+              <div class="font-preview-label">PREVIEW</div>
+              <div class="font-preview-cn" id="fontPreviewCn">春风得意马蹄疾</div>
+              <div class="font-preview-en" id="fontPreviewEn">Aa Bb Cc · Handgloves</div>
+              <div class="font-preview-num" id="fontPreviewNum">0123456789 · ¥ 88.00</div>
+              <div class="font-weight-row" id="fontWeightRow"></div>
+            </div>
+            <div class="font-list" id="fontList"></div>
+          </div>
+          <p class="font-note" id="fontNote">只列出这台电脑真的装了的字体：没装的不会出现在这里，选了也不会掉字。</p>
+        </div>
+        <p class="appearance-note">小提示：奶油拿铁 + 木屋来信最温暖；月光蓝 + 星际漫游最清透；像素汽水 + 糖果街机最花哨。</p>
+      </section>
+
+      <section data-pane-body="basic" hidden>
         <p class="pane-hint">先填这里。填完就能聊天、换装、调大小；下面两页不用管也不影响。</p>
 
       <label>
@@ -461,6 +553,7 @@
     </div>
   </div>
 
+  <script src="./theme.js"></script>
   <script src="./settings.js"></script>
 </body>
 </html>

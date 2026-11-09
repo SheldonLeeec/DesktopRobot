@@ -45,6 +45,8 @@
   const SLOT = { breakfast: '早', lunch: '午', dinner: '晚', snack: '加' };
   const SLOT_CN = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐' };
   const ROW_ORDER = ['protein', 'fat', 'fiber', 'veg', 'fruit', 'dairy', 'water', 'ca', 'fe', 'zn', 'va', 'vc', 'k'];
+  /* 数字是哪来的：手填 > 标签 > 库里 > 模型估 > 缓存 > 没查到 */
+  const SRC = { db: '库里', label: '标签', llm: '模型估', cache: '用过', manual: '你说的', guess: '没查到' };
 
   let data = null;
   let editing = null;
@@ -112,17 +114,24 @@
       return;
     }
     el.meals.innerHTML = s.meals
-      .map(
-        (m) => `<li class="meal" data-meal="${esc(m.id)}">
+      .map((m) => {
+        /* 有估的、或者名字只是像库里的，数字前面加个约等号 */
+        const est = m.items.some((i) => i.fuzzy || i.source === 'llm' || i.source === 'cache' || i.source === 'guess');
+        const tail = [
+          `${m.items.length} 样`,
+          String(m.source || '').includes('photo') ? '照片' : '',
+          m.override ? `按你说的 ${m.override}` : ''
+        ].filter(Boolean).join(' · ');
+        return `<li class="meal" data-meal="${esc(m.id)}">
         <span class="slot">${SLOT[m.slot] || '·'}</span>
         <span class="mid">
           <div class="t">${esc(mealTitle(m))}</div>
-          <div class="s">${SLOT_CN[m.slot] || ''} · ${m.items.length} 样${String(m.source || '').includes('photo') ? ' · 照片' : ''}</div>
+          <div class="s">${SLOT_CN[m.slot] || ''} · ${tail}</div>
         </span>
-        <span class="k">${m.totals.kcal}</span>
+        <span class="k">${est ? '≈' : ''}${m.totals.kcal}</span>
         <button class="edit" data-edit-meal="${esc(m.id)}">改</button>
-      </li>`
-      )
+      </li>`;
+      })
       .join('');
   }
 
@@ -297,13 +306,28 @@
     el.editTitle.textContent = `改这顿 · ${SLOT_CN[m.slot] || ''}`;
     el.editList.innerHTML = m.items
       .map((it, i) => {
-        const tag = it.source === 'db' ? '库里' : it.source === 'llm' ? '估的' : '按名字';
-        return `<div class="eitem">
-          <span class="nm">${esc(it.name)}</span>
-          <input type="number" min="1" max="3000" step="10" value="${Math.round(it.grams)}" data-grams="${i}" />
-          <span class="u">g</span>
-          <span class="src">${tag}</span>
-          <button class="del" data-del-item="${i}" title="删掉">×</button>
+        const tag = it.fuzzy ? '库里≈' : SRC[it.source] || '按名字';
+        /* 把「这份数是怎么来的」摊开：热量、构成、配料、以及能量和宏量对不对得上 */
+        const sub = [`<b>${Math.round(it.kcal)} kcal</b>`];
+        if (Array.isArray(it.structure) && it.structure.length) {
+          sub.push(
+            it.structure
+              .map((s) => `${esc(s.part)}${s.count ? ' ' + esc(s.count) : ''}${s.grams ? ' ' + s.grams + 'g' : ''}`)
+              .join(' · ')
+          );
+        }
+        if (it.ingredients) sub.push('配料：' + esc(it.ingredients));
+        if (it.check) sub.push(`能量和宏量差 ${it.check > 0 ? '+' : ''}${it.check}%，按标注值记`);
+        const subHtml = `<div class="esub">${sub.join('<br>')}</div>`;
+        return `<div class="ewrap">
+          <div class="eitem">
+            <span class="nm">${esc(it.name)}</span>
+            <input type="number" min="1" max="3000" step="10" value="${Math.round(it.grams)}" data-grams="${i}" />
+            <span class="u">g</span>
+            <span class="src">${tag}</span>
+            <button class="del" data-del-item="${i}" title="删掉">×</button>
+          </div>
+          ${subHtml}
         </div>`;
       })
       .join('');
@@ -563,11 +587,14 @@
     }
   });
 
-  const hd = $('[data-drag]');
-  hd.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || e.target.closest('button')) return;
-    api.dragDietStart();
-  });
+  /* 所有带 data-drag 的标题栏都能拖：主标题栏，以及详情 / 记一顿 / 喝水三个弹层的标题栏。
+     弹层是 inset:0 盖满整窗的，不把它们的标题栏也接上，点开详情后就拖不动窗口了。 */
+  for (const hd of document.querySelectorAll('[data-drag]')) {
+    hd.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      api.dragDietStart();
+    });
+  }
   window.addEventListener('mouseup', () => api.dragDietEnd());
 
   if (api.onDietState) api.onDietState((next) => {

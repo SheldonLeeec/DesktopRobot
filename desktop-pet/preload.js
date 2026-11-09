@@ -103,7 +103,12 @@ contextBridge.exposeInMainWorld('petAPI', {
   focusWindow: () => ipcRenderer.send('pet:focus'),
   getConfig: () => ipcRenderer.invoke('settings:get'),
   saveConfig: (cfg) => ipcRenderer.invoke('settings:save', cfg),
+  getAppearance: () => ipcRenderer.invoke('appearance:get'),
+  onAppearance: (cb) => ipcRenderer.on('appearance:changed', (_e, a) => cb(a)),
   closeSettings: () => ipcRenderer.send('settings:close'),
+  dragWardrobeStart: () => ipcRenderer.send('wardrobe:dragStart'),
+  dragWardrobeEnd: () => ipcRenderer.send('wardrobe:dragEnd'),
+  wardrobeReady: () => ipcRenderer.send('wardrobe:ready'),
   dragSettingsStart: () => ipcRenderer.send('settings:dragStart'),
   dragSettingsEnd: () => ipcRenderer.send('settings:dragEnd'),
   resizeSettings: (h) => ipcRenderer.send('settings:resize', h)

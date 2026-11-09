@@ -19,7 +19,7 @@ const { Bridge, DEFAULT_PORT: BRIDGE_PORT } = require('./bridge');
 const { petBox } = require('./wardrobe-bounds');
 const { DietEngine } = require('./diet-engine');
 const { parseMeal } = require('./diet-parse');
-const { analyzePhoto } = require('./diet-vision');
+const { analyzePhoto, normalizeItems } = require('./diet-vision');
 const { createStage } = require('./stage');
 const { PeerHub } = require('./peer-hub');
 const { PrankRunner } = require('./peer-prank');
@@ -677,6 +677,10 @@ const DEFAULT_CONFIG = {
   chatLevel: 3,   // 闲聊：0 安静 / 1 少 / 2 正常 / 3 多
   appLevel: 3,    // 切换软件：0 不说 / 1 少 / 2 正常 / 3 多
   petScale: 1,    // 桌宠大小：0.7 小 / 0.8 / 0.9 / 1 标准
+  appearancePalette: 'cream', // 窗口配色：设置页里可实时预览
+  appearanceSkin: 'cabin',    // 窗口皮肤：材质、边框与角标装饰
+  appearanceFont: 'system',   // 窗口字体：只列本机真实安装的字体
+  appearanceFontWeight: 400,  // 字重：300 细 / 400 常规 / 500 中粗 / 600 加粗
   // 答题：这些会同步给浏览器扩展，扩展照着做
   autoFill: true,            // 答完直接写进页面
   autoPage: false,           // 自动翻页（连续做题）
@@ -800,6 +804,29 @@ function configSenderOk(e) {
     !!(win && !win.isDestroyed() && e.sender === win.webContents);
 }
 
+const APPEARANCE_PALETTES = new Set(['cream', 'apricot', 'moss', 'mint', 'moon', 'grape', 'cherry', 'amber', 'pixel', 'noir']);
+const APPEARANCE_SKINS = new Set(['cabin', 'cosmos', 'garden', 'arcade', 'scroll', 'ocean', 'cloud', 'box']);
+const APPEARANCE_FONTS = new Set(['system', 'yahei', 'dengxian', 'kaiti', 'xingkai', 'liti', 'xinwei', 'shuti', 'youyuan', 'hupo']);
+const APPEARANCE_WEIGHTS = new Set([300, 400, 500, 600]);
+function appearanceSnapshot(cfg) {
+  const c = cfg || loadConfig();
+  return {
+    palette: APPEARANCE_PALETTES.has(c.appearancePalette) ? c.appearancePalette : DEFAULT_CONFIG.appearancePalette,
+    skin: APPEARANCE_SKINS.has(c.appearanceSkin) ? c.appearanceSkin : DEFAULT_CONFIG.appearanceSkin,
+    font: APPEARANCE_FONTS.has(c.appearanceFont) ? c.appearanceFont : DEFAULT_CONFIG.appearanceFont,
+    fontWeight: APPEARANCE_WEIGHTS.has(Number(c.appearanceFontWeight)) ? Number(c.appearanceFontWeight) : DEFAULT_CONFIG.appearanceFontWeight
+  };
+}
+function broadcastAppearance(cfg) {
+  const data = appearanceSnapshot(cfg);
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w || w.isDestroyed()) continue;
+    try { w.webContents.send('appearance:changed', data); } catch (e) {}
+  }
+}
+/* 外观里没有密钥等敏感字段，所有本地渲染窗都可以读取。 */
+ipcMain.handle('appearance:get', () => appearanceSnapshot(loadConfig()));
+
 ipcMain.handle('settings:get', async (e) => {
   if (!configSenderOk(e)) return {};
   return Object.assign({}, loadConfig(), {
@@ -826,6 +853,10 @@ ipcMain.handle('settings:save', async (e, cfg) => {
      渲染层没提交的字段保持原值，新增字段也不会被一次保存冲掉。 */
   const next = Object.assign({}, DEFAULT_CONFIG, prev, cfg || {}, peerCheck.value);
   next.petScale = Math.max(0.7, Math.min(1, Number(next.petScale) || 1));
+  next.appearancePalette = APPEARANCE_PALETTES.has(String(next.appearancePalette)) ? String(next.appearancePalette) : appearanceSnapshot(prev).palette;
+  next.appearanceSkin = APPEARANCE_SKINS.has(String(next.appearanceSkin)) ? String(next.appearanceSkin) : appearanceSnapshot(prev).skin;
+  next.appearanceFont = APPEARANCE_FONTS.has(String(next.appearanceFont)) ? String(next.appearanceFont) : appearanceSnapshot(prev).font;
+  next.appearanceFontWeight = APPEARANCE_WEIGHTS.has(Number(next.appearanceFontWeight)) ? Number(next.appearanceFontWeight) : appearanceSnapshot(prev).fontWeight;
 
   /* 开机自启归主设置管：系统登录项写不进去就把配置回填成实际值，
      返回给设置页，让它别显示一个假的「已开启」。 */
@@ -854,6 +885,7 @@ ipcMain.handle('settings:save', async (e, cfg) => {
     registerAnswerHotkey(String(prev.answerHotkey || ''));
     return { ok: false, hotkey: hotkey };
   }
+  broadcastAppearance(next);
 
   /* 自动更新的方式和频率也在这一页：改完立刻按新值重排，
      否则要等旧定时器到点（最长 24 小时）才生效。 */
@@ -1418,6 +1450,7 @@ function overlayMainSnapshot() {
     o.focused = overlay.isFocused() ? 1 : 0;
     o.ign = overlay._qcIgnore ? 1 : 0;
     o.loading = overlay.webContents.isLoading() ? 1 : 0;
+    o.hwnd = overlayHwnd(overlay);
   } catch (e) { o.err = String((e && e.message) || e).slice(0, 80); }
   try {
     const p = screen.getCursorScreenPoint();
@@ -1434,19 +1467,52 @@ function overlayMainSnapshot() {
 
 /* 这个屏幕点上，系统认为最顶层是哪个窗口。只抓 1-3 只宠物，
    一次 PowerShell 大约几百毫秒，只在手动抓取时用。 */
-function osTopAt(dipX, dipY) {
+function overlayHwnd(win) {
+  try {
+    const b = win.getNativeWindowHandle();
+    return b.length === 8 ? b.readBigUInt64LE(0).toString() : b.readUInt32LE(0).toString();
+  } catch (e) { return ''; }
+}
+
+function osTopAt(dipX, dipY, hwnd) {
   return new Promise((resolve) => {
     try {
-      execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         path.join(__dirname, 'tools', 'win-top.ps1'),
-        '-X', String(Math.round(dipX)), '-Y', String(Math.round(dipY))],
-      { windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024 }, (err, stdout) => {
-        if (err) return resolve('err:' + String(err.message || err).slice(0, 80));
-        const line = String(stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
-        try { resolve(JSON.parse(line)); } catch (e) { resolve(line.slice(0, 160)); }
-      });
+        '-X', String(Math.round(dipX)), '-Y', String(Math.round(dipY))];
+      if (hwnd) args.push('-Hwnd', String(hwnd));
+      execFile('powershell', args,
+        { windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024 }, (err, stdout) => {
+          if (err) return resolve('err:' + String(err.message || err).slice(0, 80));
+          const line = String(stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+          try { resolve(JSON.parse(line)); } catch (e) { resolve(line.slice(0, 160)); }
+        });
     } catch (e) { resolve('throw:' + String((e && e.message) || e).slice(0, 80)); }
   });
+}
+
+/* WindowFromPoint 会跳过 WS_EX_TRANSPARENT 的窗口。抓取时如果覆盖层正处在
+   「穿透」状态，探针只会返回它下面的窗口，等于什么都没测到。
+   所以在探测前临时取消穿透，测完原样恢复——这样才能区分
+   「覆盖层不在最上层」和「覆盖层在最上层只是当时不接管鼠标」。 */
+async function probeTopAt(overlay, dipX, dipY) {
+  const hwnd = overlay && !overlay.isDestroyed() ? overlayHwnd(overlay) : '';
+  let prev = null;
+  if (overlay && !overlay.isDestroyed()) {
+    prev = overlay._qcIgnore;
+    if (prev !== false) {
+      try { overlay.setIgnoreMouseEvents(false); } catch (e) {}
+    }
+    overlay._qcIgnore = false;
+  }
+  await new Promise((r) => setTimeout(r, 80));
+  const out = await osTopAt(dipX, dipY, hwnd);
+  if (overlay && !overlay.isDestroyed() && prev !== false) {
+    try { overlay.setIgnoreMouseEvents(!!prev, { forward: true }); } catch (e) {}
+    /* 缓存清空，让下一轮 120ms 的轮询重新按真实状态下发 */
+    overlay._qcIgnore = null;
+  }
+  return out;
 }
 
 async function dumpOverlayState(tag, withTop) {
@@ -1466,13 +1532,36 @@ async function dumpOverlayState(tag, withTop) {
       } catch (e) { r = { err: String((e && e.message) || e).slice(0, 120) }; }
       snap.renderer = r;
     }
-    if (withTop && snap.main && snap.main.rects && snap.main.rects.length) {
+    if (withTop && snap.main) {
       const b = snap.main.bounds || [0, 0, 0, 0];
       const tops = [];
-      for (const r of snap.main.rects.slice(0, 3)) {
-        tops.push(await osTopAt(b[0] + r[0] + r[2] / 2, b[1] + r[1] + r[3] / 2));
+      if (snap.main.rects && snap.main.rects.length) {
+        for (const r of snap.main.rects.slice(0, 3)) {
+          tops.push(await probeTopAt(overlay, b[0] + r[0] + r[2] / 2, b[1] + r[1] + r[3] / 2));
+        }
+      } else {
+        /* 没有访客也要能看层级：用窗口中心点探一次 */
+        tops.push(await probeTopAt(overlay, b[0] + b[2] / 2, b[1] + b[3] / 2));
       }
       snap.top = tops;
+      /* 原生 TOPMOST 掉了就当场补回来，并记录补之前/之后的真实值：
+         这条能直接证明「Electron 以为还置顶、系统其实已经没置顶」。 */
+      const w0 = tops[0] && tops[0].win;
+      if (w0 && w0.topmost === false && overlay && !overlay.isDestroyed()) {
+        try {
+          overlay.moveTop();
+          overlay.setAlwaysOnTop(false);
+          overlay.setAlwaysOnTop(true);
+        } catch (e) {}
+        const r0 = snap.main.rects && snap.main.rects[0];
+        const px = r0 ? b[0] + r0[0] + r0[2] / 2 : b[0] + b[2] / 2;
+        const py = r0 ? b[1] + r0[1] + r0[3] / 2 : b[1] + b[3] / 2;
+        const again = await probeTopAt(overlay, px, py);
+        const after = again && again.win ? again.win.topmost : null;
+        peerTrace('[overlay] topmost-repair before=false after=' + after +
+          ' hit=' + String((again && again.proc) || '?'));
+        snap.repair = { topmost: after };
+      }
     }
     peerTrace('[state] ' + tag + ' ' + JSON.stringify(snap));
     if (lastDump) {
@@ -2059,19 +2148,36 @@ function closeSettings() {
 }
 
 /* ---------------- 独立衣橱 ---------------- */
+let wardrobeShowTimer = null;
+/* 等渲染层说「样式和内容都摆好了」再显示，避免先看到一版没样式的界面再跳成正式版 */
+function revealWardrobe() {
+  if (wardrobeShowTimer) { clearTimeout(wardrobeShowTimer); wardrobeShowTimer = null; }
+  if (wardrobeWin && !wardrobeWin.isDestroyed() && !wardrobeWin.isVisible()) {
+    wardrobeWin.show();
+    wardrobeWin.focus();
+  }
+}
 function openWardrobe() {
   if (wardrobeWin && !wardrobeWin.isDestroyed()) { wardrobeWin.show(); wardrobeWin.focus(); return; }
   const a = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const width = Math.min(760, a.width - 24), height = Math.min(620, a.height - 24);
+  /* 800×660：云端来信的云冠要占掉顶上一圈（约 60~80px），
+     760×620 的时候右侧推荐格子只剩一行半，看着像被挤扁了。 */
+  const width = Math.min(800, a.width - 24), height = Math.min(660, a.height - 24);
   wardrobeWin = new BrowserWindow({width,height,x:Math.round(a.x+(a.width-width)/2),y:Math.round(a.y+(a.height-height)/2),
     frame:false,transparent:true,backgroundColor:'#00000000',hasShadow:false,resizable:true,minWidth:480,minHeight:420,
     alwaysOnTop:true,show:false,webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false}});
   wardrobeWin.loadFile(path.join(__dirname,'renderer','wardrobe.html'));
-  wardrobeWin.once('ready-to-show',()=>wardrobeWin.show());
-  wardrobeWin.on('closed',()=>{wardrobeWin=null;});
+  /* 2.5 秒兜底：渲染层万一报错，也不能让窗口一直不出现 */
+  wardrobeShowTimer = setTimeout(revealWardrobe, 2500);
+  wardrobeWin.on('closed',()=>{ if(wardrobeShowTimer){clearTimeout(wardrobeShowTimer);wardrobeShowTimer=null;} wardrobeWin=null;});
 }
 ipcMain.on('wardrobe:open',openWardrobe);
+ipcMain.on('wardrobe:ready',(e)=>{if(wardrobeWin && e.sender===wardrobeWin.webContents)revealWardrobe();});
 ipcMain.on('wardrobe:close',e=>{if(wardrobeWin && e.sender===wardrobeWin.webContents)wardrobeWin.close();});
+/* 衣橱是 shadow DOM，CSS 的 -webkit-app-region: drag 在影子树里不生效，
+   跟随其它窗口一样走主进程跟随式拖动。 */
+ipcMain.on('wardrobe:dragStart',()=>startFollow(wardrobeWin));
+ipcMain.on('wardrobe:dragEnd',()=>stopFollow());
 ipcMain.on('wardrobe:perform',(e,id)=>{if(wardrobeWin && e.sender===wardrobeWin.webContents && win && typeof id==='string' && id.length<30)win.webContents.send('pet:cmd',{type:'perform',id});});
 ipcMain.on('wardrobe:changed',(e,data)=>{if(wardrobeWin && e.sender===wardrobeWin.webContents && win)win.webContents.send('wardrobe:changed',data);});
 
@@ -2273,19 +2379,27 @@ function closeDiet() {
   dietWin = null;
 }
 
-/* 模型只负责「这是什么、多少克」，热量一律回本地库算 */
-const DIET_SYS = `你是饮食记录解析器。用户会用一句话说吃了什么，你只输出 JSON，不要解释、不要算热量。
+/* 模型只负责「这是什么、多少克、标签写了什么」，热量一律回本地算 */
+const DIET_SYS = `你是饮食记录解析器。用户会用一句话说吃了什么，你只输出 JSON，不要解释。
 
 格式：
-{"slot":"breakfast|lunch|dinner|snack","items":[{"name":"食物名","grams":0}]}
+{"slot":"breakfast|lunch|dinner|snack","kcalGiven":0,"items":[{
+  "name":"食物名","grams":0,"basis":"label|estimate",
+  "structure":[{"part":"米饭","count":"一碗","grams":200}],
+  "per100":{"kcal":0,"protein":0,"fat":0,"carb":0,"fiber":0},
+  "ingredients":"配料表原文","confidence":0,"uncertain":["说不准的地方"]
+}]}
 
 规则：
 1. name 用中文常用名（米饭、番茄炒蛋、鸡腿），不用品牌名；主食和菜分开列
 2. grams 按中国常见份量估：一碗米饭 200g、一碗面 450g、一盘炒菜 250g、一个鸡蛋 50g、
    一杯牛奶 250g、一个苹果 200g、一根香蕉 120g、一杯奶茶 500g
 3. 用户说了份量（半碗、两个、小份）就按他说的换算
-4. 认不出是什么就不要编，宁可不列
-5. 不输出热量、蛋白质等任何营养数值`;
+4. 复合名整串保留：「草莓牛奶」不是草莓 + 牛奶，「蛋白粉」不是蛋白，「牛肉三明治」不是牛肉 + 三明治
+5. 用户没说份量、又不是家常菜时，给 per100（每 100g 的能量、蛋白、脂肪、碳水），
+   basis 写 "estimate"；不要输出整餐总热量
+6. 用户直接说了整餐热量（「这顿 200 大卡」）时，填 kcalGiven，不要改 grams
+7. 认不出是什么就写进 uncertain，confidence 给 0.3，宁可不列也不要编`;
 
 function parseJsonLoose(text) {
   let s = String(text || '').trim();
@@ -2324,13 +2438,12 @@ async function askDietModel(text, fallbackSlot) {
     ? json.choices[0].message.content
     : '';
   const obj = parseJsonLoose(content);
-  const items = (Array.isArray(obj.items) ? obj.items : [])
-    .map((it) => ({
-      name: String((it && it.name) || '').trim().slice(0, 24),
-      grams: Math.max(1, Math.min(3000, Math.round(Number(it && it.grams) || 0)))
-    }))
-    .filter((it) => it.name && it.grams > 0);
-  return { slot: ['breakfast', 'lunch', 'dinner', 'snack'].includes(obj.slot) ? obj.slot : fallbackSlot, items };
+  const given = Math.round(Number(obj.kcalGiven) || 0);
+  return {
+    slot: ['breakfast', 'lunch', 'dinner', 'snack'].includes(obj.slot) ? obj.slot : fallbackSlot,
+    items: normalizeItems(obj.items),
+    kcalGiven: given > 0 && given < 20000 ? given : 0
+  };
 }
 
 ipcMain.handle('diet:command', (e, action, arg) => {
@@ -2354,11 +2467,14 @@ ipcMain.handle('diet:analyze', async (e, payload) => {
     : '';
   if (!text && !image) return { ok: false, error: '说一句或粘张照片' };
 
-  const local = text ? parseMeal(text) : { slot: '', items: [], hit: false };
-  const solid = local.items.filter((i) => !i.assumed);
+  const local = text ? parseMeal(text) : { slot: '', items: [], hit: false, kcal: 0 };
+  /* needsModel：本地只拼出个大概（比如「草莓牛奶」），得让模型整体看一眼 */
+  const needsModel = local.items.some((i) => i.needsModel);
+  const solid = local.items.filter((i) => !i.assumed && !i.needsModel);
   let items = local.items;
   let slot = local.slot;
   let source = 'text';
+  let kcalGiven = local.kcal || 0;
 
   // 1) 有图：先让视觉模型认，认出多少算多少
   if (image) {
@@ -2367,21 +2483,23 @@ ipcMain.handle('diet:analyze', async (e, payload) => {
       items = v.items;
       slot = v.slot || local.slot || 'lunch';
       source = text ? 'photo+text' : 'photo';
+      if (v.kcalGiven) kcalGiven = v.kcalGiven;
     } catch (err) {
       // 图没认出来但有文字：退回文字那条路，不让用户白等
-      if (!local.hit) return { ok: false, error: String((err && err.message) || err).slice(0, 120) };
+      if (!local.items.length) return { ok: false, error: String((err && err.message) || err).slice(0, 120) };
     }
   }
 
   // 2) 没图（或图失败但文字在）：本地能拼出「带份量」的结果就直接用，否则问文本模型
-  if (!items.length || (source === 'text' && (!local.hit || !solid.length) && dietEngine.data.settings.useModel)) {
+  if (!items.length || (source === 'text' && (needsModel || !local.hit || !solid.length) && dietEngine.data.settings.useModel)) {
     if (dietEngine.data.settings.useModel) {
       try {
         const ai = await askDietModel(text, local.slot || slot || 'lunch');
         if (ai.items.length) {
           items = ai.items;
-          slot = ai.slot;
+          slot = ai.slot || slot;
           source = 'text+model';
+          if (ai.kcalGiven) kcalGiven = ai.kcalGiven;
         }
       } catch (err) {
         if (!items.length) {
@@ -2396,17 +2514,18 @@ ipcMain.handle('diet:analyze', async (e, payload) => {
   }
 
   try {
-    const meal = dietEngine.addMeal({ slot: slot || 'lunch', items, source, hint: text });
+    const meal = dietEngine.addMeal({ slot: slot || 'lunch', items, source, hint: text, kcalOverride: kcalGiven });
     saveDiet();
     broadcastDiet();
     const s = dietEngine.summary();
     const names = meal.items.map((i) => i.name).join('、');
     const left = s.energy.delta;
     const tail = left >= 0 ? `今天还剩 ${left}` : `今天超了 ${-left}`;
+    const typed = meal.override ? `（按你说的 ${meal.override} 大卡记的）` : '';
     return {
       ok: true,
       mealId: meal.id,
-      reply: `记下了：${names}，约 ${meal.totals.kcal} kcal。${tail}`
+      reply: `记下了：${names}，约 ${meal.totals.kcal} kcal${typed}。${tail}`
     };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err).slice(0, 120) };

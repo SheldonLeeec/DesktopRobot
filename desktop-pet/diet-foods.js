@@ -62,6 +62,7 @@ const FOODS = [
   { id: 'porkRib', n: '排骨', a: '猪排骨', k: 278, p: 16.7, f: 23.1, c: 0.7, fi: 0, ca: 14, fe: 1.4, zn: 2.2, va: 12, vc: 0, ka: 230, u: '份', g: 150, grp: '肉' },
   { id: 'porkTrotter', n: '猪蹄', a: '猪手', k: 260, p: 22.6, f: 18.8, c: 0, fi: 0, ca: 33, fe: 1.1, zn: 1.2, va: 3, vc: 0, ka: 54, u: '个', g: 200, grp: '肉' },
   { id: 'beefLean', n: '牛肉', a: '瘦牛肉,牛里脊', k: 106, p: 20.2, f: 2.3, c: 1.2, fi: 0, ca: 9, fe: 2.8, zn: 3.7, va: 7, vc: 0, ka: 284, u: '份', g: 100, grp: '肉' },
+  { id: 'braisedBeef', n: '酱牛肉', a: '卤牛肉,牛腱子', k: 220, p: 31, f: 8.5, c: 3, fi: 0, ca: 20, fe: 3.2, zn: 5, va: 0, vc: 0, ka: 280, u: '份', g: 100, grp: '肉' },
   { id: 'steak', n: '牛排', a: '', k: 190, p: 21, f: 11, c: 0, fi: 0, ca: 15, fe: 2.5, zn: 3.5, va: 8, vc: 0, ka: 300, u: '份', g: 150, grp: '肉' },
   { id: 'lamb', n: '羊肉', a: '羊腿肉', k: 203, p: 19, f: 14.1, c: 0, fi: 0, ca: 6, fe: 2.3, zn: 3.2, va: 22, vc: 0, ka: 232, u: '份', g: 100, grp: '肉' },
   { id: 'grassCarp', n: '草鱼', a: '鱼', k: 113, p: 16.6, f: 5.2, c: 0, fi: 0, ca: 38, fe: 0.8, zn: 0.87, va: 11, vc: 0, ka: 312, u: '份', g: 100, grp: '肉' },
@@ -86,11 +87,15 @@ const FOODS = [
   { id: 'egg', n: '鸡蛋', a: '水煮蛋,煮鸡蛋,蛋', k: 144, p: 13.3, f: 8.8, c: 2.8, fi: 0, ca: 56, fe: 2, zn: 1.1, va: 234, vc: 0, ka: 154, u: '个', g: 50, grp: '蛋' },
   { id: 'friedEgg', n: '煎蛋', a: '荷包蛋', k: 200, p: 13, f: 15, c: 1, fi: 0, ca: 50, fe: 2, zn: 1.1, va: 200, vc: 0, ka: 140, u: '个', g: 55, grp: '蛋' },
   { id: 'braisedEgg', n: '卤蛋', a: '茶叶蛋', k: 160, p: 13, f: 10, c: 3, fi: 0, ca: 50, fe: 2, zn: 1.1, va: 200, vc: 0, ka: 200, u: '个', g: 50, grp: '蛋' },
-  { id: 'eggWhite', n: '蛋清', a: '蛋白', k: 60, p: 11.6, f: 0.1, c: 3.1, fi: 0, ca: 9, fe: 1.6, zn: 0.02, va: 0, vc: 0, ka: 132, u: '个', g: 30, grp: '蛋' },
+  { id: 'eggWhite', n: '蛋清', a: '蛋白液,鸡蛋白', k: 60, p: 11.6, f: 0.1, c: 3.1, fi: 0, ca: 9, fe: 1.6, zn: 0.02, va: 0, vc: 0, ka: 132, u: '个', g: 30, grp: '蛋' },
+  /* 蛋白粉单独一条：以前「蛋白」是蛋清的别名，50g 蛋白粉会被算成 30 kcal，
+     真实值差了 6 倍。名字必须整串匹配，不能用「蛋白」去碰。 */
+  { id: 'whey', n: '蛋白粉', a: '乳清蛋白粉,增肌粉,乳清蛋白', k: 380, p: 78, f: 4, c: 8, fi: 0, ca: 450, fe: 2, zn: 3, va: 0, vc: 0, ka: 600, u: '勺', g: 30, grp: '补剂' },
   { id: 'quailEgg', n: '鹌鹑蛋', a: '', k: 160, p: 12.8, f: 11.1, c: 2.1, fi: 0, ca: 47, fe: 3.2, zn: 1.6, va: 337, vc: 0, ka: 138, u: '个', g: 10, grp: '蛋' },
 
   // ---------- 奶豆 ----------
   { id: 'milk', n: '牛奶', a: '纯牛奶,鲜奶', k: 54, p: 3, f: 3.2, c: 3.4, fi: 0, ca: 104, fe: 0.3, zn: 0.42, va: 24, vc: 1, ka: 109, u: '杯', g: 250, grp: '奶' },
+  { id: 'strawberryMilk', n: '草莓牛奶', a: '草莓奶,草莓味牛奶', k: 62, p: 2.6, f: 2.2, c: 8.5, fi: 0, ca: 90, fe: 0.2, zn: 0.3, va: 20, vc: 2, ka: 130, u: '杯', g: 250, grp: '奶' },
   { id: 'yogurt', n: '无糖酸奶', a: '酸奶,原味酸奶', k: 72, p: 2.5, f: 2.7, c: 9.3, fi: 0, ca: 118, fe: 0.4, zn: 0.53, va: 26, vc: 1, ka: 150, u: '杯', g: 150, grp: '奶' },
   { id: 'yogurtSweet', n: '含糖酸奶', a: '风味酸奶,果味酸奶', k: 96, p: 2.8, f: 2.7, c: 15, fi: 0, ca: 110, fe: 0.4, zn: 0.5, va: 20, vc: 1, ka: 150, u: '杯', g: 150, grp: '奶' },
   { id: 'cheese', n: '奶酪', a: '芝士', k: 328, p: 25.7, f: 23.5, c: 3.5, fi: 0, ca: 799, fe: 2.4, zn: 6.97, va: 152, vc: 0, ka: 75, u: '片', g: 20, grp: '奶' },
@@ -284,6 +289,23 @@ const INDEX = makeIndex();
  * 找一个食物。命中返回 {food, score}，score 0~1。
  * 先精确（含别名），再「包含关系」，最后退回最长公共子串比例。
  */
+
+/* 词根后面再接这些字，基本就是另一种产品了：
+   「蛋白」+「粉」= 蛋白粉，不是蛋清；「鸡蛋」+「饼」= 鸡蛋饼，不是鸡蛋。 */
+const FORM_TAIL = /[粉浆露饮汁奶粉水茶酒膏丸片棒饼糕卷酱精干]$/;
+
+/* key 能不能出现在更长的 k 里。两种必须断开：
+   ① 词根 + 产品形态（蛋白粉 / 鸡蛋饼 / 土豆片）
+   ② 两段各自都是食物名，是复合词（草莓牛奶 / 鸡胸肉沙拉 / 牛肉汉堡） */
+function embedOk(k, key) {
+  if (k === key) return true;
+  const extra = k.replace(key, '');
+  if (!extra) return true;
+  if (FORM_TAIL.test(k) && !FORM_TAIL.test(key) && extra.length <= 2) return false;
+  if (extra.length >= 2 && INDEX.has(extra)) return false;
+  return true;
+}
+
 function lookup(name) {
   const keys = variants(name);
   for (const k of keys) {
@@ -291,19 +313,21 @@ function lookup(name) {
     if (hit) return { food: hit, score: 1 };
   }
 
+  /* 比的是「重合比例」而不是加权后的分。混着比会退化成「先遍历到谁就用谁」，
+     比如「牛肉厚蛋全麦三明治」会先命中「牛肉」，而不是更像的「三明治」。 */
   let best = null;
   for (const k of keys) {
     if (k.length < 2) continue;
     for (const [key, food] of INDEX) {
       if (key.length < 2) continue;
       if (k === key) return { food, score: 1 };
-      if (k.includes(key) || key.includes(k)) {
-        const score = Math.min(key.length, k.length) / Math.max(key.length, k.length);
-        if (!best || score > best.score) best = { food, score: 0.6 + score * 0.3 };
+      if ((k.includes(key) || key.includes(k)) && embedOk(k, key)) {
+        const ratio = Math.min(key.length, k.length) / Math.max(key.length, k.length);
+        if (!best || ratio > best.ratio) best = { food, ratio };
       }
     }
   }
-  return best;
+  return best ? { food: best.food, score: 0.6 + best.ratio * 0.3 } : null;
 }
 
 module.exports = { FOODS, lookup, normKey, variants, COOK_WORDS };
