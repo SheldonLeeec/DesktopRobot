@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.25.1",
+    "tag_name": "pet-v0.25.2",
     "draft": false,
     "prerelease": false,
-    "body": "修衣橱点开闪两下、开机自启不生效（改直启 exe，不再依赖脚本宿主）、营养条状态色被主题盖掉、今日番茄点数按今天算、开关开/关分色、胶囊文字贴边；表情包收进右下角弹出面板；浅色主题下番茄钟/衣橱/饮食弹层文字对比度；详情弹层盖住标题栏后拖不动。",
+    "body": "饮食记录能读营养成分表，蛋白粉和外卖单不再算错；新增纸箱猫窝皮肤；云端来信重做，云顶不再像山峰；定时提醒可右键编辑删除；修浅色主题下番茄钟饼图变黑饼",
     "assets": [
       {
-        "name": "desktop-pet-0.25.1.zip",
-        "browser_download_url": "desktop-pet-0.25.1.zip",
-        "size": 406529
+        "name": "desktop-pet-0.25.2.zip",
+        "browser_download_url": "desktop-pet-0.25.2.zip",
+        "size": 433123
       },
       {
-        "name": "desktop-pet-0.25.1.json",
-        "browser_download_url": "desktop-pet-0.25.1.json",
-        "size": 11624
+        "name": "desktop-pet-0.25.2.json",
+        "browser_download_url": "desktop-pet-0.25.2.json",
+        "size": 11978
       },
       {
-        "name": "desktop-pet-0.25.1.sig",
-        "browser_download_url": "desktop-pet-0.25.1.sig",
+        "name": "desktop-pet-0.25.2.sig",
+        "browser_download_url": "desktop-pet-0.25.2.sig",
         "size": 86
       }
     ]
