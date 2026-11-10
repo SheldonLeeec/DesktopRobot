@@ -21,9 +21,9 @@ test('拖动中永远接管，即使光标已经离开命中盒', () => {
   assert.equal(shouldTakeOver({ cursor: { x: 5000, y: 5000 }, rects: [], dragging: true, now: 1e6 }), true);
 });
 
-test('刚接管过的 1.5 秒内不释放（命中盒上报有滞后）', () => {
-  assert.equal(shouldTakeOver({ cursor: { x: 5000, y: 5000 }, rects: R, lastTakeoverAt: 1e6, now: 1e6 + 1400 }), true);
-  assert.equal(shouldTakeOver({ cursor: { x: 5000, y: 5000 }, rects: R, lastTakeoverAt: 1e6, now: 1e6 + 1600 }), false);
+test('接管后只多保持 260ms（再长整块屏幕都会吃点击）', () => {
+  assert.equal(shouldTakeOver({ cursor: { x: 5000, y: 5000 }, rects: R, lastTakeoverAt: 1e6, now: 1e6 + 200 }), true);
+  assert.equal(shouldTakeOver({ cursor: { x: 5000, y: 5000 }, rects: R, lastTakeoverAt: 1e6, now: 1e6 + 400 }), false);
 });
 
 test('没有命中盒或坐标非法时保持穿透', () => {
@@ -67,9 +67,9 @@ test('force 无视缓存，强制把状态写进系统', () => {
   assert.equal(applyIgnore(w, false), false, '这正是修复前的死锁：永远不再下发');
   assert.equal(applyIgnore(w, false, true), true, 'force 必须真的调用系统接口');
   assert.equal(native, false);
-  /* 强制路径先写反值再写目标值：休眠唤醒后 Electron 内部标记可能与真实样式
-     脱钩，只写目标值会被内部判成「没变化」而跳过。 */
-  assert.deepEqual(calls.slice(1), [true, false], '先反后正，保证 native 真的迁移');
+  /* 强制路径只写目标值：不再先写反值，避免每次重建全屏分层窗口拖累系统。
+     休眠唤醒那种「写了也不生效」的场景，改成直接重建窗口。 */
+  assert.deepEqual(calls.slice(1), [false], '强制路径只写一次目标值');
 });
 
 /* 锁屏/唤醒后 mousemove 转发可能失效，渲染层的 peer:mouse 发不出来；

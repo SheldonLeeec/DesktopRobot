@@ -748,8 +748,12 @@
   let hitRectsAt = 0;
   let hitKey = '';
   let hitSeq = 0;        // 已发出的心跳序号：和主进程日志里的 seq 对得上
-  let frameCount = 0;    // rAF 帧数：它停住就说明渲染已经不出帧了
-  (function tick() { frameCount++; requestAnimationFrame(tick); })();
+  let frameCount = 0;    // 渲染层心跳：停止增长就说明主线程卡住了
+  /* 以前这里是一行永久 requestAnimationFrame 自转，只为给诊断数帧。
+     代价是整个全屏透明窗口每秒被合成 60–165 次，永远不停 ——
+     表现为桌宠自己的动画很流畅，系统里别的窗口（语音输入、按钮、拖动）
+     却明显发涩。心跳用 setInterval 就够，不需要驱动合成。 */
+  setInterval(function () { frameCount++; }, 100);
   function pumpHitRects(force) {
     const now = performance.now();
     if (!force && now - hitRectsAt < 200) return;

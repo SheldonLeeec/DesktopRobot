@@ -16,7 +16,7 @@ function shouldTakeOver(state) {
   if (s.dragging) return true;
   const now = Number(s.now) || 0;
   const last = Number(s.lastTakeoverAt) || 0;
-  if (last && now - last < 1500) return true;
+  if (last && now - last < 260) return true;
   const x = Number(s.cursor && s.cursor.x);
   const y = Number(s.cursor && s.cursor.y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
@@ -74,9 +74,9 @@ function desiredIgnore(take, prevTake, lastForceAt, now, gapMs) {
 function applyIgnore(window, ignore, force) {
   if (!window || window.isDestroyed()) return false;
   if (!force && window._qcIgnore === ignore) return false;
-  if (force) {
-    try { window.setIgnoreMouseEvents(!ignore, { forward: true }); } catch (e) {}
-  }
+  /* 只写目标值。以前这里先写一次反值再写目标值，确能压住「内部标记脱钩」，
+     但每次都会重建全屏分层窗口，代价高到拖累整个系统；那个场景现在改成
+     解锁后直接重建窗口，不再需要这里做 toggle。 */
   window.setIgnoreMouseEvents(ignore, { forward: true });
   window._qcIgnore = ignore;
   return true;

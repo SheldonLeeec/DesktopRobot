@@ -1826,7 +1826,7 @@ function startOverlayHitPoll() {
         ' drag=' + (overlayDragging ? 1 : 0) +
         ' ign=' + (overlay._qcIgnore ? 1 : 0));
     }
-  }, 120);
+  }, 60);
 }
 
 ipcMain.handle('peer:command', async (e, action, arg) => {
