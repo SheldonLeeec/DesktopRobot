@@ -237,6 +237,11 @@ QC_SKIN=garden QC_PAL=grape ./node_modules/electron/dist/electron.exe tools/shot
     `cloud-theme.js` 给每个外壳挂了 MutationObserver（丢了就补回来），
     `pomo-panel.js` 重写前后手动搬一次 `.qc-cloud-art`。以后再有窗口整块重渲染，
     记得让底图是「抓出来 → 写完 → 放回去」，或者干脆只重写内层容器。
+13. **改「怎么启动」要同时改三处文案**，少一处用户就会照着旧步骤点空：
+    `desktop-pet/tools/pack-dist.js` 里的 `使用说明.txt`、`README.md`、
+    `pet-release-site/index.html` 的安装步骤和「最近更新」兜底列表。
+    `sync-site-history.js` 只改版本号和折叠历史，**不会动这些说明文字**——
+    0.26.0 发版时就漏了下载页，页面上还写着「双击 `desktop-pet\launch.vbs`」。
 
 ---
 
