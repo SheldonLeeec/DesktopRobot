@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.27.1",
+    "tag_name": "pet-v0.27.3",
     "draft": false,
     "prerelease": false,
-    "body": "面板不再被宠物压住；整机卡顿与点不到别的窗口",
+    "body": "好友私聊：不在同一房间也能聊，离线留言自动补发；语音消息：按住说话，气泡带时长和波形；右键朋友的桌宠能看到版本并提醒更新；彻底修复拖不动：穿透状态只保留一个出口，空闲时不再反复重建窗口",
     "assets": [
       {
-        "name": "desktop-pet-0.27.1.zip",
-        "browser_download_url": "desktop-pet-0.27.1.zip",
-        "size": 457701
+        "name": "desktop-pet-0.27.3.zip",
+        "browser_download_url": "desktop-pet-0.27.3.zip",
+        "size": 493053
       },
       {
-        "name": "desktop-pet-0.27.1.json",
-        "browser_download_url": "desktop-pet-0.27.1.json",
-        "size": 12285
+        "name": "desktop-pet-0.27.3.json",
+        "browser_download_url": "desktop-pet-0.27.3.json",
+        "size": 13086
       },
       {
-        "name": "desktop-pet-0.27.1.sig",
-        "browser_download_url": "desktop-pet-0.27.1.sig",
+        "name": "desktop-pet-0.27.3.sig",
+        "browser_download_url": "desktop-pet-0.27.3.sig",
         "size": 86
       }
     ]
