@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.26.1",
+    "tag_name": "pet-v0.27.0",
     "draft": false,
     "prerelease": false,
-    "body": "修复联机访客拖不动；访客活动范围不再四周留边",
+    "body": "聊天窗口会记住上次所在的屏幕和大小；表情增加到 48 个，每个都绑定了动作；聊天支持多行和 1200 字长消息；未读消息改成半透明小红圈，照片可以右键保存；修复锁屏回来后联机桌宠拖不动",
     "assets": [
       {
-        "name": "desktop-pet-0.26.1.zip",
-        "browser_download_url": "desktop-pet-0.26.1.zip",
-        "size": 441219
+        "name": "desktop-pet-0.27.0.zip",
+        "browser_download_url": "desktop-pet-0.27.0.zip",
+        "size": 457107
       },
       {
-        "name": "desktop-pet-0.26.1.json",
-        "browser_download_url": "desktop-pet-0.26.1.json",
-        "size": 12131
+        "name": "desktop-pet-0.27.0.json",
+        "browser_download_url": "desktop-pet-0.27.0.json",
+        "size": 12475
       },
       {
-        "name": "desktop-pet-0.26.1.sig",
-        "browser_download_url": "desktop-pet-0.26.1.sig",
+        "name": "desktop-pet-0.27.0.sig",
+        "browser_download_url": "desktop-pet-0.27.0.sig",
         "size": 86
       }
     ]
