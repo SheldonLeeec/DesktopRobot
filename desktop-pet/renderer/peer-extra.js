@@ -197,6 +197,68 @@
     explorer: '翻文件'
   };
 
+  /* ---------------- 表情 → 动作 ----------------
+   * 以前所有表情都只播同一个 magic（「星愿施法」），发十个表情看十遍同一个动作。
+   * 现在按语义绑到已有的快速动作上：开心类跳舞、打招呼类挥手、
+   * 爱心类撒花、困倦类漂浮……每个表情都能看出「他懂你发了什么」。
+   *
+   * 约定：分组里的表情必须都能在 EMOJI_ACTION 里找到一条映射，
+   * 找不到就退回 magic —— 宁可动作普通，也不能发了没反应。
+   * 新增表情时把两边一起补上，测试会遍历检查。 */
+  const EMOJI_GROUPS = [
+    {
+      label: '常用',
+      list: ['😀', '🎉', '❤️', '😭', '👀', '👍', '🔥', '💤', '🌙', '⭐', '🍰', '🐟']
+    },
+    {
+      label: '开心',
+      list: ['😄', '😂', '🤣', '😊', '🥳', '😎', '🤩', '🥰', '🤗', '🫶', '👏', '🙌']
+    },
+    {
+      label: '情绪',
+      list: ['😢', '😮', '😴', '🤔', '😅', '😳', '🙃', '😤', '💪', '✌️', '👋', '🤝']
+    },
+    {
+      label: '生活',
+      list: ['☕', '🍜', '🌈', '☀️', '🎁', '🎂', '🧋', '🍓', '🌸', '🎈', '🪄', '🧸']
+    }
+  ];
+
+  const EMOJI_ACTION = {
+    '😀': 'hello', '🎉': 'magic', '❤️': 'bloom', '😭': 'nod',
+    '👀': 'scan', '👍': 'nod', '🔥': 'magic', '💤': 'float',
+    '🌙': 'float', '⭐': 'light', '🍰': 'sweet', '🐟': 'dive',
+
+    '😄': 'hello', '😂': 'dance', '🤣': 'dance', '😊': 'sweet',
+    '🥳': 'dance', '😎': 'bow', '🤩': 'magic', '🥰': 'sweet',
+    '🤗': 'sweet', '🫶': 'bloom', '👏': 'dance', '🙌': 'dance',
+
+    '😢': 'nod', '😮': 'scan', '😴': 'float', '🤔': 'scan',
+    '😅': 'nod', '😳': 'scan', '🙃': 'balance', '😤': 'guard',
+    '💪': 'guard', '✌️': 'hello', '👋': 'hello', '🤝': 'bow',
+
+    '☕': 'sweet', '🍜': 'sweet', '🌈': 'paint', '☀️': 'light',
+    '🎁': 'bloom', '🎂': 'sweet', '🧋': 'sweet', '🍓': 'sweet',
+    '🌸': 'bloom', '🎈': 'float', '🪄': 'magic', '🧸': 'sweet'
+  };
+
+  /* 有些平台会把 ❤️ 拆成「❤ + 变体选择符」，比较前统一去掉 FE0F。
+     不这样做的话，同一个爱心在两台机器上可能一个触发动作、一个没有。 */
+  function emojiKey(s) {
+    return String(s == null ? '' : s).replace(/\uFE0F/g, '').trim();
+  }
+  const EMOJI_LOOKUP = (function () {
+    const m = new Map();
+    for (const k of Object.keys(EMOJI_ACTION)) m.set(emojiKey(k), EMOJI_ACTION[k]);
+    return m;
+  })();
+
+  function emojiAction(text) {
+    const k = emojiKey(text);
+    if (!k) return '';
+    return EMOJI_LOOKUP.get(k) || '';
+  }
+
   function mount() {
     try { Q.ensureHost && Q.ensureHost(); } catch (e) {}
     const shadow = Q.S && Q.S.shadow;
@@ -295,6 +357,9 @@
     activityText: activityText,
     setSign: setSign,
     bell: bell,
-    playDing: playDing
+    playDing: playDing,
+    /* 面板的表情选择器直接读这份分组，加表情只改这里 */
+    emojiGroups: EMOJI_GROUPS,
+    emojiAction: emojiAction
   };
 })();

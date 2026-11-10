@@ -46,10 +46,22 @@ test('图片分片的外壳也必须留在 16KB 以内', () => {
   assert.ok(r.size < 16370, 'trystero 在 16KB 附近会切成文件提案，超出就收不到');
 });
 
-test('聊天正文仍然只能 512 字符：别让文字借图片的额度', () => {
-  const r = P.validateEnvelope(env({ type: 'chat', payload: { text: 'x'.repeat(600) } }));
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'string');
+test('聊天正文放宽到 1200 字，但别借图片的额度', () => {
+  const ok = P.validateEnvelope(env({ type: 'chat', payload: { text: 'x'.repeat(1200) } }));
+  assert.equal(ok.ok, true);
+  const bad = P.validateEnvelope(env({ type: 'chat', payload: { text: 'x'.repeat(2700) } }));
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'string');
+});
+
+test('聊天正文保留换行，但收掉连续空行和控制字符', () => {
+  assert.equal(P.sanitizeChatText('第一行\n第二行'), '第一行\n第二行');
+  assert.equal(P.sanitizeChatText('a\r\nb'), 'a\nb');
+  assert.equal(P.sanitizeChatText('a\n\n\n\nb'), 'a\n\nb');
+  assert.equal(P.sanitizeChatText('  a  \n  b  '), 'a\nb');
+  assert.equal(P.sanitizeChatText('a\u0007b'), 'ab');
+  const long = P.sanitizeChatText('字'.repeat(1500), 1200);
+  assert.equal(P.graphemes(long).length, 1200, '按字素截断，最多 1200 字');
 });
 
 test('撤回消息通过校验，超过 512 的 ref 拒收', () => {

@@ -182,6 +182,9 @@ class PeerHub extends EventEmitter {
     });
 
     win.on('closed', () => {
+      /* 只清理「仍然是当前这个窗口」的情况：recreate() 会先换掉引用再销毁旧窗，
+         否则旧窗口的 closed 会把刚建好的新窗口引用抹掉。 */
+      if (this.overlay !== win) return;
       this.overlay = null;
       this.ready = false;
       this.inputDragging = false;
@@ -190,6 +193,25 @@ class PeerHub extends EventEmitter {
 
     this.overlay = win;
     return win;
+  }
+
+  /* 休眠 / 锁屏回来，原生窗口的样式与 Electron 内部标记都可能跟真实状态脱钩，
+     重发 setIgnoreMouseEvents 已经压不住（表现为能悬停、按下去没有事件）。
+     直接换一个新的原生窗口，样式、层级、输入状态全部从零开始。 */
+  recreate(reason) {
+    const old = this.overlay;
+    this.overlay = null;
+    this.ready = false;
+    this.inputDragging = false;
+    this._raisedAt = 0;
+    this.pending = null;
+    if (old && !old.isDestroyed()) {
+      try { old.destroy(); } catch (e) {}
+    }
+    this.emit('input-reset', { clearRects: true });
+    hubLog('recreate ' + (reason || ''));
+    this._ensure();
+    return true;
   }
 
   _show(payload) {
@@ -374,6 +396,8 @@ class PeerHub extends EventEmitter {
       })),
       relays: this.relays,
       chat: (this.lastSnap && Array.isArray(this.lastSnap.chat)) ? this.lastSnap.chat : [],
+      /* 面板的「聊天」页签红圈用这个数字；桌宠头顶的红点走另一条路（Q.peer.onUnread） */
+      unread: Math.max(0, Number(this.lastSnap && this.lastSnap.unread) || 0),
       overlay: !!(this.overlay && !this.overlay.isDestroyed() && this.overlay.isVisible()),
       muted: this.muted
     };

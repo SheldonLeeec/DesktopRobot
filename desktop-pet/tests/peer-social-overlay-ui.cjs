@@ -100,6 +100,17 @@ app.whenReady().then(async () => {
     assert.equal(await js(`!!window.__QC.S.shadow.querySelector('.qc-bell')`), true, '叮的时候要有铃铛');
     assert.equal(await js(`[...window.__QC.S.shadow.querySelectorAll('.qc-peer')].find(n=>n.dataset.fp==='p1').dataset.ding`), '1');
 
+    /* 表情：每个表情绑自己的动作，不再全部播同一个 magic */
+    w.webContents.send('peer:data', snap([{ k: 'chat', fp: 'p1', mid: 'e1', nick: '阿满', text: '😂', emoji: true, ms: 3000 }]));
+    await wait(160);
+    assert.equal(await js(`[...window.__QC.S.shadow.querySelectorAll('.qc-peer')].find(n=>n.dataset.fp==='p1').querySelector('.qc-bot').dataset.performance`), 'dance', '😂 应该跳快乐扭扭舞');
+    w.webContents.send('peer:data', snap([{ k: 'chat', fp: 'p1', mid: 'e2', nick: '阿满', text: '💤', emoji: true, ms: 3000 }]));
+    await wait(160);
+    assert.equal(await js(`[...window.__QC.S.shadow.querySelectorAll('.qc-peer')].find(n=>n.dataset.fp==='p1').querySelector('.qc-bot').dataset.performance`), 'float', '💤 应该飘起来');
+    w.webContents.send('peer:data', snap([{ k: 'chat', fp: 'p1', mid: 'e3', nick: '阿满', text: '❤️', emoji: true, ms: 3000 }]));
+    await wait(160);
+    assert.equal(await js(`[...window.__QC.S.shadow.querySelectorAll('.qc-peer')].find(n=>n.dataset.fp==='p1').querySelector('.qc-bot').dataset.performance`), 'bloom', '❤️ 应该撒花');
+
     /* 照片气泡：缩略图 + 撤回后收掉 */
     w.webContents.send('peer:data', snap([{
       k: 'chat', fp: 'p1', mid: 'm1', nick: '阿满', text: '', ms: 6000,
@@ -133,7 +144,7 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(dir, 'peer-social-overlay.png'), (await w.webContents.capturePage()).toPNG());
 
     if (errors.length) throw new Error('渲染层报错：' + errors.join(' | '));
-    console.log('PASS social overlay: sign, hover activity, ding, photo bubble, recall, self prank');
+    console.log('PASS social overlay: sign, hover activity, ding, emoji actions, photo bubble, recall, self prank');
   } catch (e) {
     console.error(e);
     process.exitCode = 1;

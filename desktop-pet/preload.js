@@ -72,6 +72,8 @@ contextBridge.exposeInMainWorld('petAPI', {
   /* 聊天照片：缩略图按需取，原图只在点开大图时取一次 */
   peerImageThumb: (id) => ipcRenderer.invoke('peer:image-thumb', id),
   peerImageFull: (id) => ipcRenderer.invoke('peer:image-full', id),
+  /* 右键照片 →「下载照片」：弹系统保存框，存的是原图 */
+  peerImageSave: (id) => ipcRenderer.invoke('peer:image-save', id),
   sendPeerFrame: (snap) => ipcRenderer.send('peer:frame', snap),
   /* 渲染层真正 connect 完把结果报回主进程，面板才知道「指令发出去了」≠「连上了」 */
   sendPeerConnectResult: (r) => ipcRenderer.send('peer:connect-result', r),

@@ -43,10 +43,11 @@ test('嵌套超过四层拒绝', () => {
 });
 
 test('单条超过该类型上限拒绝', () => {
-  const big = { text: 'x'.repeat(900) };
-  assert.equal(P.validateEnvelope(env({ type: 'chat', payload: big })).reason, 'string');
-  const huge = { text: 'x'.repeat(500) + 'y'.repeat(500) };
-  assert.equal(P.validateEnvelope(env({ type: 'chat', payload: huge })).ok, false);
+  /* 聊天正文放宽到 1200 字（scan 的字符串上限 2600），再长就拒收 */
+  assert.equal(P.validateEnvelope(env({ type: 'chat', payload: { text: 'x'.repeat(2700) } })).reason, 'string');
+  /* 两个字段各自没超，但合起来超过信封字节上限：仍然拒收 */
+  const huge = { text: 'x'.repeat(2400), nick: 'y'.repeat(2400) };
+  assert.equal(P.validateEnvelope(env({ type: 'chat', payload: huge })).reason, 'size');
 });
 
 test('NaN 和非整数 seq 拒绝', () => {

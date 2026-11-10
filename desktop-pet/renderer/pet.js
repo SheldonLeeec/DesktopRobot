@@ -91,6 +91,65 @@
   // 清掉可能残留的歪头状态（旧版本会挂上 lookmenu 且没人摘）
   delete el.dataset.lookmenu;
 
+  /* ---------------- 未读消息红点 ----------------
+   * 面板没开、或者停在别的页签时，对面发来的消息在这里累计。
+   * 贴在机器人右上角，数量跟微信一样是「小圆 + 白字」。
+   * 不单独接点击：桌宠本体已经是可点区域，再开一个热区会和
+   * 拖动 / 单击判定抢事件；有未读时单击桌宠直接打开聊天面板。 */
+  const unreadBadge = document.createElement('span');
+  unreadBadge.className = 'qc-unread';
+  unreadBadge.hidden = true;
+  unreadBadge.setAttribute('aria-hidden', 'true');
+  el.appendChild(unreadBadge);
+
+  const unreadStyle = document.createElement('style');
+  unreadStyle.textContent =
+    '.qc-unread{' +
+    '  position:absolute; top:-2px; right:-9px; z-index:7;' +
+    '  min-width:16px; height:16px; padding:0 4px; border-radius:999px;' +
+    /* 半透明的砖红 + 一圈极淡高光：16px 是 Material 3 的计数徽标高度，
+       Telegram 也是 18pt 的胶囊。纯亮红太像报错，压暗一点更像「有新消息」。 */
+    '  background:rgba(186,62,54,.88);' +
+    '  color:#fff; font:600 9.5px/16px "Segoe UI","Microsoft YaHei",system-ui,sans-serif;' +
+    '  text-align:center; letter-spacing:.2px; font-variant-numeric:tabular-nums;' +
+    '  box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 0 0 1px rgba(255,255,255,.12), 0 2px 7px rgba(120,30,25,.35);' +
+    '  backdrop-filter:blur(4px);' +
+    '  pointer-events:none; user-select:none;' +
+    '}' +
+    '.qc-unread[hidden]{display:none}' +
+    '.qc-unread[data-pop="1"]{animation:qc-unread-pop .32s cubic-bezier(.2,.8,.3,1)}' +
+    '@keyframes qc-unread-pop{0%{opacity:0;transform:scale(.7)}100%{opacity:1;transform:scale(1)}}';
+  Q.S.shadow.appendChild(unreadStyle);
+
+  let unreadCount = 0;
+  function setUnread(n) {
+    const v = Math.max(0, Math.min(999, Math.round(Number(n) || 0)));
+    if (v === unreadCount) return;
+    const grew = v > unreadCount;
+    unreadCount = v;
+    unreadBadge.textContent = v > 99 ? '99+' : String(v);
+    unreadBadge.hidden = v <= 0;
+    if (v > 0) {
+      if (grew) {
+        unreadBadge.dataset.pop = '1';
+        setTimeout(function () { delete unreadBadge.dataset.pop; }, 320);
+      }
+      el.setAttribute('aria-label', '有 ' + v + ' 条未读消息，点一下打开聊天');
+    } else {
+      el.removeAttribute('aria-label');
+    }
+  }
+  /* peer-net 比 pet.js 后加载：等它挂上 Q.peer 再订阅，避免改脚本顺序 */
+  (function bindUnread(tries) {
+    if (Q.peer && Q.peer.onUnread) {
+      Q.peer.onUnread(setUnread);
+      return;
+    }
+    if ((tries || 0) < 20) setTimeout(function () { bindUnread((tries || 0) + 1); }, 150);
+  })();
+  /* 调试 / UI 测试用：直接改红点数字，不用真的拉一个房间 */
+  Q.petBadge = { set: setUnread, count: function () { return unreadCount; } };
+
   /* ---------------- 右键菜单交给主进程 ---------------- */
   Q.menu = {
     // 原生菜单不经过页面，探头动画在这里没有「关掉」的时机，
@@ -98,8 +157,12 @@
     open: function () { if (api) api.ctxmenu(); }
   };
 
-  /* 单击：打开聊天面板（双击还是蹦一下，三连戳还是嫌烦） */
+  /* 单击：有未读时先看消息，否则打开原来的对话面板（双击还是蹦一下） */
   Q.oneKeyFlow = function () {
+    if (unreadCount > 0 && api && api.openPeerPanel) {
+      try { api.openPeerPanel(); } catch (e) {}
+      return;
+    }
     if (Q.chatPanel) Q.chatPanel.open();
     else Q.mascot.say('我还不会说话', 1800, false);
   };

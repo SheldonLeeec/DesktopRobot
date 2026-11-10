@@ -14,7 +14,6 @@
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
   ));
 
-  const EMOJI = ['😀', '🎉', '❤️', '😭', '👀', '👍', '🐟', '🌙', '⭐', '🍰', '💤', '🔥'];
 
   let cfg = null;
   let lastChatKey = '';
@@ -32,6 +31,31 @@
   const thumbCache = new Map();
   const fullCache = new Map();
   let sendingPhoto = false;
+
+  /* ---------------- 本机删除 ----------------
+   * 「删除」只在这台电脑上把这条消息藏起来，对方聊天框里照旧。
+   * 所以它是纯本地状态：不发网络消息，也没有系统提示。
+   * 存 localStorage 是为了关掉面板再打开仍然看不到；换房间时清空。 */
+  const HIDDEN_KEY = 'qc.peer.hidden';
+  const hiddenIds = new Set();
+  try {
+    const v = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]');
+    if (Array.isArray(v)) {
+      v.filter((x) => typeof x === 'string').slice(-300).forEach((x) => hiddenIds.add(x));
+    }
+  } catch (e) {}
+  function saveHidden() {
+    try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(Array.from(hiddenIds).slice(-300))); } catch (e) {}
+  }
+  /* 右键菜单要拿消息原文、图片 id、发送时间：渲染时按 id 留一份索引，
+     不去 DOM 上重复塞 data-text。 */
+  const msgIndex = new Map();
+  let lastRoomKey = '';
+  let lightboxId = '';
+  /* 上一帧报给联机层的「我正在看聊天」状态 */
+  let readingSent = false;
+  let chatToastTimer = 0;
+  let lastStatus = null;
 
   /* ---------------- 小工具 ---------------- */
 
@@ -58,6 +82,18 @@
     }
     /* 没进房时引导页才是当前可见页面：同样的提示在这里再说一遍 */
     if (!lastJoined) obState(text || '', cls);
+  }
+
+  /* 聊天页里的轻提示。设置页那个 #saveMsg 在聊天页是隐藏的，
+     撤回失败 / 照片已保存这类反馈以前写完就看不见了。 */
+  function chatToast(text, cls) {
+    const el = $('chatToast');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'mini-toast' + (cls ? ' ' + cls : '');
+    el.hidden = !text;
+    clearTimeout(chatToastTimer);
+    if (text) chatToastTimer = setTimeout(() => { el.hidden = true; }, 2200);
   }
 
   function setSw(el, on) {
@@ -106,6 +142,12 @@
        会把用户刚改、还没点「保存」的界面状态整个盖回磁盘值 ——
        表现就是开关「自己关上了」。 */
     if (name === 'set' && !cfg) loadCfg();
+    /* 切到聊天页 = 正在看，未读立刻清掉：先把红圈收起来，别等下一轮状态 */
+    if (name === 'chat') {
+      const b = $('chatBadge');
+      if (b) { b.hidden = true; b.textContent = ''; }
+    }
+    syncReading(true);
   }
 
   for (const b of document.querySelectorAll('.tabs button')) {
@@ -192,6 +234,14 @@
       : (joined ? (count > 1 ? count + ' 人在线' : '已进房，等朋友') : '未连接');
     $('memberCount').textContent = joined ? String(count) : '0';
 
+    /* 页签红圈：跟桌宠头顶那颗是同一份数字 */
+    const unread = Math.max(0, Number(st && st.unread) || 0);
+    const badge = $('chatBadge');
+    if (badge) {
+      badge.textContent = unread > 99 ? '99+' : String(unread);
+      badge.hidden = !joined || unread <= 0;
+    }
+
     const hasPeers = !!(st && st.peers && st.peers.length);
     document.body.dataset.hasPeers = hasPeers ? '1' : '0';
 
@@ -220,7 +270,9 @@
     $('btnPhoto').disabled = !hasPeers;
     $('btnEmoji').disabled = !hasPeers;
     if (!hasPeers) closeEmoji();
-    $('text').placeholder = hasPeers ? '说点什么…（回车发送）' : '等朋友进来再说话';
+    $('text').placeholder = hasPeers
+      ? '说点什么…（回车发送，Shift+回车换行）'
+      : '等朋友进来再说话';
     for (const b of document.querySelectorAll('#tab-play .card')) {
       b.disabled = !hasPeers;
     }
@@ -348,34 +400,184 @@
     let data = fullCache.get(id);
     if (!data) {
       const r = await api.peerImageFull(id).catch(() => null);
-      if (!r || !r.ok) { toast('这张照片读不出来了', 'bad'); return; }
+      if (!r || !r.ok) { chatToast('这张照片读不出来了', 'bad'); return; }
       data = r.data;
       fullCache.set(id, data);
       capCache(fullCache, 6);
     }
+    lightboxId = id;
     $('lightboxImg').src = data;
-    $('lightboxMeta').textContent = '点任意位置关闭';
+    $('lightboxMeta').textContent = '右键可以下载这张照片 · 点任意位置关闭';
     $('lightbox').hidden = false;
   }
   $('lightbox').addEventListener('click', () => {
     $('lightbox').hidden = true;
+    lightboxId = '';
     $('lightboxImg').removeAttribute('src');
   });
+  /* 点开大图之后直接右键存下来：不用先关掉再回到聊天里找 */
+  $('lightbox').addEventListener('contextmenu', (e) => {
+    if (!lightboxId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openMsgMenu(e.clientX, e.clientY, [
+      { act: 'download', label: '下载照片…' },
+      { act: 'bright', label: '复制图片' },
+      { act: 'close', label: '关闭', sep: true }
+    ], { imgId: lightboxId });
+  });
+
+  async function downloadImage(id) {
+    if (!id) return;
+    const r = await api.peerImageSave(id).catch(() => null);
+    if (!r || !r.ok) {
+      if (r && (r.reason === 'cancel' || r.reason === 'bad-sender')) return;
+      chatToast(r && r.reason === 'missing' ? '这张照片已经不在了' : '照片没能保存，稍后再试', 'bad');
+      return;
+    }
+    const name = String(r.path || '').split(/[\\/]/).pop();
+    chatToast('已保存：' + (name || '照片'), 'ok');
+  }
+
+  async function copyImage(id) {
+    if (!id) return;
+    const r = await api.peerImageFull(id).catch(() => null);
+    if (!r || !r.ok) { chatToast('这张照片读不出来了', 'bad'); return; }
+    try {
+      const blob = await (await fetch(r.data)).blob();
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+      chatToast('图片已复制，可以粘贴到别处', 'ok');
+    } catch (e) {
+      chatToast('这张图片没法复制，试试下载', 'bad');
+    }
+  }
 
   async function recallMessage(id) {
     const r = await cmd('recall', { id });
     if (!r || !r.ok) {
-      toast(r && r.reason === 'late' ? '超过 2 分钟了，撤不回来了' : '这条消息已经不在记录里了', 'bad');
+      chatToast(r && r.reason === 'late' ? '超过 2 分钟了，撤不回来了' : '这条消息已经不在记录里了', 'bad');
       return;
     }
     setTimeout(poll, 200);
   }
 
+  /* 本地删除：立即从界面消失，同时把来源（联机层的聊天记录）也标记掉，
+     免得下一次重绘又冒出来。对方那边完全不知道。 */
+  function hideMessage(id) {
+    const mid = String(id || '');
+    if (!mid) return;
+    hiddenIds.add(mid);
+    saveHidden();
+    cmd('chat-hide', { id: mid });
+    lastChatKey = '';
+    if (lastStatus) renderChat(lastStatus);
+    else poll();
+    chatToast('已删除（只在你的聊天里隐藏）');
+  }
+
   $('log').addEventListener('click', (e) => {
     const im = e.target.closest('img[data-img]');
     if (im) { openLightbox(im.dataset.img); return; }
-    const btn = e.target.closest('.recall');
-    if (btn) recallMessage(btn.dataset.id);
+  });
+
+  /* ---------------- 消息右键菜单 ----------------
+   * 微信那套：右键消息 →「撤回 / 删除」。撤回只对自己的、2 分钟内的；
+   * 删除是纯本地的，对方那边照旧能看见。桌面端没有 hover 按钮更干净。 */
+  let msgMenuCtx = null;
+
+  function closeMsgMenu() {
+    const menu = $('msgMenu');
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    menu.innerHTML = '';
+    msgMenuCtx = null;
+  }
+
+  function openMsgMenu(x, y, items, ctx) {
+    const menu = $('msgMenu');
+    if (!menu || !items || !items.length) return;
+    msgMenuCtx = ctx || null;
+    menu.innerHTML = items.map((it) => (it.sep ? '<div class="sep"></div>' : '') +
+      '<button type="button" data-act="' + esc(it.act) + '"' +
+      (it.danger ? ' class="danger"' : '') + '>' + esc(it.label) + '</button>').join('');
+    menu.hidden = false;
+    const b = menu.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(x, window.innerWidth - b.width - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - b.height - 8)) + 'px';
+    const first = menu.querySelector('button');
+    if (first) { try { first.focus({ preventScroll: true }); } catch (e) {} }
+  }
+
+  function canRecall(m) {
+    return !!(m && m.self && m.id && Date.now() - m.at < 120000);
+  }
+
+  function msgMenuItems(m) {
+    const items = [];
+    if (m.img) {
+      items.push({ act: 'open', label: '查看大图' });
+      items.push({ act: 'download', label: '下载照片…' });
+    } else if (m.text) {
+      items.push({ act: 'copy', label: '复制文字' });
+    }
+    if (canRecall(m)) items.push({ act: 'recall', label: '撤回', danger: true, sep: items.length > 0 });
+    items.push({ act: 'delete', label: '删除', sep: items.length > 0 });
+    return items;
+  }
+
+  $('log').addEventListener('contextmenu', (e) => {
+    const node = e.target.closest('.msg');
+    if (!node || node.classList.contains('sys') || node.classList.contains('recalled')) return;
+    const mid = node.dataset.mid || '';
+    const m = mid ? msgIndex.get(mid) : null;
+    if (!m) return;
+    e.preventDefault();
+    openMsgMenu(e.clientX, e.clientY, msgMenuItems(m), { mid: mid });
+  });
+
+  $('msgMenu').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    const ctx = msgMenuCtx || {};
+    const m = ctx.mid ? msgIndex.get(ctx.mid) : null;
+    const imgId = ctx.imgId || (m && m.img && m.img.id) || '';
+    closeMsgMenu();
+    if (act === 'copy' && m && m.text) {
+      try {
+        navigator.clipboard.writeText(m.text).then(
+          () => chatToast('已复制', 'ok'),
+          () => chatToast('复制失败，选中文字按 Ctrl+C', 'bad')
+        );
+      } catch (err) { chatToast('复制失败，选中文字按 Ctrl+C', 'bad'); }
+      return;
+    }
+    if (act === 'recall' && ctx.mid) { recallMessage(ctx.mid); return; }
+    if (act === 'delete' && ctx.mid) { hideMessage(ctx.mid); return; }
+    if (act === 'open' && imgId) { openLightbox(imgId); return; }
+    if (act === 'download' && imgId) { downloadImage(imgId); return; }
+    if (act === 'bright' && imgId) { copyImage(imgId); return; }
+    if (act === 'close') {
+      $('lightbox').hidden = true;
+      lightboxId = '';
+      $('lightboxImg').removeAttribute('src');
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#msgMenu')) closeMsgMenu();
+  });
+  $('log').addEventListener('scroll', closeMsgMenu);
+  window.addEventListener('blur', closeMsgMenu);
+  window.addEventListener('resize', closeMsgMenu);
+  /* Esc 只收菜单。拦在这里，别再往下走到「关闭整个面板」那一层。 */
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const menu = $('msgMenu');
+    if (!menu || menu.hidden) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeMsgMenu();
   });
 
   function renderChat(st) {
@@ -383,16 +585,28 @@
     if (!joined) { lastChatKey = ''; $('chatLatest').hidden = true; return; }
     const log = $('log');
     const chat = (st && Array.isArray(st.chat)) ? st.chat : [];
-    const last = chat[chat.length - 1];
-    const key = chat.length + '|' + chat.map((m) => (m.id || '') + (m.recalled ? 'R' : '')).join(',') +
+
+    /* 换房间就把「本地删除」清掉：上一间房的消息 id 不再有意义 */
+    const room = String((st && st.room) || '');
+    if (room && lastRoomKey && room !== lastRoomKey && hiddenIds.size) {
+      hiddenIds.clear();
+      saveHidden();
+    }
+    if (room) lastRoomKey = room;
+
+    /* 已删除的（本地隐藏 / 联机层标记）不参与渲染，也不参与「最后一条」判断 */
+    const shown = chat.filter((m) => !(m && (m.hidden || (m.id && hiddenIds.has(String(m.id))))));
+    const last = shown[shown.length - 1];
+    const key = shown.length + '|' + shown.map((m) => (m.id || '') + (m.recalled ? 'R' : '')).join(',') +
       '|' + (last ? last.at + '|' + (last.text || '') + '|' + (last.img ? last.img.id : '') : '');
     if (key === lastChatKey) return;
     lastChatKey = key;
 
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const oldTop = log.scrollTop;
+    msgIndex.clear();
     let html = '';
-    for (const m of chat) {
+    for (const m of shown) {
       if (m.sys) {
         html += '<div class="msg sys"><div class="bubble">' + esc(m.text) + '</div></div>';
         continue;
@@ -404,39 +618,52 @@
           '</div></div>';
         continue;
       }
-      /* 撤回只在 2 分钟内出现。过了时间按钮消失，不用点了才知道不行。 */
-      const canRecall = m.self && m.id && Date.now() - m.at < 120000;
-      const tail = canRecall
-        ? '<button class="recall" data-id="' + esc(m.id) + '" title="撤回这条消息">↩ 撤回</button>'
-        : '';
+      if (m.id) msgIndex.set(String(m.id), m);
+      const attrs = ' data-mid="' + esc(m.id || '') + '"' +
+        (m.self ? ' data-self="1"' : '');
       if (m.img) {
         /* 用记录的宽高先把位置占住：缩略图是异步取的，
            不预留高度的话，图一加载整段聊天会往上/下跳一次。 */
         const ar = (m.img.w > 0 && m.img.h > 0)
           ? ' style="aspect-ratio:' + Math.round(m.img.w) + '/' + Math.round(m.img.h) + '"'
           : '';
-        html += '<div class="msg' + (m.self ? ' self' : '') + '">' +
+        html += '<div class="msg' + (m.self ? ' self' : '') + '"' + attrs + '>' +
           '<div class="who">' + who + '</div>' +
           '<div class="bubble media"><img class="thumb" data-img="' + esc(m.img.id) + '" alt="照片"' + ar + '></div>' +
-          tail + '</div>';
+          '</div>';
         continue;
       }
       const cls = 'msg' + (m.self ? ' self' : '') + (m.emoji ? ' emoji' : '');
-      html += '<div class="' + cls + '">' +
+      html += '<div class="' + cls + '"' + attrs + '>' +
         '<div class="who">' + who + '</div>' +
-        '<div class="bubble">' + esc(m.text) + '</div>' + tail + '</div>';
+        '<div class="bubble">' + esc(m.text) + '</div></div>';
     }
-    if (!chat.length) {
+    if (!shown.length) {
       html = '<div class="msg sys"><div class="bubble">' +
         (document.body.dataset.hasPeers === '1' ? '说句话试试' : '等朋友进来就能聊天') +
         '</div></div>';
     }
     log.innerHTML = html;
-    if (nearBottom || chat.length <= 1) log.scrollTop = log.scrollHeight;
+    if (nearBottom || shown.length <= 1) log.scrollTop = log.scrollHeight;
     else log.scrollTop = oldTop;
     hydrateThumbs(log);
     if (last && last.sys && Date.now() - last.at < 4000) toast(last.text);
   }
+
+  /* 告诉联机层「我现在是不是真的在看聊天」：
+     聊天页可见 + 窗口有焦点才算。切到别的页签 / 切到别的软件都会继续记未读。
+     每轮轮询都发一次，兼当心跳：面板被强杀后 4 秒，联机层自动恢复计数。 */
+  function syncReading(force) {
+    const on = !!(lastJoined && !$('tab-chat').hidden && document.hasFocus());
+    if (!on && !force && readingSent === false) return;
+    readingSent = on;
+    if (!api.peerCommand) return;
+    api.peerCommand('chat-reading', { on: on }).catch(() => {});
+  }
+  window.addEventListener('focus', () => syncReading(true));
+  window.addEventListener('blur', () => syncReading(true));
+  document.addEventListener('visibilitychange', () => syncReading(true));
+  window.addEventListener('beforeunload', () => { try { api.peerCommand('chat-reading', { on: false }); } catch (e) {} });
 
   async function poll() {
     if (polling) return;
@@ -444,9 +671,13 @@
     try {
       const r = await cmd('status');
       if (!r || !r.ok || !r.status) { $('pillText').textContent = '状态暂时无法读取，正在重试'; return; }
+      lastStatus = r.status;
       renderStatus(r.status); renderMembers(r.status); renderChat(r.status);
       await renderFriends(r.status);
-    } finally { polling = false; }
+    } finally {
+      polling = false;
+      syncReading();
+    }
   }
 
   /* ---------------- 进房 ---------------- */
@@ -629,23 +860,43 @@
 
   /* ---------------- 聊天 ---------------- */
 
-  for (const e of EMOJI) {
-    const b = document.createElement('button');
-    b.textContent = e;
-    b.type = 'button';
-    b.title = '发这个表情';
-    b.addEventListener('click', () => { closeEmoji(); sendChat(e, true); });
-    $('emojiPop').appendChild(b);
+  /* 表情清单由 peer-extra.js 提供（和「表情→动作」映射写在一起，
+     加表情只改一个地方）。加载失败时退回最早的 12 个，别让面板空着。 */
+  const EMOJI_FALLBACK = ['😀', '🎉', '❤️', '😭', '👀', '👍', '🐟', '🌙', '⭐', '🍰', '💤', '🔥'];
+  const emojiGroups = (window.__QC && window.__QC.peerExtra && window.__QC.peerExtra.emojiGroups) || [];
+  const emojiList = emojiGroups.length
+    ? emojiGroups
+    : [{ label: '常用', list: EMOJI_FALLBACK }];
+  for (const g of emojiList) {
+    if (!g || !Array.isArray(g.list) || !g.list.length) continue;
+    if (g.label) {
+      const h = document.createElement('div');
+      h.className = 'emoji-group';
+      h.textContent = g.label;
+      $('emojiPop').appendChild(h);
+    }
+    for (const e of g.list) {
+      const b = document.createElement('button');
+      b.textContent = e;
+      b.type = 'button';
+      b.title = '发这个表情';
+      b.setAttribute('aria-label', '发送 ' + e);
+      b.addEventListener('click', () => { closeEmoji(); sendChat(e, true); });
+      $('emojiPop').appendChild(b);
+    }
   }
 
   /* 表情面板：点 😊 开关，点空白处或 Esc 收起 */
   function openEmoji() {
+    closeMsgMenu();
     $('emojiPop').hidden = false;
+    document.body.classList.add('emoji-open');
     $('btnEmoji').setAttribute('aria-expanded', 'true');
     $('btnEmoji').classList.add('on');
   }
   function closeEmoji() {
     $('emojiPop').hidden = true;
+    document.body.classList.remove('emoji-open');
     $('btnEmoji').setAttribute('aria-expanded', 'false');
     $('btnEmoji').classList.remove('on');
   }
@@ -660,14 +911,43 @@
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeEmoji(); });
 
+  /* 输入框从单行 input 换成可自增高的 textarea：
+     以前 maxlength=60 会在第 60 个字符直接截断（中文 + 标点很容易提前撞到），
+     现在不设上限，发送时再按协议上限给一句明确提示。 */
+  const CHAT_MAX_CHARS = 1200;
+  function chatCharCount(s) {
+    try {
+      return Array.from(new Intl.Segmenter('zh', { granularity: 'grapheme' })
+        .segment(String(s || '')), (x) => x.segment).length;
+    } catch (e) {
+      return Array.from(String(s || '')).length;
+    }
+  }
+  function autoGrow() {
+    const t = $('text');
+    if (!t) return;
+    t.style.height = '34px';
+    const h = Math.max(34, Math.min(96, t.scrollHeight));
+    t.style.height = h + 'px';
+    t.style.overflowY = t.scrollHeight > 96 ? 'auto' : 'hidden';
+  }
+
   async function sendChat(text, emoji) {
     const t = String(text == null ? $('text').value : text).trim();
     if (!t || sending) return;
+    const n = chatCharCount(t);
+    if (n > CHAT_MAX_CHARS) {
+      chatToast('这条消息有 ' + n + ' 字，最多 ' + CHAT_MAX_CHARS + ' 字', 'bad');
+      return;
+    }
     sending = true;
     const r = await cmd('say', { text: t, emoji: !!emoji });
     sending = false;
     if (r && r.ok) {
-      if (!emoji && $('text').value.trim() === t) $('text').value = '';
+      if (!emoji && $('text').value.trim() === t) {
+        $('text').value = '';
+        autoGrow();
+      }
       /* 主进程 60ms 合并一帧，立刻拉可能还是旧的；错开一次再拉 */
       setTimeout(poll, 250);
     } else {
@@ -676,8 +956,13 @@
   }
 
   $('btnSend').addEventListener('click', () => sendChat());
+  $('text').addEventListener('input', autoGrow);
   $('text').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendChat(); }
+    /* Enter 发送、Shift+Enter 换行；输入法组合中的 Enter 不拦 */
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      sendChat();
+    }
   });
 
   /* ---------------- 照片 ----------------
@@ -731,18 +1016,18 @@
   async function sendPhoto(file) {
     if (sendingPhoto || !file) return;
     sendingPhoto = true;
-    toast('正在处理照片…');
+    chatToast('正在处理照片…');
     try {
       const p = await preparePhoto(file);
       const r = await cmd('image', p);
       if (!r || !r.ok) {
-        toast(r && r.reason === 'too-big' ? '这张照片太大，换一张再试' : '照片没发出去，检查一下连接', 'bad');
+        chatToast(r && r.reason === 'too-big' ? '这张照片太大，换一张再试' : '照片没发出去，检查一下连接', 'bad');
         return;
       }
-      toast('照片已发出', 'ok');
+      chatToast('照片已发出', 'ok');
       setTimeout(poll, 500);
     } catch (e) {
-      toast('这张图片读不出来，换一张试试', 'bad');
+      chatToast('这张图片读不出来，换一张试试', 'bad');
     } finally {
       sendingPhoto = false;
     }

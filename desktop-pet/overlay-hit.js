@@ -50,19 +50,36 @@ function probeDue(age, lastProbeAt, now, staleMs, gapMs) {
   return Number(now) - last > gap;
 }
 
+/* 这一轮该把窗口设成什么、要不要强制下发。
+   进入宠物的那一刻必须强制（缓存可能与系统脱钩），悬停期间每 gap 兜底一次；
+   离开宠物则恢复穿透，交给缓存去重即可。 */
+function desiredIgnore(take, prevTake, lastForceAt, now, gapMs) {
+  if (!take) return { ignore: true, force: false };
+  const gap = gapMs == null ? 3000 : Number(gapMs);
+  const last = Number(lastForceAt) || 0;
+  return { ignore: false, force: !prevTake || Number(now) - last > gap };
+}
+
 // Cache only a successfully applied native state; failed calls must be retryable.
 //
 // force=true 时无视缓存，直接把状态写进系统。缓存只是「我们以为的状态」，
-// 一旦系统那边被谁重置（窗口重建、Electron 重新加回分层样式、外部工具），
+// 一旦系统那边被谁重置（窗口重建、休眠唤醒、Electron 重新加回分层样式），
 // 缓存会永远认为「已经设过了」，之后再也不下发 —— 窗口就一直穿透，
 // 表现为「宠物看得见、鼠标能悬停、但按下去没有 pointerdown」，只有重启才恢复。
-// 鼠标真正进入宠物时强制下发一次，是唯一不需要高频轮询、又能自愈的时机。
+//
+// 更狠的一种：系统休眠/锁屏回来，Electron 自己的 ignore 标记也会跟真实窗口样式
+// 脱钩。这时只调 setIgnoreMouseEvents(false) 会被内部判成「没变化」直接跳过，
+// 我们这边以为写成功了，系统那边 WS_EX_TRANSPARENT 还挂着。所以强制路径
+// 先写一次反值、再写目标值，保证 native 一定发生状态迁移。
 function applyIgnore(window, ignore, force) {
   if (!window || window.isDestroyed()) return false;
   if (!force && window._qcIgnore === ignore) return false;
+  if (force) {
+    try { window.setIgnoreMouseEvents(!ignore, { forward: true }); } catch (e) {}
+  }
   window.setIgnoreMouseEvents(ignore, { forward: true });
   window._qcIgnore = ignore;
   return true;
 }
 
-module.exports = { shouldTakeOver, shouldRaise, probeDue, applyIgnore };
+module.exports = { shouldTakeOver, shouldRaise, probeDue, applyIgnore, desiredIgnore };

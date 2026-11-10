@@ -56,6 +56,11 @@
     /* 聊天记录只为主窗之外的面板服务：桌面气泡播完就没了，
        面板需要一个能往上翻的历史。只留最近 80 条，掉线清空。 */
     chatLog: [],
+    /* 未读：面板不在聊天页 / 不在前台时，对面发来的消息累加。
+       面板每次轮询都会报一次「我正看着」，readingAt 是这条心跳的时间。 */
+    unread: 0,
+    reading: false,
+    readingAt: 0,
     frameTimer: 0,
     stateTimer: 0,
     lookTimer: 0,
@@ -299,17 +304,42 @@
     }
   }
 
+  /* ---------------- 未读 ----------------
+   * 只数「对面发来的真人消息」：系统提示、自己发的不算，撤回要减回去。
+   * 面板在聊天页并且真的在前台时会一直说「我在看」，那段时间不累计。
+   * readingAt 是心跳时间：面板被强杀 / 崩溃时不会永远停在「已读」状态。 */
+  const unreadWatchers = new Set();
+  function setUnread(next) {
+    const v = Math.max(0, Math.min(999, Math.round(Number(next) || 0)));
+    if (v === S.unread) return;
+    S.unread = v;
+    for (const fn of unreadWatchers) { try { fn(v); } catch (e) {} }
+  }
+  function readingNow() {
+    return !!(S.reading && Date.now() - S.readingAt < 4000);
+  }
+  function markAllRead() {
+    let changed = false;
+    for (const m of S.chatLog) {
+      if (m.unread) { m.unread = false; changed = true; }
+    }
+    if (changed) setUnread(0);
+    return S.unread;
+  }
+
   /* 面板要的历史：最多 500 条，超出丢最旧的。
      图片只留 id/尺寸，不留 dataURL：这份日志每 60ms 会随帧走一遍 IPC，
      塞几张原图就能把一秒钟的 IPC 撑到几十兆。缩略图由面板按需来取。 */
-  function pushChat(entry) {
+  function pushChat(entry, incoming) {
     if (!entry) return;
-    S.chatLog.push({
+    const row = {
       at: entry.at || Date.now(),
       id: String(entry.id || '').slice(0, 64),
       fp: String(entry.fp || ''),
       nick: String(entry.nick || '').slice(0, 24),
-      text: String(entry.text || '').slice(0, 200),
+      /* 正文在进到这里之前已经按 1200 字素清洗过；
+         这里不再 slice —— 按 UTF-16 截会把 emoji 的代理对切成半个。 */
+      text: String(entry.text || ''),
       emoji: !!entry.emoji,
       self: !!entry.self,
       sys: !!entry.sys,
@@ -318,9 +348,21 @@
         w: Number(entry.img.w) || 0,
         h: Number(entry.img.h) || 0
       } : null,
-      recalled: !!entry.recalled
-    });
-    if (S.chatLog.length > 500) S.chatLog.splice(0, S.chatLog.length - 500);
+      recalled: !!entry.recalled,
+      hidden: false,
+      unread: false
+    };
+    if (incoming && !row.self && !row.sys && !readingNow()) {
+      row.unread = true;
+      setUnread(S.unread + 1);
+    }
+    S.chatLog.push(row);
+    if (S.chatLog.length > 500) {
+      const drop = S.chatLog.splice(0, S.chatLog.length - 500);
+      if (drop.some((m) => m.unread)) {
+        setUnread(S.unread - drop.filter((m) => m.unread).length);
+      }
+    }
   }
 
   function flushFrame() {
@@ -356,7 +398,8 @@
       try {
         api.sendPeerFrame({
           peers: peers, events: events, room: S.roomLabel, relays: S.relays,
-          joined: !!S.on, self: selfLook(), chat: S.chatLog.slice(-500)
+          joined: !!S.on, self: selfLook(), chat: S.chatLog.slice(-500),
+          unread: S.unread
         });
       } catch (e) {}
     }, 60);
@@ -482,7 +525,7 @@
       return;
     }
     const img = { id: row.iid, w: saved.w || 0, h: saved.h || 0 };
-    pushChat({ id: row.iid, fp: row.fp, nick: row.nick, text: '', img: img });
+    pushChat({ id: row.iid, fp: row.fp, nick: row.nick, text: '', img: img }, true);
     /* 桌面气泡也看一眼缩略图：缩略图只在这一次事件里带，不进聊天记录 */
     S.events.push({
       k: 'chat', fp: row.fp, nick: row.nick, text: '', ms: 5400,
@@ -625,7 +668,7 @@
           fp: fp,
           mid: mid,
           nick: String(env.payload.nick || snap.nick || '').slice(0, 24),
-          text: P.sanitizeText(env.payload.text, 200),
+          text: P.sanitizeChatText(env.payload.text, 1200),
           emoji: !!env.payload.emoji,
           ms: P.clampNum(env.payload.ms, 1200, 8000, 4200)
         });
@@ -633,9 +676,9 @@
           id: mid,
           fp: fp,
           nick: String(env.payload.nick || snap.nick || ''),
-          text: P.sanitizeText(env.payload.text, 200),
+          text: P.sanitizeChatText(env.payload.text, 1200),
           emoji: !!env.payload.emoji
-        });
+        }, true);
         break;
       }
 
@@ -646,6 +689,8 @@
         for (let i = S.chatLog.length - 1; i >= 0; i--) {
           const m = S.chatLog[i];
           if (m.id === ref && m.fp === fp && !m.self) {
+            /* 这条还没被看到：撤回相当于「没来过」，未读要减回去 */
+            if (m.unread) { m.unread = false; setUnread(S.unread - 1); }
             m.recalled = true;
             m.text = '';
             m.img = null;
@@ -851,6 +896,9 @@
     for (const row of pendingReceipts.values()) clearTimeout(row.timer);
     pendingReceipts.clear();
     S.chatLog.length = 0;
+    setUnread(0);
+    S.reading = false;
+    S.readingAt = 0;
     S.lastPose = null;
     S.lastPoseAt = 0;
 
@@ -927,7 +975,10 @@
     for (const row of pendingReceipts.values()) clearTimeout(row.timer);
     pendingReceipts.clear();
     S.chatLog.length = 0;
-    try { api.sendPeerFrame({ peers: [], events: [], chat: [], joined: false, room: '', relays: S.relays }); } catch (e) {}
+    setUnread(0);
+    S.reading = false;
+    S.readingAt = 0;
+    try { api.sendPeerFrame({ peers: [], events: [], chat: [], unread: 0, joined: false, room: '', relays: S.relays }); } catch (e) {}
     return { ok: true };
   }
 
@@ -967,8 +1018,35 @@
     if (action === 'status') {
       return {
         ok: true, on: S.on, room: S.roomLabel,
-        peers: S.table ? S.table.list().length : 0
+        peers: S.table ? S.table.list().length : 0,
+        unread: S.unread
       };
+    }
+
+    /* 面板在聊天页并且前台时每 900ms 报一次；on=true 就顺手把未读清零。
+       不这样做的话，用户正看着聊天窗、红圈还在一条一条往上加。 */
+    if (action === 'chat-reading') {
+      const on = cmd.on !== false;
+      S.reading = on;
+      S.readingAt = on ? Date.now() : 0;
+      if (on) markAllRead();
+      return { ok: true, unread: S.unread };
+    }
+
+    /* 本地删除：只在这台电脑上消失，对方那边照旧。
+       不删文件、不发网络消息 —— 连系统提示都不留，跟微信的「删除」一致。 */
+    if (action === 'chat-hide') {
+      const id = String(cmd.id || '').slice(0, 64);
+      if (!id) return { ok: false, reason: 'bad-id' };
+      for (let i = S.chatLog.length - 1; i >= 0; i--) {
+        const m = S.chatLog[i];
+        if (m.id !== id) continue;
+        if (m.unread) { m.unread = false; setUnread(S.unread - 1); }
+        m.hidden = true;
+        break;
+      }
+      flushFrame();
+      return { ok: true };
     }
 
     /* 立 / 改木牌。主进程负责落盘，这里只负责让房间里的其他人马上看到。 */
@@ -1021,7 +1099,7 @@
     }
 
     if (action === 'say') {
-      const text = P.sanitizeText(cmd.text, 200);
+      const text = P.sanitizeChatText(cmd.text, 1200);
       if (!text) return { ok: false, reason: 'empty' };
       /* 消息 id 由发送方生成：撤回时发送方和接收方都要靠它对上号。 */
       const mid = eid();
@@ -1032,6 +1110,17 @@
           id: mid, fp: 'self', nick: S.nick || '我', text: text,
           emoji: !!cmd.emoji, self: true
         });
+        /* 发的是表情：自己这边也播同一个动作。
+           以前只有对面会反应，发的人只看到一句气泡，像对着墙说话。 */
+        if (cmd.emoji) {
+          try {
+            const act = (Q.peerExtra && Q.peerExtra.emojiAction)
+              ? Q.peerExtra.emojiAction(text)
+              : '';
+            const node = Q.mascot && Q.mascot.getEl && Q.mascot.getEl();
+            if (node) Q.motion.preview(node, act || 'magic');
+          } catch (e) {}
+        }
         /* 本机桌宠也要冒一次泡：面板里打字，屏幕上那只才像在「说」这句话。
            对面由对方的访客层负责，两边各冒自己那一下。 */
         try { api.sayLocal(text, 4200); } catch (e) {}
@@ -1101,7 +1190,15 @@
     command: command,
     connect: connect,
     leave: leave,
-    status: () => command({ action: 'status' })
+    status: () => command({ action: 'status' }),
+    /* 主窗要在桌宠头顶挂未读红点，这里给一个不用轮询的订阅口 */
+    unread: () => S.unread,
+    onUnread: (fn) => {
+      if (typeof fn !== 'function') return () => {};
+      unreadWatchers.add(fn);
+      try { fn(S.unread); } catch (e) {}
+      return () => unreadWatchers.delete(fn);
+    }
   };
 
   api.onAnchor((a) => { S.anchor = a; });

@@ -35,14 +35,36 @@ nav button {font-size:11px;padding:8px 10px;border-color:transparent;background:
 nav button[aria-pressed=true] {background:#93a7ff22;color:var(--qc-text,#e5ecff);border-color:#a7baff32;}
 .collection-heading {display:flex;align-items:center;justify-content:space-between;margin:20px 1px 12px;flex-shrink:0;}
 h2 {font-size:12px;font-weight:600;margin:0;}.count {font-size:10px;color:var(--qc-dim,#8498bf);}
-.grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;overflow-y:auto;min-height:0;align-content:start;padding:2px 4px 6px 2px;scrollbar-width:thin;scrollbar-color:#65739455 transparent;}
+.grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;overflow-y:auto;min-height:0;align-content:start;padding:6px 4px 8px 2px;scrollbar-width:thin;scrollbar-color:#65739455 transparent;}
 .item-wrap {position:relative;min-width:0;}
-.item {position:relative;width:100%;height:140px;border-radius:13px;padding:0 0 10px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;overflow:hidden;}
-.item.selected {border-color:#a7b7ff;background:#8f9cfc1c;box-shadow:inset 0 0 0 1px #a7b7ff30;}
+.item {position:relative;width:100%;height:140px;border-radius:13px;padding:0 0 10px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;overflow:hidden;transition:background .15s,border-color .15s,box-shadow .15s,transform .15s;}
+/* 悬停：只要鼠标扫过就要看得见「现在是这一套」。
+   之前全靠全局 button:hover 的 4% 白底，深色底上几乎分辨不出来。
+   主题的通用按钮规则特异性是 (0,2,1)，比 .item:hover (0,2,0) 高，
+   所以这几个关键状态必须 !important，否则会被主题的底色整个盖掉。 */
+.item:hover,.item:focus-visible {
+  border-color:color-mix(in srgb,var(--qc-accent,#a7b7ff) 70%,transparent) !important;
+  background:color-mix(in srgb,var(--qc-accent,#a7b7ff) 16%,var(--qc-soft,transparent)) !important;
+  box-shadow:0 7px 20px #050a1740, inset 0 0 0 1px color-mix(in srgb,var(--qc-accent,#a7b7ff) 45%,transparent);
+  transform:translateY(-2px);
+}
+.item:hover .item-name,.item:focus-visible .item-name {color:color-mix(in srgb,var(--qc-text,#eef3ff) 62%,var(--qc-accent,#a7b7ff)) !important;}
+.item:hover .mini-stage {filter:brightness(1.07) saturate(1.04);}
+.item.selected {
+  border-color:color-mix(in srgb,var(--qc-accent,#a7b7ff) 82%,transparent) !important;
+  background:color-mix(in srgb,var(--qc-accent,#a7b7ff) 20%,var(--qc-soft,transparent)) !important;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--qc-accent,#a7b7ff) 55%,transparent) !important;
+}
+.item.selected::before {
+  content:'';position:absolute;inset:0;border-radius:12px;pointer-events:none;
+  box-shadow:inset 0 0 22px color-mix(in srgb,var(--qc-accent,#a7b7ff) 26%,transparent);
+}
+.item.selected:hover {transform:none;}
 .mini-stage {height:94px;display:flex;align-items:center;justify-content:center;width:100%;padding-top:0;padding-bottom:12px;}
-.item-name {font-size:10px;line-height:1.5;color:var(--qc-text,#c2d0ec);}
-.check {position:absolute;top:6px;right:7px;color:#d7e0ff;font-size:11px;}
-.delete {position:absolute;top:5px;right:5px;background:#202b42;width:23px;height:23px;font-size:15px;}
+.item-name {font-size:10px;line-height:1.5;color:var(--qc-text,#c2d0ec);transition:color .15s;}
+.check {position:absolute;top:6px;right:7px;color:#e4ebff;font-size:11px;text-shadow:0 0 6px #6d83ffaa;}
+.delete {position:absolute;top:5px;right:5px;background:#202b42;width:23px;height:23px;font-size:15px;opacity:0;transition:opacity .15s;}
+.item-wrap:hover .delete,.item-wrap:focus-within .delete {opacity:1;}
 .empty {grid-column:1/-1;text-align:center;color:var(--qc-sub,#9cafd3);font-size:12px;line-height:2;padding:30px 0;}
 footer {display:flex;align-items:center;justify-content:space-between;padding:12px 20px;border-top:1px solid #a4b4e31a;background:#10172844;flex-shrink:0;gap:12px;}
 .status {font-size:11px;color:var(--qc-sub,#b7c6e5);}.done {border:0;padding:9px 24px;background:linear-gradient(135deg,#6d91ef,#8c7ade);font-size:12px;color:#fff;}

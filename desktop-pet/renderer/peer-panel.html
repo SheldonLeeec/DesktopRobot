@@ -121,7 +121,7 @@
     height: 2px; border-radius: 2px; background: #5b8dff;
   }
 
-  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .body[hidden] { display: none; }
 
   /* ---------------- 聊天 ---------------- */
@@ -135,6 +135,8 @@
     padding: 7px 10px; border-radius: 10px;
     background: rgba(255, 255, 255, .07);
     font-size: 12.5px; line-height: 1.5; word-break: break-word;
+    /* 聊天正文可以写多行了（Shift+Enter），换行要原样保留 */
+    white-space: pre-wrap;
     user-select: text;
   }
   .msg.self { align-self: flex-end; align-items: flex-end; }
@@ -144,32 +146,48 @@
   .msg.emoji .bubble { font-size: 26px; line-height: 1.2; padding: 4px 8px; background: transparent; }
 
   .composer { position: relative; flex-shrink: 0; border-top: 1px solid rgba(255, 255, 255, .07); padding: 8px 12px 12px; }
-  /* 表情收进右下角的弹出面板：不再常年占一行，点 😊 才出来 */
+  /* 表情收进右下角的弹出面板：不再常年占一行，点 😊 才出来。
+     48 个表情 + 分组标题，超出高度就滚动，不把输入框顶出去。 */
   .emoji-pop {
-    position: absolute; right: 12px; bottom: 54px; z-index: 8;
-    display: grid; grid-template-columns: repeat(6, 32px); gap: 3px;
+    position: absolute; right: 12px; bottom: 100%; z-index: 8;
+    display: grid; grid-template-columns: repeat(6, 30px); gap: 2px;
     padding: 8px; border-radius: 12px;
+    max-height: min(300px, 46vh); overflow-y: auto;
     background: rgba(24, 30, 43, .97);
     border: 1px solid rgba(255, 255, 255, .12);
     box-shadow: 0 14px 34px rgba(0, 0, 0, .5);
+    scrollbar-width: thin;
   }
   .emoji-pop[hidden] { display: none; }
-  .emoji-pop button {
-    width: 32px; height: 32px; border-radius: 8px; cursor: pointer;
-    background: transparent; border: 1px solid transparent; font-size: 18px; line-height: 1; padding: 0;
+  .emoji-pop .emoji-group {
+    grid-column: 1 / -1; padding: 5px 2px 1px;
+    font-size: 10px; letter-spacing: .4px; color: var(--qc-sub, #8c9ab2);
   }
-  .emoji-pop button:hover { background: rgba(255, 255, 255, .10); border-color: rgba(255, 255, 255, .10); }
+  .emoji-pop .emoji-group:first-child { padding-top: 1px; }
+  .emoji-pop button {
+    width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+    background: transparent; border: 1px solid transparent; font-size: 17px; line-height: 1; padding: 0;
+    transition: background .12s, border-color .12s, transform .12s;
+  }
+  /* 主题把按钮底色钉成了 transparent !important（(0,2,1)），
+     悬停要用更高特异性再压回去，否则只有缩放、没有高亮。 */
+  .composer .emoji-pop button:hover {
+    background: color-mix(in srgb, var(--qc-accent, #6d8dff) 18%, transparent) !important;
+    border-color: color-mix(in srgb, var(--qc-accent, #6d8dff) 42%, transparent) !important;
+    transform: scale(1.08);
+  }
   .emoji-pop button:disabled { opacity: .4; cursor: not-allowed; }
-  .inputrow { display: flex; gap: 8px; }
-  .inputrow input {
-    flex: 1; min-width: 0; height: 34px;
+  .inputrow { display: flex; gap: 8px; align-items: flex-end; }
+  .inputrow textarea {
+    flex: 1; min-width: 0; height: 34px; max-height: 96px; resize: none;
     background: rgba(255, 255, 255, .055);
     border: 1px solid rgba(255, 255, 255, .10);
-    border-radius: 9px; padding: 0 11px; color: #eef2f8; font-size: 12.5px; outline: none;
+    border-radius: 9px; padding: 7px 11px; color: #eef2f8; font-size: 12.5px; line-height: 1.5; outline: none;
+    font-family: inherit; overflow-y: auto;
     -webkit-user-select: text; user-select: text;
   }
-  .inputrow input:focus { border-color: rgba(110, 160, 255, .6); }
-  .inputrow input::placeholder { color: #6d7789; }
+  .inputrow textarea:focus { border-color: rgba(110, 160, 255, .6); }
+  .inputrow textarea::placeholder { color: #6d7789; }
 
   /* ---------------- 引导 ---------------- */
   .onboard { flex: 1; overflow: auto; padding: 22px 20px; }
@@ -324,11 +342,11 @@
   .friend-row.request { border-color:#6c94cd; background:#26374e; flex-wrap:wrap; }
   .friend-row button { flex-shrink:0; }
   .friend-row button[data-friend-action=allow], .friend-row button[data-friend-action=accept], .friend-row button[data-friend-action=add] { background:#4c61ac; border-color:#7589d4; }
-  /* 回到最新：右下角一颗小圆箭头，不再横一条大按钮挡视线 */
+  /* 回到最新：右下角一颗小圆箭头。放在聊天页内部，别压到面板边框和滚动条 */
   .chat-latest {
-    position: fixed;
-    right: 22px;
-    bottom: 96px;
+    position: absolute;
+    right: 30px;
+    bottom: 72px;
     width: 34px;
     height: 34px;
     padding: 0;
@@ -346,6 +364,8 @@
     cursor: pointer;
   }
   .chat-latest:hover { background: #35496a; border-color: #6b83a9; }
+  /* 表情面板展开时它会正好压在同一个角落，先让位 */
+  body.emoji-open .chat-latest { opacity: 0; pointer-events: none; }
 
   /* 好友列表：分组标题 + 在线状态点，别再像设置页那样一条条糊上去 */
   .friend-stat { display:flex; gap:10px; align-items:center; color:#9fb3d1; font-size:12px; margin:2px 0 12px; }
@@ -427,18 +447,44 @@
     border-radius: 7px; cursor: zoom-in;
     background: #0d1420;
   }
-  .msg .recall {
-    align-self: flex-end; margin-top: 2px; padding: 0 2px;
-    border: 0; background: transparent; color: #7d8ba3;
-    font-size: 10.5px; cursor: pointer; opacity: 0;
-    transition: opacity .12s;
+  /* 消息右键菜单：跟好友菜单同一套观感，但更紧凑 */
+  .msg-menu {
+    position: fixed; z-index: 3000; min-width: 136px; padding: 5px;
+    border: 1px solid #536584; border-radius: 10px;
+    background: #202a3b; box-shadow: 0 12px 30px #000a;
   }
-  .msg:hover .recall, .msg .recall:focus-visible { opacity: 1; }
-  .msg .recall:hover { color: #d7e3f7; text-decoration: underline; }
+  .msg-menu[hidden] { display: none; }
+  .msg-menu button {
+    display: block; width: 100%; padding: 8px 10px; text-align: left;
+    border: 0; border-radius: 7px; background: transparent;
+    color: #e7edf7; font-size: 12.5px; cursor: pointer;
+  }
+  .msg-menu button:hover { background: #354762; }
+  .msg-menu button.danger { color: #ffb0a6; }
+  .msg-menu button.danger:hover { background: #5a3036; }
+  .msg-menu .sep { height: 1px; margin: 4px 6px; background: #3a4a63; }
   .msg.recalled .bubble {
     background: transparent; color: #6f7a8c;
     font-size: 11px; font-style: italic; padding: 2px 0;
   }
+
+  /* 页签上的未读红圈：跟桌宠头顶那颗是同一套视觉。
+     参考 Material 3 / Telegram 的做法：16px 高、999 圆角、11px/600 数字、
+     半透明底 + 一圈很淡的高光。之前那条纯亮红渐变太抢眼，像报错。 */
+  .tab-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 16px; height: 16px; padding: 0 5px;
+    margin-left: 5px; vertical-align: 1px; border-radius: 999px;
+    background: rgba(186, 62, 54, .88);
+    color: #fff; font-size: 10px; font-weight: 600; line-height: 1;
+    letter-spacing: .2px; font-variant-numeric: tabular-nums;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 1px 4px rgba(120, 30, 25, .28);
+    backdrop-filter: blur(4px);
+  }
+  .tab-badge[hidden] { display: none; }
+  /* 主题给所有 span 上了 color: var(--qc-text) !important，特异性 (0,2,1)。
+     只有用 id 才压得住，否则浅色主题下是深棕字压在红底上。 */
+  #chatBadge { color: #fff !important; }
 
   /* 点开看全貌 */
   .lightbox {
@@ -457,6 +503,20 @@
     position: absolute; left: 0; right: 0; bottom: 14px;
     text-align: center; color: #95a3b8; font-size: 11.5px;
   }
+
+  /* 聊天页自己的轻提示：浮在输入框上方，两秒后自己走 */
+  .mini-toast {
+    position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%);
+    z-index: 2500; max-width: 76%;
+    padding: 7px 14px; border-radius: 999px;
+    background: rgba(31, 40, 57, .96); border: 1px solid rgba(255,255,255,.12);
+    color: #e6edfa; font-size: 12px; line-height: 1.5;
+    box-shadow: 0 10px 26px #0008; pointer-events: none;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mini-toast[hidden] { display: none; }
+  .mini-toast.bad { color: #ffc4bb; border-color: rgba(226, 88, 74, .5); }
+  .mini-toast.ok { color: #b8f0cd; border-color: rgba(86, 214, 139, .38); }
 
   /* 留言弹窗里的预设 */
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
@@ -519,7 +579,7 @@
 
     <section class="pane">
       <nav class="tabs">
-        <button data-tab="chat" class="on">聊天</button>
+        <button data-tab="chat" class="on">聊天 <span class="tab-badge" id="chatBadge" hidden></span></button>
         <button data-tab="friends">好友 <span id="friendBadge"></span></button>
         <button data-tab="play">互动</button>
         <button data-tab="set">设置</button>
@@ -550,7 +610,7 @@
           <div class="emoji-pop" id="emojiPop" hidden role="dialog" aria-label="选择表情"></div>
           <div class="inputrow">
             <button class="photo" id="btnPhoto" type="button" title="发送照片（也可以直接粘贴图片）">🖼</button>
-            <input id="text" maxlength="60" placeholder="说点什么…（回车发送）" autocomplete="off">
+            <textarea id="text" rows="1" placeholder="说点什么…（回车发送，Shift+回车换行）" autocomplete="off"></textarea>
             <button class="photo" id="btnEmoji" type="button" title="表情" aria-label="表情" aria-expanded="false">😊</button>
             <button class="btn primary" id="btnSend" style="height:34px">发送</button>
           </div>
@@ -759,6 +819,11 @@
   <img id="lightboxImg" alt="照片">
   <div class="lb-meta" id="lightboxMeta"></div>
 </div>
+
+<!-- 消息右键菜单：撤回 / 删除 / 复制 / 查看 / 下载。放在最外层，免得被 .app 的圆角裁掉 -->
+<div id="msgMenu" class="msg-menu" hidden role="menu"></div>
+<!-- 聊天里的小提示（保存照片 / 撤回失败 / 照片已发出），设置页的 savebar 在聊天页看不到 -->
+<div class="mini-toast" id="chatToast" hidden role="status" aria-live="polite"></div>
 
 <div class="grip" id="grip" title="拖动调整窗口大小"></div>
 <!-- 活动和留言的文案与桌宠上保持一致（只取文案函数，不挂样式） -->

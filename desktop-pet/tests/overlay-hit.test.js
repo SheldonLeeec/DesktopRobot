@@ -67,5 +67,17 @@ test('force 无视缓存，强制把状态写进系统', () => {
   assert.equal(applyIgnore(w, false), false, '这正是修复前的死锁：永远不再下发');
   assert.equal(applyIgnore(w, false, true), true, 'force 必须真的调用系统接口');
   assert.equal(native, false);
-  assert.equal(calls.length, 2);
+  /* 强制路径先写反值再写目标值：休眠唤醒后 Electron 内部标记可能与真实样式
+     脱钩，只写目标值会被内部判成「没变化」而跳过。 */
+  assert.deepEqual(calls.slice(1), [true, false], '先反后正，保证 native 真的迁移');
+});
+
+/* 锁屏/唤醒后 mousemove 转发可能失效，渲染层的 peer:mouse 发不出来；
+   主进程的轮询必须自己决定「强制重发」，否则又会卡死在穿透状态。 */
+test('desiredIgnore：进入宠物强制一次，悬停每 3 秒兜底', () => {
+  const { desiredIgnore } = require('../overlay-hit');
+  assert.deepEqual(desiredIgnore(true, false, 0, 1e6), { ignore: false, force: true }, '刚进入必须强制');
+  assert.deepEqual(desiredIgnore(true, true, 1e6, 1e6 + 1000), { ignore: false, force: false }, '1 秒内不重复');
+  assert.deepEqual(desiredIgnore(true, true, 1e6, 1e6 + 3100), { ignore: false, force: true }, '超过 3 秒兜底一次');
+  assert.deepEqual(desiredIgnore(false, true, 1e6, 1e6 + 100), { ignore: true, force: false }, '离开就恢复穿透');
 });

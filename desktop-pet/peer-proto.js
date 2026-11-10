@@ -24,18 +24,18 @@
   ]);
 
   const MAX_BYTES = {
-    hello: 8192, state: 1024, appearance: 4096, action: 1024, chat: 2048,
-    /* 一条消息最多 60 个字，图片是一张照片切出来的一片 —— 两者不是一个量级。
-       trystero 的 data channel 在 16KB 附近会从「直发」切到「先发文件提案」，
-       而我们只接了 onMessage，所以单条信封必须留在 16KB 以下。
+    hello: 8192, state: 1024, appearance: 4096, action: 1024, chat: 4096,
+    /* 聊天正文最长 1200 个字（按字素算）。1200 个中文 ≈ 2.4KB UTF-8，
+       1200 个 emoji ≈ 9.6KB，仍远低于 trystero 在 16KB 附近切文件提案的阈值。
+       图片是一张照片切出来的一片 —— 两者不是一个量级。
        12000 字符的 base64 + JSON 外壳 ≈ 12.2KB，安全。 */
     img: 13000, recall: 512,
     duo: 1024, effect: 1024, prank: 1024, friend: 1024, ack: 1024, ping: 128, pong: 128, bye: 128
   };
 
-  /* scan() 的字符串上限默认 512。图片分片是这条规则唯一的例外：
+  /* scan() 的字符串上限默认 512。图片分片和聊天正文各放宽一档：
      按类型放宽，而不是整体放宽 —— 别让聊天消息也能塞进 12KB 文本。 */
-  const MAX_STRING = { img: 12288 };
+  const MAX_STRING = { img: 12288, chat: 2600 };
 
   /* 令牌桶消耗：聊天和动作最贵，心跳免费。
      图片按「片」记 1 —— 它实际走 peer-net 里单独的一只大桶（capacity 220）：
@@ -87,6 +87,22 @@
     const t = String(s == null ? '' : s)
       .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
       .replace(/\s+/g, ' ')
+      .trim();
+    const g = graphemes(t);
+    return g.length > limit ? g.slice(0, limit).join('') : t;
+  }
+
+  /* 聊天正文和昵称不一样：要保留换行。
+     只统一换行符、去掉控制字符、收拾行尾空格和空行，再按字素限长。
+     以前套用 sanitizeText 会把 \s+ 全压成空格，Shift+Enter 分的段全丢。 */
+  function sanitizeChatText(s, max) {
+    const limit = max == null ? 1200 : max;
+    const t = String(s == null ? '' : s)
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+      .replace(/[ \t\u00a0]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
       .trim();
     const g = graphemes(t);
     return g.length > limit ? g.slice(0, limit).join('') : t;
@@ -496,7 +512,7 @@
   return {
     VERSION, TYPES, MAX_BYTES, MAX_STRING, COST, PEER_STATE, WEAR_SLOTS,
     parseRelayUrls, parseTurnServers, MAX_RELAYS, MAX_TURNS,
-    isPlainObject, clamp, clampNum, str, graphemes, sanitizeText,
+    isPlainObject, clamp, clampNum, str, graphemes, sanitizeText, sanitizeChatText,
     validateEnvelope, SeqWindow, EventDeduper, RateLimiter, PeerTable,
     sanitizeWear, normalizeAnchor, denormalizePoint, parseVersion, compareVersion
   };

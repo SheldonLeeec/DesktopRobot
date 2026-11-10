@@ -1849,3 +1849,185 @@ const head = Math.min(100 * scale, a.height - 34); // 上方 100×缩放
 
 新增测试：左边距 ≤ 45px、顶部 ≤ 90px；传入 40×40 的贴图时边距同步缩到 22px。
 全量 272 条单测全绿，`peer-layout-ui` / `peer-layout-multi-ui` / `peer-drag-stuck` 全 PASS。
+
+---
+
+## 2026-11-10 17:10 · 0.26.2 锁屏回来后再次拖不动
+
+用户报：锁屏 → 回来 → 先一个人，几秒后其他人重新上线，然后**拖不动别人，
+但自己还能拖自己**。
+
+### 为什么 0.26.1 没堵住
+
+0.26.1 的强制下发挂在 `peer:mouse`（渲染层上报「鼠标进入宠物」）上。
+这条消息的前提是渲染层还能收到 `mousemove`。而锁屏/唤醒会重建桌面合成层，
+`setIgnoreMouseEvents(true, { forward: true })` 的转发可能失效 ——
+鼠标移动不再送进页面 → `peer:mouse` 永远不发 → 强制下发也永远不触发。
+主进程的 120ms 轮询虽然算出了 `take=1`，但 `applyIgnore` 因缓存相同直接跳过，
+于是又回到「看得见、点不动」的死锁。
+
+日志侧写：唤醒后 `[overlay] ignore=false` 只在个别时刻由轮询补上，
+大多数 `take=1` 的采样里没有对应的下发记录。
+
+### 改法
+
+1. 把「这轮该 ignore 还是该接管、要不要强制」抽成纯函数
+   `overlay-hit.desiredIgnore(take, prevTake, lastForceAt, now)`：
+   刚进入 → 强制；持续悬停 → 每 3 秒兜底；离开 → 恢复穿透。
+2. 主进程轮询直接用这个结果调用 `setOverlayIgnore(ignore, force)`，
+   **完全不再依赖渲染层**。
+3. 监听 `powerMonitor` 的 `unlock-screen` / `resume`：把 `_qcIgnore`、
+   `overlayTakePrev`、`overlayHoverPrev` 全部作废，下一轮轮询重新判定并强制下发，
+   同时记一行 `[overlay] session-unlock` / `session-resume` 便于回溯。
+
+### 验证
+
+- 新增 1 条 `desiredIgnore` 真值表（刚进入 / 1 秒内 / 3.1 秒 / 离开），
+  全量单测 **273 条全绿**；
+- `peer-drag-stuck` / `peer-hover-ui` / `peer-layout-multi-ui` 全 PASS。
+
+---
+
+## 2026-11-10 17:41 · 聊天右键菜单、未读提醒、照片下载、衣橱悬停
+
+用户提了五件事，都是「看起来小、其实各有各的根因」：
+
+### 1. 撤回不要 hover 按钮，改成右键菜单
+
+现象：鼠标停在消息上，下面才冒出一行「↩ 撤回」。用户要微信那种右键。
+改法：
+- `renderChat` 不再输出 `.recall` 按钮，消息节点上带 `data-mid` / `data-self`；
+- `#msgMenu` 是一个自绘菜单（和好友菜单同一套观感），右键消息才出现；
+- 自己的、2 分钟内的消息才有「撤回」；别人的消息只有复制 / 删除 / 下载；
+- 菜单在滚动、失焦、Esc、点空白处都会收掉。
+
+### 2. 新增「删除」，只在本机隐藏
+
+需求是「删除后我这边看不到，对方聊天框里还在」，所以它不能走网络。
+- 面板把 id 记进 `hiddenIds`（localStorage `qc.peer.hidden`，换房间清空），
+  同时调 `peerCommand('chat-hide')` 让联机层把 `chatLog` 里那条标成 `hidden`；
+- `peer-net` 只标记、不发信封，所以对方完全无感；
+- 渲染时 `hidden / hiddenIds` 一起过滤，删掉最后一条也不会把「最后一条」判断弄错。
+
+### 3. 未读红圈
+
+需求是像微信一样的小红圈 + 白字，点进去清零。
+- 数字的唯一真源放在 `peer-net`：收到对面真人消息（文字/照片）就 +1，
+  系统提示、自己发的不算，撤回一条未读会减回去；
+- 面板每 900ms 调 `status` 时顺便报 `chat-reading {on}`（聊天页可见 + 窗口有焦点
+  才算「正在看」），联机层据此清零并停止累计；`readingAt` 当心跳，
+  面板被强杀 4 秒后自动恢复计数，不会永远停在已读；
+- 面板：`聊天` 页签上一颗红圈（`#chatBadge`）。主题给所有 span 强上了
+  `color: var(--qc-text) !important`，普通类名压不住，最后得用 `#chatBadge`；
+- 桌宠：右上角同一套红圈（`pet.js` 的 `.qc-unread`），通过 `Q.peer.onUnread`
+  订阅。有未读时点桌宠直接打开聊天面板，没未读仍是原来的本地对话面板；
+- 面板关闭时主进程补一条 `chat-reading {on:false}`，否则关窗后再来消息会被当成已读。
+
+### 4. 「回到最新」压边框
+
+`.chat-latest` 原来是 `position: fixed; right: 22px; bottom: 96px`，
+相对整个窗口定位，圆钮右半边正好压在面板边框 / 滚动条上。
+改成 `#tab-chat`（`.body`，已经加了 `position: relative`）里的
+`position: absolute; right: 30px; bottom: 72px`：右边留 30px（含 8px 滚动条），
+底边落在输入框上方 18px。表情面板展开时（`body.emoji-open`）先隐藏，避免同角重叠。
+
+### 5. 照片右键下载
+
+- 大图（lightbox）右键 →「下载照片…」/「复制图片」；聊天里的照片右键也有这两项；
+- 主进程新增 `peer:image-save`：弹系统保存框，把聊天原图 `copyFileSync` 到用户选的位置，
+  默认文件名 `桌宠照片-YYYYMMDD-HHMMSS.jpg`，不覆盖同名文件；
+- 面板新加 `.mini-toast`：以前 `toast()` 写的是设置页的 `#saveMsg`，
+  在聊天页根本看不见，保存成功/失败都像没反应。照片发送的提示也一起改成它了。
+
+### 6. 衣橱悬停
+
+现象：只有点下去（`aria-pressed`）才有变化，鼠标扫过去看不出停在哪。
+根因是衣橱卡片完全靠全局 `button:hover` 的 4% 白底 + 主题的通用按钮规则，
+而主题规则特异性是 (0,2,1)，比 `.item:hover` (0,2,0) 高，连边框都被盖回主题色。
+改法：`.item:hover` 用 `!important` 覆盖边框 / 底色 / 内发光，加 2px 上浮和投影，
+名字颜色向 `--qc-accent` 偏一点；`.item.selected` 也同样钉住，
+收藏夹的删除按钮改成悬停才出现。
+
+### 验证
+
+- `npm test`：273 条全绿；
+- `tests/peer-social-ui.cjs`：新增右键撤回 / 本地删除 / 未读红圈 / 大图下载断言，
+  PASS（顺手把它的 userData 隔离到临时目录 —— 删除状态存在 localStorage，
+  不隔离会让下一次跑测试时消息已经被删掉）；
+- `tests/peer-chat-scroll-ui.cjs` PASS；`tests/wardrobe-ui.cjs` 13 项全 PASS；
+- `tools/audit-ui.js` 在这台机器上仍然 `UnknownVizError`（和本次改动无关），
+  改用逐像素采样确认：右键菜单底色 32,42,59、页签红圈白字 255,255,255。
+
+---
+
+## 2026-11-10 18:19 · 多屏记忆 / 表情动作 / 未读徽标重做 / 解除 60 字上限
+
+### 1. 多屏：记住「上次开在哪块屏、什么位置」
+
+现象：以前只存宽高，位置每次按桌宠重新算。朋友把桌宠丢在小屏、聊天拖到主屏，
+下次打开又贴回小屏。
+改法：
+- 新增 `peer-panel-place.js`（纯函数）：`pickDisplay` 先认上次的 `displayId`，
+  屏没了就按上次坐标找最近的一块，再不行才用桌宠所在屏；`fitPanel` 把尺寸和
+  坐标夹进这块屏的 `workArea`。
+- `userData/peer-panel.json` 从 `{width,height}` 扩成
+  `{width,height,x,y,displayId}`；老文件没有 x/y，自动按「第一次打开」处理。
+- `move` / `resize` 防抖 320ms 落盘，`close` 再兜一次。注意 `closePeerPanel`
+  要先保存再清 `peerPanelWin`，否则关窗那一帧读不到窗口。
+- 真机验证：临时 profile 写入 `x=200,y=100` → 启动面板 → 关窗后文件仍是
+  `200/100`，说明读回来的位置被原样用上。
+
+### 2. 表情：从 12 个到 48 个，并且每个都有动作
+
+查了一下：**以前 12 个表情全都只播同一个 `magic`（星愿施法）**，
+`peers.js` 里只有一句 `if (ev.emoji) preview(n.bot,'magic')`，
+根本不存在「一个表情一个动作」。
+改法：
+- `peer-extra.js` 里集中定义 4 组 × 12 个表情 + `EMOJI_ACTION` 映射，
+  从 motion 现有的 22 个快速动作里挑了 14 个合适的：😂→dance、💤→float、
+  ❤️→bloom、👀→scan、🎉→magic……
+- 查找前去掉 `U+FE0F`（变体选择符），`❤` 和 `❤️` 都能对上。
+- 收到表情 → 访客层播对应动作；自己发 → 本机桌宠也播同一个，
+  以前只有对面会动，发的人只看到一句气泡。
+- 桌面气泡正文只预览前 140 个字，完整内容留在面板里，避免一条长文糊满屏。
+- 面板选择器改成 4 个分组、6 列、最高 300px 滚动；分组和映射写在同一处，
+  加表情只改一个文件。
+- 测试：`peer-emoji.test.js` 遍历分组，保证每个表情都有映射且动作真实存在。
+
+### 3. 未读徽标：从「亮红报错感」改成 16px 半透明胶囊
+
+参考：
+- Material Design 3：计数徽标 16px 高、min-width 16、padding 0 4、999 圆角、
+  11px/16px、weight 500；小圆点 6px。
+- Telegram iOS：未读徽标 18pt、min-width 18、padding 0×6、600 字重、
+  等宽数字、弹簧入场。
+- Ant Design：默认 99+ 封顶，small 尺寸 14px。
+- PatternFly：未读用蓝、需要立刻注意才用红；plain 变体是透明底。
+
+改法：16px 高、半透明砖红 `rgba(186,62,54,.88)`、白色 600 字重 10px、
+`font-variant-numeric: tabular-nums`、内侧 1px 高光 + 很淡的投影，
+数字变化用 0.32s 的缩放淡入，不再用亮红渐变。页签和桌宠头顶用同一套。
+
+### 4. 解除 60 字上限
+
+现象：朋友说不到 50 个字就被截断。根因是输入框 `maxlength="60"`
+（UTF-16 计数，中文 + 标点 + emoji 很容易提前撞到），另外协议层还有
+`MAX_BYTES.chat = 2048`、`sanitizeText(...,200)` 两道限制。
+改法：
+- 输入框从 `<input maxlength=60>` 换成可自增高的 `<textarea>`：
+  Enter 发送、Shift+Enter 换行，最高 96px，超过内部滚动。
+- 新增 `sanitizeChatText`：保留换行、收掉连续空行、按字素限 1200 字；
+  `peer-net` 收发都用它，气泡 `white-space: pre-wrap` 原样显示换行。
+- 协议：`MAX_STRING.chat` 2600、`MAX_BYTES.chat` 4096；
+  1200 个 emoji 约 9.6KB，仍低于 trystero 16KB 的文件提案阈值。
+- 超过 1200 字不静默截断，弹一句「这条消息有 N 字，最多 1200 字」。
+- `pushChat` 不再按 UTF-16 slice，避免把 emoji 代理对切成半个。
+
+### 验证
+
+- `npm test`：287 条全绿（新增位置记忆 9 条、表情映射 4 条、长文清洗 1 条）；
+- `peer-social-ui`：300 字完整发出、48 个表情/4 组、徽标数字，PASS；
+- `peer-social-overlay-ui`：😂→dance、💤→float、❤️→bloom，PASS；
+- `peer-chat-scroll-ui`、`wardrobe-ui` 全 PASS；
+- 真机启动一次面板确认位置落盘；截图确认输入框三行自增高、表情面板不压输入框、
+  徽标为半透明深红。

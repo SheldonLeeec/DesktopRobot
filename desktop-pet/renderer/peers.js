@@ -240,6 +240,11 @@
     const t = b.querySelector('.qc-bot-bubble-txt');
     const who = nick ? nick + '：' : '';
     const line = who + String(text || '');
+    /* 聊天正文现在可以写很长，桌面气泡只留前 140 个字：
+       完整内容在面板里看，气泡太大会糊住半个屏幕。 */
+    const preview = Array.from(line).length > 140
+      ? Array.from(line).slice(0, 140).join('') + '…'
+      : line;
 
     /* 上一句的照片要清掉，否则「说完照片再说文字」会一直挂着旧图 */
     const old = b.querySelector('.qc-bot-bubble-img');
@@ -254,7 +259,7 @@
       b.appendChild(im);
       b.title = line ? line : (nick ? nick + ' 发来一张照片' : '发来一张照片');
     } else {
-      t.textContent = line;
+      t.textContent = preview;
       b.title = line;
     }
     b.dataset.show = '1';
@@ -561,7 +566,14 @@
 
     if (ev.k === 'chat') {
       sayOn(n, ev.nick, ev.text, ev.ms, ev.img, ev.mid);
-      if (ev.emoji) { try { Q.motion.preview(n.bot, 'magic'); } catch (e) {} }
+      if (ev.emoji) {
+        /* 每个表情有自己的动作；老版本没有映射表时退回 magic，
+           至少还能「有反应」，不会发了表情对面一动不动。 */
+        const act = (Q.peerExtra && Q.peerExtra.emojiAction)
+          ? Q.peerExtra.emojiAction(ev.text)
+          : '';
+        try { Q.motion.preview(n.bot, act || 'magic'); } catch (e) {}
+      }
     } else if (ev.k === 'recall') {
       /* 撤回的消息如果还在气泡上，立刻收掉 */
       if (n.bubbleId && n.bubbleId === ev.id) {

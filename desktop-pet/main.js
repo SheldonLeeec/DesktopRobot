@@ -7,8 +7,8 @@
  *   - 空白处点击穿透（不然会挡住底下所有窗口）
  * 业务逻辑一律不写在这里。
  * ============================================================ */
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage } = require('electron');
-const { shouldTakeOver, probeDue, applyIgnore } = require('./overlay-hit');
+const { app, BrowserWindow, ipcMain, screen, powerMonitor, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage, dialog } = require('electron');
+const { shouldTakeOver, probeDue, applyIgnore, desiredIgnore } = require('./overlay-hit');
 const { diffState } = require('./peer-snapshot');
 const path = require('path');
 const fs = require('fs');
@@ -17,6 +17,7 @@ const { parseReminder } = require('./reminder-parse');
 const { AppWatch } = require('./app-watch');
 const { Bridge, DEFAULT_PORT: BRIDGE_PORT } = require('./bridge');
 const { petBox } = require('./wardrobe-bounds');
+const { pickDisplay, fitPanel, normalizePlacement, placementFromBounds } = require('./peer-panel-place');
 const { DietEngine } = require('./diet-engine');
 const { parseMeal } = require('./diet-parse');
 const { analyzePhoto, normalizeItems } = require('./diet-vision');
@@ -1173,6 +1174,39 @@ ipcMain.handle('peer:image-full', (e, id) => {
   return peerImageFull(String(id || ''));
 });
 
+/* 右键照片 →「下载照片」。存的是聊天里那张原图（面板压过一遍的 JPEG），
+   不是缩略图。默认落到「图片」文件夹，文件名带时间，重名不覆盖。 */
+ipcMain.handle('peer:image-save', async (e, id) => {
+  if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+  const p = peerImagePath(String(id || ''));
+  if (!p) return { ok: false, reason: 'missing' };
+  const ext = (path.extname(p).slice(1) || 'jpg').toLowerCase();
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const stamp = d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' +
+    p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds());
+  let dir = '';
+  try { dir = app.getPath('pictures'); } catch (err) {}
+  if (!dir) dir = app.getPath('downloads');
+  const parent = (peerPanelWin && !peerPanelWin.isDestroyed()) ? peerPanelWin : undefined;
+  const opts = {
+    title: '保存照片',
+    defaultPath: path.join(dir, '桌宠照片-' + stamp + '.' + ext),
+    filters: [{ name: ext.toUpperCase() + ' 图片', extensions: [ext] }, { name: '所有文件', extensions: ['*'] }]
+  };
+  let r = null;
+  try { r = parent ? await dialog.showSaveDialog(parent, opts) : await dialog.showSaveDialog(opts); } catch (err) {
+    return { ok: false, reason: 'dialog' };
+  }
+  if (!r || r.canceled || !r.filePath) return { ok: false, reason: 'cancel' };
+  try {
+    fs.copyFileSync(p, r.filePath);
+    return { ok: true, path: r.filePath };
+  } catch (err) {
+    return { ok: false, reason: 'write' };
+  }
+});
+
 /* ---------------- 木牌留言 ---------------- */
 
 function setPeerNote(text) {
@@ -1222,29 +1256,40 @@ function applyAutoStart(on) {
 }
 
 
-/* 好友面板的尺寸记忆。窗口本身无边框，缩放手柄在渲染层，
-   主进程只负责夹取到工作区并落盘。 */
+/* 好友面板的位置记忆。多屏用户常把桌宠丢在小屏、把聊天拖到主屏：
+   只记宽高的话，下次开又贴回桌宠那块小屏。所以尺寸、屏幕 id、
+   窗口坐标都记下来，下次原样还原；屏幕没了再退回桌宠旁边。 */
 function peerPanelSizeFile() {
   return path.join(app.getPath('userData'), 'peer-panel.json');
 }
 
-function readPeerPanelSize() {
+function readPeerPanelPlacement() {
   let o = null;
   try { o = JSON.parse(fs.readFileSync(peerPanelSizeFile(), 'utf8')); } catch (e) {}
-  const w = Math.round(Number(o && o.width) || 560);
-  const h = Math.round(Number(o && o.height) || 660);
-  return {
-    width: Math.min(1100, Math.max(460, w)),
-    height: Math.min(1000, Math.max(420, h))
-  };
+  /* 老版本只存了宽高：normalizePlacement 会给 x/y 留空，
+     按「第一次打开」处理，贴回桌宠旁边。 */
+  return normalizePlacement(o);
 }
 
-function savePeerPanelSize(w, h) {
+function savePeerPanelPlacement(target) {
+  const w = target || peerPanelWin;
+  if (!w || w.isDestroyed()) return;
+  const b = w.getBounds();
+  let d = null;
+  try { d = screen.getDisplayMatching(b); } catch (e) {}
   try {
-    fs.writeFileSync(peerPanelSizeFile(), JSON.stringify({
-      width: Math.round(w), height: Math.round(h)
-    }));
+    fs.writeFileSync(peerPanelSizeFile(), JSON.stringify(placementFromBounds(b, d)));
   } catch (e) {}
+}
+
+/* 拖动 / 缩放会连续触发，只在停下来 320ms 后落一次盘 */
+let panelPlaceTimer = 0;
+function schedulePeerPanelPlacementSave() {
+  if (panelPlaceTimer) clearTimeout(panelPlaceTimer);
+  panelPlaceTimer = setTimeout(() => {
+    panelPlaceTimer = 0;
+    savePeerPanelPlacement();
+  }, 320);
 }
 
 /* 聊天窗贴着桌宠上方出现。主窗是整窗穿透的，输入必须有自己的窗口。
@@ -1260,23 +1305,22 @@ function openPeerPanel(focus) {
   }
 
   /* 面板要放成员列表 + 聊天 + 设置，比原来的小聊天窗大得多。
-     贴着桌宠出现，但一定完整落在工作区内。
-     尺寸可调：记在 userData/peer-panel.json，下次开还是上次的大小。 */
+     位置来源：上次关窗时记下的「哪块屏 + 什么坐标」。
+     第一次打开才贴着桌宠出现；之后用户把它拖到哪块屏、哪个位置，就一直在那儿。 */
   const a = petAnchor();
-  const savedSize = readPeerPanelSize();
-  const W = savedSize.width;
-  const H = savedSize.height;
-  const d = a
+  const saved = readPeerPanelPlacement();
+  const anchorDisplay = a
     ? screen.getDisplayNearestPoint({ x: Math.round(a.x), y: Math.round(a.y) })
-    : screen.getPrimaryDisplay();
-  const area = d.workArea;
-  /* 实际尺寸可能被工作区压小，夹取必须用实际值，否则小屏上标题栏会跑到屏幕外 */
-  const W_real = Math.max(460, Math.min(W, area.width - 16));
-  const H_real = Math.min(H, area.height - 16);
-  let x = a ? Math.round(a.x - W_real + 90) : area.x + Math.round((area.width - W_real) / 2);
-  let y = a ? Math.round(a.y - H_real - 24) : area.y + Math.round((area.height - H_real) / 2);
-  x = Math.min(Math.max(x, area.x + 8), area.x + area.width - W_real - 8);
-  y = Math.min(Math.max(y, area.y + 8), area.y + area.height - H_real - 8);
+    : null;
+  const target = pickDisplay(screen.getAllDisplays(), saved, a) || anchorDisplay || screen.getPrimaryDisplay();
+  /* 只有目标屏就是桌宠所在那块时，才用「贴桌宠上方」当默认位置；
+     否则会把窗口从主屏拉到小屏边上再夹回来。 */
+  const anchor = (a && anchorDisplay && target && target.id === anchorDisplay.id) ? a : null;
+  const fit = fitPanel(saved, target.workArea, anchor);
+  const W_real = fit.width;
+  const H_real = fit.height;
+  const x = fit.x;
+  const y = fit.y;
 
   peerPanelWin = new BrowserWindow({
     width: W_real,
@@ -1310,19 +1354,37 @@ function openPeerPanel(focus) {
   w.setMenuBarVisibility(false);
   w.loadFile(path.join(__dirname, 'renderer', 'peer-panel.html'));
   w.once('ready-to-show', () => {
-    if (!w.isDestroyed()) w.show();
+    if (!w.isDestroyed()) { w.show(); w.focus(); }
     if (wantNote) setTimeout(() => { try { w.webContents.send('peer:focus-note'); } catch (e) {} }, 350);
+  });
+  /* 用户拖动标题栏 / 拉右下角手柄，都记下来。多屏场景下
+     「上次在哪块屏、哪个位置」比单纯记宽高重要得多。 */
+  w.on('move', schedulePeerPanelPlacementSave);
+  w.on('resize', schedulePeerPanelPlacementSave);
+  w.on('close', () => {
+    if (panelPlaceTimer) { clearTimeout(panelPlaceTimer); panelPlaceTimer = 0; }
+    savePeerPanelPlacement(w);
   });
   /* 只清自己：关掉后立刻重开，旧窗口的 closed 回调可能晚于新窗口创建，
      无条件 peerPanelWin = null 会把新窗口的引用抹掉（多开 + 所有 IPC 变成 bad-sender）。 */
-  w.on('closed', () => { if (peerPanelWin === w) peerPanelWin = null; });
+  w.on('closed', () => {
+    if (peerPanelWin === w) peerPanelWin = null;
+    /* 面板关掉 = 不再「正在看聊天」。不把 reading 放掉的话，
+       之后收到的消息会一直被当成已读，红点永远不出现。 */
+    peerSend({ action: 'chat-reading', on: false });
+  });
   return w;
 }
 
 function closePeerPanel() {
   const w = peerPanelWin;
+  /* 先落盘再清引用：savePeerPanelPlacement 默认读 peerPanelWin，
+     先置空的话关窗那一下的位置就丢了。 */
+  if (w && !w.isDestroyed()) {
+    savePeerPanelPlacement(w);
+    w.close();
+  }
   peerPanelWin = null;
-  if (w && !w.isDestroyed()) w.close();
 }
 
 function isPeerPanelSender(e) {
@@ -1346,8 +1408,7 @@ ipcMain.on('peer-panel:resize', (e, size) => {
 
 ipcMain.on('peer-panel:resize-end', (e, size) => {
   if (!isPeerPanelSender(e)) return;
-  const b = peerPanelWin.getBounds();
-  savePeerPanelSize(b.width, b.height);
+  savePeerPanelPlacement();
 });
 
 /* 覆盖层只画远端内容，不需要建房、改配置、拿密钥或执行系统动作。
@@ -1416,6 +1477,7 @@ ipcMain.on('peer:drag', (e, on) => {
 });
 
 let overlayHoverPrev = false;   // 上一次上报时鼠标是否在宠物上
+let overlayTakePrev = false;    // 上一次轮询判定是否「应该接管」
 let overlayForceAt = 0;         // 上一次强制下发系统状态的时间
 ipcMain.on('peer:mouse', (e, active) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
@@ -1634,6 +1696,7 @@ function resetOverlayInput(clearRects) {
   const ov = peerHub && peerHub.overlay;
   if (ov && !ov.isDestroyed()) ov._qcIgnore = null;
   overlayHoverPrev = false;
+  overlayTakePrev = false;
   if (clearRects) {
     overlayRects = [];
     overlayRectsAt = 0;
@@ -1642,8 +1705,63 @@ function resetOverlayInput(clearRects) {
     overlayCursorWasInside = false;
     if (peerHub) peerHub.inputDragging = false;
     setOverlayIgnore(true);
+  } else {
+    /* 抬升 / 隐藏后重新显示：缓存已作废，如果光标此刻正好在宠物上，
+       直接强制写一次，不必等下一轮 120ms 轮询 —— 休眠唤醒后那一次
+       可能被 Electron 内部标记吞掉。 */
+    try { if (overlayShouldTakeNow() === true) setOverlayIgnore(false, true); } catch (e) {}
   }
 }
+
+/* 主进程自己算一次「此刻该不该接管」，不依赖渲染层是否还收得到 mousemove。
+   锁屏/唤醒后转发通道可能已经断了，靠渲染层上报的 peer:mouse 自愈不了。 */
+function overlayShouldTakeNow() {
+  const ov = peerHub && peerHub.overlay;
+  if (!ov || ov.isDestroyed()) return null;
+  let b;
+  try { b = ov.getBounds(); } catch (e) { return null; }
+  const p = screen.getCursorScreenPoint();
+  return shouldTakeOver({
+    cursor: { x: p.x - b.x, y: p.y - b.y },
+    rects: overlayRects,
+    dragging: overlayDragging,
+    lastTakeoverAt: 0,
+    now: Date.now()
+  });
+}
+
+/* 强制按当前光标重算并写进系统。tag 只用于日志。 */
+function reconcileOverlayIgnore(tag) {
+  const ov = peerHub && peerHub.overlay;
+  if (!ov || ov.isDestroyed() || !ov.isVisible()) return;
+  const take = overlayShouldTakeNow();
+  if (take == null) return;
+  setOverlayIgnore(!take, true);
+  peerTrace('[overlay] reconcile ' + tag + ' take=' + (take ? 1 : 0));
+}
+
+/* 锁屏 / 睡眠唤醒：桌面合成层会被重建，覆盖层的穿透位可能已经被系统重置，
+   而 _qcIgnore 仍记着旧值，导致之后所有下发都被跳过。把缓存与判定状态
+   全部作废，并在随后几秒内多次强制重算 —— 窗口重建往往滞后于事件本身。 */
+function noteSessionResume(tag) {
+  const ov = peerHub && peerHub.overlay;
+  if (!ov || ov.isDestroyed()) return;
+  ov._qcIgnore = null;
+  overlayTakePrev = false;
+  overlayHoverPrev = false;
+  overlayTakeoverAt = 0;
+  peerTrace('[overlay] session-' + tag);
+  for (const ms of [200, 800, 2000, 4500]) {
+    setTimeout(() => { try { reconcileOverlayIgnore(tag + '+' + ms); } catch (e) {} }, ms);
+  }
+  /* 重发状态压不住的场景（实测过：解锁后 force 一直在发、take=1，
+     但 pointerdown 一条都没有），直接换一个新的原生窗口。
+     选 1.2 秒是因为这时用户刚登录、还没开始操作，重建代价最小。 */
+  setTimeout(() => {
+    try { if (peerHub && typeof peerHub.recreate === 'function') peerHub.recreate(tag); } catch (e) {}
+  }, 1200);
+}
+
 function startOverlayHitPoll() {
   if (overlayHitTimer) return;
   overlayHitTimer = setInterval(() => {
@@ -1685,7 +1803,14 @@ function startOverlayHitPoll() {
       lastTakeoverAt: overlayTakeoverAt,
       now: now
     });
-    setOverlayIgnore(!take);
+    /* 进入宠物的那一刻、以及悬停期间每 3 秒，强制把「不穿透」写进系统。
+       这条不依赖渲染层：锁屏/唤醒后 mousemove 转发可能没了，
+       渲染层的 peer:mouse 也就发不出来，只靠它就再也修不回来。
+       缓存只代表「我们以为设过了」，系统那边可能已经被重置。 */
+    const want = desiredIgnore(take, overlayTakePrev, overlayForceAt, now);
+    if (want.force) overlayForceAt = now;
+    setOverlayIgnore(want.ignore, want.force);
+    overlayTakePrev = take;
     if (probeDue(age, overlayProbeAt, now)) probeOverlayAlive(overlay);
     /* 只记录，不重发 setIgnoreMouseEvents：
        那个调用会让 Windows 重建分层窗口并打断指针捕获，
@@ -1837,6 +1962,20 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
   }
   if (a === 'ding' || a === 'recall') {
     return { ok: peerSend(Object.assign({}, arg || {}, { action: a })) };
+  }
+  /* 聊天窗的两个本机动作：都不上网。
+     chat-reading=面板正看着聊天（顺手清未读），chat-hide=本地删除一条。
+     只允许面板 / 自己人调，访客层和设置页不需要这个能力。 */
+  if (a === 'chat-reading' || a === 'chat-hide') {
+    if (!fromPanel && !fromMain) return { ok: false, reason: 'bad-sender' };
+    const q = arg || {};
+    return {
+      ok: peerSend({
+        action: a,
+        on: q.on !== false,
+        id: String(q.id || '').slice(0, 64)
+      })
+    };
   }
   if (a === 'overlay-ready') { if (peerHub) peerHub.setReady(); return { ok: true }; }
   if (a === 'status') {
@@ -3438,6 +3577,26 @@ if (!gotLock) {
     initDiet();
     /* 覆盖层鼠标接管的兜底：不依赖渲染层 mousemove 是否还收得到 */
     startOverlayHitPoll();
+
+    /* 第二层兜底：光标确实停在宠物上、又没在拖动时，每 5 秒强制重发一次接管。
+       锁屏/唤醒后渲染层的 mousemove 转发可能已经断了，靠 peer:mouse 自愈不了；
+       这条只依赖主进程的系统光标，是那种场景下唯一还能生效的路径。 */
+    setInterval(() => {
+      try {
+        const ov = peerHub && peerHub.overlay;
+        if (!ov || ov.isDestroyed() || !ov.isVisible() || overlayDragging) return;
+        if (!overlayRects.length) return;
+        if (overlayShouldTakeNow() === true) setOverlayIgnore(false, true);
+      } catch (e) {}
+    }, 5000);
+
+    /* 锁屏/睡眠会重建桌面合成层，覆盖层的穿透位可能被系统重置，
+       而缓存仍记着旧值，于是之后再也不下发。这里把缓存全部作废，
+       让下一轮 120ms 轮询重新判定，并在光标落在宠物上时强制重发。 */
+    try {
+      powerMonitor.on('resume', () => noteSessionResume('resume'));
+      powerMonitor.on('unlock-screen', () => noteSessionResume('unlock'));
+    } catch (e) {}
 
     /* 诊断：每 20 秒抓一份全量状态；Ctrl+Alt+F9 手动抓一份，
        并顺带问系统「这几只宠物所在地上，最顶层是谁」。 */
