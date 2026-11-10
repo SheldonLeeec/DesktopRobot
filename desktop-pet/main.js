@@ -7,7 +7,7 @@
  *   - 空白处点击穿透（不然会挡住底下所有窗口）
  * 业务逻辑一律不写在这里。
  * ============================================================ */
-const { app, BrowserWindow, ipcMain, screen, powerMonitor, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, powerMonitor, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage, dialog, shell } = require('electron');
 const { shouldTakeOver, probeDue, applyIgnore, desiredIgnore } = require('./overlay-hit');
 const { diffState } = require('./peer-snapshot');
 const path = require('path');
@@ -25,6 +25,8 @@ const { createStage } = require('./stage');
 const { PeerHub } = require('./peer-hub');
 const { PrankRunner } = require('./peer-prank');
 const { PetUpdater } = require('./peer-update');
+const voiceStore = require('./peer-voice');
+const { Dm } = require('./peer-dm');
 const autoStart = require('./autostart');
 const {
   PeerIdentity, fingerprintOf, parseInvite, makeInvite,
@@ -951,6 +953,42 @@ function peerSend(cmd) {
 }
 
 let friends = null;
+let dm = null;
+
+/* 私聊实例跟着好友实例一起建：好友通道一上线就能收私聊，
+   不用等面板先发一条命令，把回调装晚了会漏掉刚上线的第一条。 */
+function makeDm(f) {
+  dm = new Dm({
+    file: path.join(app.getPath('userData'), 'peer-dm-v1.json'),
+    friends: f,
+    voice: voiceStore,
+    safe: safeStorage,
+    notify: (info) => {
+      /* 人正看着这个会话才不打扰。只看窗口焦点不够：
+         面板开着但在房间聊天页时，私聊该冒泡还是要冒。 */
+      const focused = !!(peerPanelWin && !peerPanelWin.isDestroyed() &&
+        peerPanelWin.isVisible() && peerPanelWin.isFocused());
+      if (focused && dm && dm.reading === info.fp) return;
+      const preview = String((info && info.text) || '').slice(0, 40);
+      if (!preview) return;
+      send({
+        type: 'say',
+        text: String((info && info.nick) || '朋友') + '：' + preview,
+        ms: 5200
+      });
+    }
+  });
+  if (peerIdentity) dm.setOwner(peerIdentity.fp);
+  f.onDm = (fp, m) => { try { dm.receive(fp, m); } catch (e) {} };
+  f.onPulse = (fp) => { try { dm.kick(fp); } catch (e) {} };
+  return dm;
+}
+
+function getDm() {
+  getFriends();
+  return dm;
+}
+
 function getFriends() {
   if (!friends && peerIdentity) {
     const { Friends } = require('./peer-friends');
@@ -975,6 +1013,7 @@ function getFriends() {
         return createRoom();
       }
     });
+    makeDm(friends);
   }
   return friends;
 }
@@ -1172,6 +1211,26 @@ ipcMain.handle('peer:image-thumb', (e, id) => {
 ipcMain.handle('peer:image-full', (e, id) => {
   if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
   return peerImageFull(String(id || ''));
+});
+
+/* 语音播放：按 id 取一份 dataURL，发送方校验和照片一致。
+   不缓存：一段语音只有几十到一百多 KB，播完就丢，缓存反而占内存。 */
+ipcMain.handle('peer:voice-src', (e, id) => {
+  if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+  return voiceStore.src(String(id || ''));
+});
+
+/* 麦克风被系统挡住时，把用户送到正确的那一页设置。
+   Windows 不会给未打包的桌面程序弹系统授权框（那是 MSIX 才有的能力），
+   能做的只有：应用内先问一次 + 一键跳到「隐私和安全性 → 麦克风」。 */
+ipcMain.handle('mic:settings', (e) => {
+  if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+  try {
+    shell.openExternal('ms-settings:privacy-microphone');
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: 'open' };
+  }
 });
 
 /* 右键照片 →「下载照片」。存的是聊天里那张原图（面板压过一遍的 JPEG），
@@ -1372,6 +1431,7 @@ function openPeerPanel(focus) {
     /* 面板关掉 = 不再「正在看聊天」。不把 reading 放掉的话，
        之后收到的消息会一直被当成已读，红点永远不出现。 */
     peerSend({ action: 'chat-reading', on: false });
+    if (dm) dm.setReading('', false);
   });
   return w;
 }
@@ -1869,6 +1929,42 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     } catch(e) {return {ok:false,reason:String(e.message||'好友操作失败').slice(0,100)};}
   }
 
+  /* 私聊：走好友通道，不进房间。只允许面板 / 主窗调用 ——
+     设置页和访客层没有理由读写别人的聊天记录。 */
+  if (a.startsWith('dm-')) {
+    const d = getDm();
+    if (!d) return { ok: false, reason: '还在初始化，请稍后重试' };
+    if (!fromPanel && !fromMain) return { ok: false, reason: 'bad-sender' };
+    const q = arg || {};
+    try {
+      if (a === 'dm-status') return Object.assign({ ok: true }, d.status());
+      if (a === 'dm-history') {
+        const fp = String(q.fp || '');
+        const r = friends && friends.rows.get(fp);
+        if (!r) return { ok: false, reason: 'not-friend' };
+        return {
+          ok: true, fp: fp, nick: r.nick,
+          online: friends.isOnline(fp),
+          msgs: d.history(fp),
+          status: d.status()
+        };
+      }
+      if (a === 'dm-send') return d.sendText(q.fp, q.text);
+      if (a === 'dm-voice') {
+        if (String(q.data || '').length > 1.4 * 1024 * 1024) return { ok: false, reason: 'too-big' };
+        return d.sendVoice(q.fp, { data: q.data, dur: q.dur, peaks: q.peaks });
+      }
+      if (a === 'dm-read') {
+        d.setReading(q.on === false ? '' : q.fp, q.on !== false);
+        return { ok: true };
+      }
+      if (a === 'dm-hide') return d.hide(q.fp, q.id);
+      return { ok: false, reason: 'unknown-action' };
+    } catch (e) {
+      return { ok: false, reason: String(e.message || '私聊操作失败').slice(0, 100) };
+    }
+  }
+
   if (a === 'identity') {
     return peerIdentity ? Object.assign({ ok: true }, peerIdentity.info()) : { ok: false };
   }
@@ -1948,6 +2044,24 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       name: String(q.name || '').slice(0, 64)
     });
     return { ok: ok };
+  }
+  /* 语音：面板录好、主窗分片发；落盘在 voice-in。
+     上限和照片同量级，超过这个数协议里也塞不下。 */
+  if (a === 'voice') {
+    const q = arg || {};
+    const data = String(q.data || '');
+    if (!data) return { ok: false, reason: 'empty' };
+    if (data.length > 1.4 * 1024 * 1024) return { ok: false, reason: 'too-big' };
+    const ok = peerSend({
+      action: 'voice', data: data,
+      dur: Number(q.dur) || 0,
+      peaks: Array.isArray(q.peaks) ? q.peaks.slice(0, 48) : []
+    });
+    return { ok: ok };
+  }
+  if (a === 'voice-in') {
+    if (!fromMain && !fromOverlay) return { ok: false, reason: 'bad-sender' };
+    return voiceStore.save(arg || {});
   }
   if (a === 'image-in') {
     if (!fromMain && !fromOverlay) return { ok: false, reason: 'bad-sender' };
@@ -3568,9 +3682,16 @@ if (!gotLock) {
     app.setAppUserModelId('com.quizcopilot.pet');
 
     // file:// 页面默认拿不到通知权限，这里放行
+    // 语音消息要录音：media 只放行麦克风，摄像头一律拒绝
     try {
-      session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
-        callback(permission === 'notifications');
+      session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+        if (permission === 'notifications') { callback(true); return; }
+        if (permission === 'media') {
+          const types = (details && details.mediaTypes) || [];
+          callback(!types.length || (types.indexOf('audio') >= 0 && types.indexOf('video') < 0));
+          return;
+        }
+        callback(false);
       });
     } catch (e) {}
 

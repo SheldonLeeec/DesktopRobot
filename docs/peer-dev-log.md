@@ -2096,3 +2096,120 @@ app.on('browser-window-focus', () => { if (peerHub) peerHub.raise(); });
 
 `overlayShouldTakeNow()` 在 `holdBelow` 时直接返回 false，
 避免「宠物在面板下面、光标位置却仍被判为命中」继续吃点击。
+
+## 2026-11-10 · 语音消息 + 好友私聊
+
+**目标**：左栏点好友进 1:1 会话；聊天气泡能按住说话发语音（房间和私聊都要有）。
+
+**做法**：
+
+- **私聊不走房间**。加好友时双方换过一对 `secret`，`renderer/friend-net.js`
+  已经用它在 trystero 里开了一条常连的签名通道（appId `quizcopilot-friends-v1`）。
+  私聊直接骑这条通道：`dm` / `dmv`（语音分片）/ `dma`（送达回执）三种类型，
+  由 `Friends.receive` 验签后转给 `Dm`。好处是不同房间也能聊，对方在线就收得到。
+- **离线就不装已发送**。消息先落库标 `st:'queued'`，第一次不看在不在线先试投一把
+  （省掉等 presence 的 15 秒），收不到 `dma` 就留在队列；`flush()` 每 8 秒扫一次，
+  好友 15 秒心跳显示在线后补发，24 小时没送出去标 `failed`。
+- **语音分片两套上限**：房间走 `peer-proto` 新增的 `voice` 类型（10000 字符/片，
+  整条信封约 10.5KB，压住 trystero 16KB 的切文件阈值）；私聊走好友通道，
+  4600 字符/片（签名外壳后约 5.1KB，低于 `receive` 的 8KB 闸门）。
+- **波形不进状态帧**。聊天快照每 60ms 走一次 IPC，一条语音 48 个浮点数乘以 500 条
+  就是几万个数字。`peer-proto` 里加了 `packPeaks/unpackPeaks`：一根竖条一个字符
+  （base64url 字母表），32 根只占 32 字节，视觉上仍是真实波形。
+- **录音权限**：主进程原本的 `setPermissionRequestHandler` 只放行 notifications，
+  `getUserMedia` 会被直接拒。现在 media 只放行 `audio`，`video` 一律拒。
+- **私聊记录加密落盘**：`userData/peer-dm-v1.json`，能用 `safeStorage` 就存密文；
+  没有系统钥匙时读不出来（返回空记录，不崩）。语音文件在 `userData/peer-voice/`，
+  最多留 300 条。
+- **UI**：左栏上半段是好友（在线点 + 未读角标），下半段才是房间成员；
+  私聊是「聊天」页的子视图，返回按钮 / Esc 回房间。未读按「会话」算，
+  面板每轮上报自己在看谁，正在看的那个不累计。
+
+**涉及文件**：`peer-dm.js`（新）、`peer-voice.js`（新）、`peer-proto.js`、
+`peer-friends.js`、`main.js`、`preload.js`、`renderer/peer-net.js`、
+`renderer/peer-panel.html`、`renderer/peer-panel.js`。
+
+**验证**：
+
+- `node --test tests/*.test.js` 297 条全绿（新增私聊 8 条 + 好友通道私聊 2 条）；
+- `peer-dm-ui`：侧栏好友、未读角标、进私聊、语音气泡、待送达、回车发送、返回；
+- `peer-voice-ui`：用 Chromium 假麦克风跑完整录音链路，拿到 `data:audio/webm` + peaks；
+- 明暗两套主题截图核对：语音气泡的时长/三角/波形都跟着气泡前景色走。
+
+**踩坑**：
+
+1. 主题的 `:is(... .app ...) :is(span, button, ...)` 是 `(0,1,1) !important`，
+   会把语音气泡里的时长和播放按钮染成 `var(--qc-text)`。深色气泡上就是深灰字，
+   必须用 id 提权 + `color: inherit !important` 压回去。
+2. `bubble.voice` 一开始写死 `width: 92 + 秒数×1.8`，18 根波形比气泡宽，
+   时长被挤出可视区。改成「条数按时长 12~20 根、宽度交给内容」。
+3. 录音在 `getUserMedia` 还没返回时松手，不能等 Promise 回来再偷偷开录；
+   用 `press.released` + `press !== mine` 双重判断，失焦也按取消处理。
+4. `renderSideFriends` 每 900ms 重写一次 `innerHTML` 会清掉悬停和键盘焦点，
+   加了渲染签名，数据没变就不动 DOM。
+
+### 22:10 · 麦克风权限：从「自己去设置」改成「点一下弹确认」
+
+**背景**：用户反馈第一次发语音必须自己去 Windows 设置里给权限，问能不能像手机一样点一下就弹授权。
+
+**先说清平台限制**：Windows 只给 **MSIX / 商店包** 弹系统级麦克风授权框；
+我们发的是绿色版 exe（Win32），系统不会为它弹窗，只会在
+「隐私和安全性 → 麦克风 → 让桌面应用访问麦克风」这个总开关上直接拒。
+Electron 的 `setPermissionRequestHandler` 只是应用内的闸门，不是系统弹窗。
+
+**做法**：
+
+- 第一次点麦克风（没有 `qc.peer.mic=1`）只弹一张底部授权卡，**不偷偷开录**；
+  点「允许」才真正调 `getUserMedia`，成功后把状态记进 localStorage，之后不再问。
+- 被系统拒绝（`NotAllowedError`）时不甩一句「请去设置」，而是把原因写清楚，
+  给「打开设置」按钮 → 主进程 `shell.openExternal('ms-settings:privacy-microphone')`
+  直接落到麦克风隐私页；旁边留「重试」，改完开关回来点一下就行。
+- 设备被占用 / 没有麦克风也分开说：`NotReadableError` → 让用户关掉会议软件；
+  `NotFoundError` → 提示插麦克风。
+- 已经把权限给过、但系统后来关掉的情况：录音时的 `getUserMedia` 失败同样回落到这张卡，
+  不会只弹一个没有下文的 toast。
+
+**涉及文件**：`main.js`（`mic:settings` + `shell`）、`preload.js`、`renderer/peer-panel.html`、`renderer/peer-panel.js`。
+
+**验证**：`peer-voice-ui`（授权卡 → 允许 → 录音链路）、`peer-mic-ui`
+（模拟 `NotAllowedError` → 失败卡 → 深链 → 重试 → 暂不 → 下次直接给设置入口）均 PASS。
+
+**坑**：授权卡挂在 `.app` 外面，`theme.css` 里那套
+「把 `.app` 里的 b/p/button 染成主题色」的规则管不到它。第一版标题是白字压白卡、
+「打开设置」按钮直接看不见；必须自己用 `--qc-text / --qc-sub / --qc-line / --qc-accent`
+写一遍颜色。
+
+---
+
+## 2026-11-10 22:19 · 0.27.2 打开别的应用后访客被盖住、拖不动
+
+现象：桌面上一切正常；一打开 WorkBuddy，上面只剩自己的桌宠，另外两个访客不见了；
+最小化 WorkBuddy 又能在桌面看到它们；此时拖不动。
+
+### 根因
+
+`peer-hub.raise()` 里的抬升顺序：
+
+```js
+if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true);
+win.moveTop();
+```
+
+Windows 上 `moveTop()` 等价于 `SetWindowPos(HWND_TOP)`，**会把 WS_EX_TOPMOST 清掉**，
+而 Electron 的 `isAlwaysOnTop()` 仍然返回 true。于是：
+
+1. 第一次抬升：清掉置顶位，Electron 认为还置顶 → 之后那个 `if` 永远不成立；
+2. 覆盖层掉进普通窗口层，桌面上没东西压着，看不出来；
+3. 一打开 WorkBuddy / 浏览器，整个覆盖层被盖住，访客“消失”；
+4. 覆盖层仍是全屏窗口，只是不在最上层，点击落到别的窗口上 → 拖不动。
+
+### 改法
+
+- `raise()` 不再调 `moveTop()`，改为以 `setAlwaysOnTop(true)` 收尾
+  （它本身就会把窗口抬到置顶组最上面，且不会丢置顶位）；
+- 同步更新 `tests/peer-input-lifecycle.test.js` 的两条断言：
+  抬升必须以一次 `setAlwaysOnTop(true)` 结束，指针捕获期间仍然一次样式都不写。
+
+### 验证
+
+`npm test` **297 条全绿**。

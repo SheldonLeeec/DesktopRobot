@@ -87,6 +87,49 @@
   .me { color: #8fb0ff; }
   .side-ft { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
 
+  /* 好友列表：点一行就进私聊，未读挂在右边。
+     占侧栏上半段，人多了自己滚，不把成员列表挤没。 */
+  .friends-mini {
+    flex: 0 1 auto; max-height: 40%; overflow: auto;
+    padding: 2px 8px 8px; border-bottom: 1px solid rgba(255, 255, 255, .06);
+    scrollbar-width: thin;
+  }
+  .fmini {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 8px; cursor: pointer;
+  }
+  .fmini:hover { background: color-mix(in srgb, var(--qc-accent, #6d8dff) 12%, transparent); }
+  .fmini.on { background: rgba(110, 160, 255, .16); }
+  .fmini .fbody { min-width: 0; flex: 1; }
+  .fmini b {
+    display: block; font-size: 12.5px; font-weight: 500; color: #dfe5ef;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .fmini small {
+    display: block; font-size: 10.5px; color: #748092;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .fmini-badge {
+    flex: 0 0 auto; min-width: 16px; height: 16px; padding: 0 5px;
+    border-radius: 999px; background: rgba(186, 62, 54, .88); color: #fff;
+    font-size: 10px; font-weight: 600; line-height: 16px; text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  #sideFriends .fmini-badge { color: #fff !important; }
+  .fmini-empty { padding: 4px 8px 6px; color: var(--qc-sub, #6d7789); font-size: 11.5px; line-height: 1.55; }
+
+  /* 私聊页头：返回 + 对方名字 + 在线状态 */
+  .dm-hd {
+    flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
+    padding: 7px 12px 7px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, .07);
+  }
+  .dm-hd .icon { font-size: 20px; line-height: 1; }
+  .dm-id { min-width: 0; flex: 1; }
+  .dm-id b { display: block; font-size: 13px; color: #eef2f8; }
+  .dm-id small { display: block; font-size: 10.5px; color: #7f8a9c; }
+  .dm-hd .btn { height: 26px; font-size: 11.5px; padding: 0 9px; }
+
   .btn {
     border: 1px solid rgba(255, 255, 255, .12);
     background: rgba(255, 255, 255, .055);
@@ -183,11 +226,20 @@
     background: rgba(255, 255, 255, .055);
     border: 1px solid rgba(255, 255, 255, .10);
     border-radius: 9px; padding: 7px 11px; color: #eef2f8; font-size: 12.5px; line-height: 1.5; outline: none;
-    font-family: inherit; overflow-y: auto;
+    font-family: inherit; overflow-y: hidden;
     -webkit-user-select: text; user-select: text;
   }
   .inputrow textarea:focus { border-color: rgba(110, 160, 255, .6); }
   .inputrow textarea::placeholder { color: #6d7789; }
+
+  /* 窄面板（默认 560 宽时右栏只有 310px）放不下「麦克风+图片+表情+发送」一排：
+     输入框会被挤到 80px，只够三个字。窄的时候让输入框独占一行，
+     按钮落到下面一排；面板拉宽后自动回到单行。 */
+  @media (max-width: 700px) {
+    .inputrow { flex-wrap: wrap; }
+    .inputrow textarea { order: -1; flex: 1 1 100%; }
+    #btnSend, #dmSend { margin-left: auto; }
+  }
 
   /* ---------------- 引导 ---------------- */
   .onboard { flex: 1; overflow: auto; padding: 22px 20px; }
@@ -447,6 +499,128 @@
     border-radius: 7px; cursor: zoom-in;
     background: #0d1420;
   }
+
+  /* ---------------- 语音 ----------------
+     气泡本身是播放按钮：点哪儿都能放，不用瞄准那个小三角。
+     宽度按秒数轻微拉长（92 + 1.6×秒，上限 220），长语音一眼看得出来。 */
+  .bubble.voice {
+    display: flex; align-items: center; gap: 9px;
+    padding: 6px 10px 6px 7px; cursor: pointer; min-width: 104px;
+  }
+  .v-play {
+    flex: 0 0 24px; width: 24px; height: 24px; padding: 0;
+    border: 0; border-radius: 50%; cursor: pointer;
+    background: rgba(255, 255, 255, .18); color: inherit;
+    display: grid; place-items: center; font-size: 10px; line-height: 1;
+  }
+  .msg.self .v-play { background: rgba(255, 255, 255, .26); }
+  .bubble.voice:hover .v-play { background: rgba(255, 255, 255, .30); }
+  .v-bars { display: flex; align-items: center; gap: 2px; height: 22px; flex: 0 0 auto; }
+  .v-bar {
+    width: 2px; border-radius: 1px; background: currentColor;
+    opacity: .62; transition: opacity .12s;
+  }
+  .bubble.voice.playing .v-bar { animation: vpulse .9s ease-in-out infinite; }
+  .bubble.voice.playing .v-bar:nth-child(3n) { animation-delay: .12s; }
+  .bubble.voice.playing .v-bar:nth-child(3n+1) { animation-delay: .26s; }
+  @keyframes vpulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+  .v-dur {
+    flex: 0 0 auto; font-size: 11px; opacity: .78;
+    font-variant-numeric: tabular-nums;
+  }
+  /* 主题把 span / button 的颜色钉成 var(--qc-text) !important（特异性 0,1,1）。
+     语音气泡必须跟着气泡自己的前景色走，否则深色气泡上的时长会变成深灰字。
+     用 id 提权，别跟主题的通用规则打架。 */
+  #log .bubble.voice :is(.v-dur, .v-bars, .v-play),
+  #dmLog .bubble.voice :is(.v-dur, .v-bars, .v-play) {
+    color: inherit !important;
+  }
+  #log .bubble.voice .v-play,
+  #dmLog .bubble.voice .v-play {
+    background: rgba(255, 255, 255, .18) !important;
+    border: 0 !important;
+  }
+  .msg.self .bubble.voice .v-play { background: rgba(255, 255, 255, .26) !important; }
+  .msg .delivery { font-size: 10px; color: var(--qc-sub, #8d7a6a); padding: 0 2px; }
+  .msg.self .delivery { color: var(--qc-sub, #8a94a6); }
+
+  /* ---------------- 麦克风授权 ----------------
+     位置和系统权限框一样贴着底部；点「允许」才真正 getUserMedia。 */
+  .mic-mask {
+    position: fixed; inset: 0; z-index: 2450;
+    display: flex; align-items: flex-end; justify-content: center;
+    padding: 0 14px 92px;
+    background: rgba(8, 10, 16, .30);
+    backdrop-filter: blur(1.5px);
+  }
+  .mic-mask[hidden] { display: none; }
+  .mic-card {
+    width: 100%; max-width: 430px;
+    display: flex; gap: 12px; align-items: flex-start;
+    padding: 14px; border-radius: 14px;
+    background: var(--qc-soft, rgba(26, 32, 45, .98));
+    border: 1px solid var(--qc-line, rgba(255, 255, 255, .14));
+    box-shadow: 0 18px 44px rgba(0, 0, 0, .45);
+  }
+  .mic-ico {
+    flex: 0 0 38px; width: 38px; height: 38px; border-radius: 12px;
+    display: grid; place-items: center; font-size: 19px;
+    background: color-mix(in srgb, var(--qc-accent, #6d8dff) 18%, transparent);
+  }
+  .mic-main { flex: 1; min-width: 0; }
+  /* 授权卡在 .app 外面，主题那套「把 b/p 染成 --qc-text」的规则管不到它，
+     必须自己写颜色，否则浅色主题下标题是白字压白底。 */
+  .mic-card, .mic-main b { color: var(--qc-text, #eef2f8); }
+  .mic-main b { display: block; font-size: 14px; margin-bottom: 3px; }
+  .mic-main p { margin: 0; font-size: 11.5px; line-height: 1.55; color: var(--qc-sub, #8b95a7); }
+  .mic-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
+  .mic-actions .btn { height: 30px; font-size: 12px; padding: 0 12px; }
+  /* 按钮在 .app 外面，主题不会帮它们换色：自己按主题变量写一遍，
+     否则浅色主题下是「浅灰字压米色卡片」，等于看不见。 */
+  .mic-actions .btn {
+    color: var(--qc-text, #dfe5ef);
+    border-color: var(--qc-line, rgba(255, 255, 255, .18));
+    background: transparent;
+  }
+  .mic-actions .btn:hover { background: color-mix(in srgb, var(--qc-text, #dfe5ef) 8%, transparent); }
+  .mic-actions .btn.primary {
+    color: #fff;
+    border: 0;
+    background: linear-gradient(180deg,
+      var(--qc-accent, #5b8dff),
+      color-mix(in srgb, var(--qc-accent, #3f6fe0) 78%, #000));
+  }
+
+  /* ---------------- 按住说话 ----------------
+     录音时铺满面板，但只吃掉指针事件，不影响下面的聊天滚动。 */
+  .rec-mask {
+    position: fixed; inset: 0; z-index: 2500;
+    display: flex; align-items: flex-end; justify-content: center;
+    padding: 0 16px 76px;
+    background: rgba(8, 10, 16, .42);
+    backdrop-filter: blur(2px);
+  }
+  .rec-mask[hidden] { display: none; }
+  .rec-card {
+    width: 100%; max-width: 420px;
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
+    padding: 12px 14px 10px; border-radius: 14px;
+    background: rgba(24, 30, 43, .98);
+    border: 1px solid rgba(255, 255, 255, .12);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, .55);
+  }
+  .rec-time {
+    font-size: 22px; line-height: 1.1; letter-spacing: .6px;
+    font-variant-numeric: tabular-nums; color: #eef2f8;
+  }
+  .rec-bars {
+    display: flex; align-items: center; justify-content: center; gap: 2px;
+    height: 34px; width: 100%; overflow: hidden;
+  }
+  .rec-bar { width: 3px; border-radius: 2px; background: #6d8dff; min-height: 3px; }
+  .rec-hint { font-size: 11px; color: #9aa4b6; }
+  .rec-hint.cancel { color: #ff9a8f; }
+
   /* 消息右键菜单：跟好友菜单同一套观感，但更紧凑 */
   .msg-menu {
     position: fixed; z-index: 3000; min-width: 136px; padding: 5px;
@@ -561,7 +735,10 @@
 
   <div class="main">
     <aside class="side">
-      <div class="side-hd">成员 <b id="memberCount">0</b></div>
+      <!-- 好友在上面，成员在下面：点好友直接进私聊，点成员只是选中互动对象 -->
+      <div class="side-hd">好友 <b id="friendCount">0</b></div>
+      <div class="friends-mini" id="sideFriends"></div>
+      <div class="side-hd">房间成员 <b id="memberCount">0</b></div>
       <!-- 留言放在自己名字上方：它是「我」的状态，和成员列表是一类东西 -->
       <div class="my-note" id="myNote" role="button" tabindex="0" title="立一块木牌，让朋友知道你去干嘛了">
         <span class="mn-ico">🪧</span>
@@ -609,12 +786,33 @@
         <div class="composer" id="composer" hidden>
           <div class="emoji-pop" id="emojiPop" hidden role="dialog" aria-label="选择表情"></div>
           <div class="inputrow">
+            <button class="photo" id="btnVoice" type="button" title="按住说话，松开发送" aria-label="按住说话">🎤</button>
             <button class="photo" id="btnPhoto" type="button" title="发送照片（也可以直接粘贴图片）">🖼</button>
-            <textarea id="text" rows="1" placeholder="说点什么…（回车发送，Shift+回车换行）" autocomplete="off"></textarea>
+            <textarea id="text" rows="1" placeholder="说点什么…" title="回车发送，Shift+回车换行" autocomplete="off"></textarea>
             <button class="photo" id="btnEmoji" type="button" title="表情" aria-label="表情" aria-expanded="false">😊</button>
             <button class="btn primary" id="btnSend" style="height:34px">发送</button>
           </div>
           <input type="file" id="filePick" accept="image/*" hidden>
+        </div>
+      </div>
+
+      <!-- 私聊：从左边好友点进来。走好友通道，不进房间也能收 -->
+      <div class="body" id="tab-dm" hidden>
+        <div class="dm-hd">
+          <button class="icon" id="dmBack" type="button" title="返回房间聊天（Esc）">‹</button>
+          <div class="dm-id">
+            <b id="dmName">好友</b>
+            <small id="dmSub">私聊</small>
+          </div>
+          <button class="btn ghost" id="dmJoin" type="button" hidden>申请进 TA 的房间</button>
+        </div>
+        <div class="log" id="dmLog" aria-label="私聊记录，可向上滚动"></div>
+        <div class="composer" id="dmComposer">
+          <div class="inputrow">
+            <button class="photo" id="dmVoice" type="button" title="按住说话，松开发送" aria-label="按住说话">🎤</button>
+            <textarea id="dmText" rows="1" placeholder="和 TA 说点什么…" title="回车发送，Shift+回车换行" autocomplete="off"></textarea>
+            <button class="btn primary" id="dmSend" type="button" style="height:34px">发送</button>
+          </div>
         </div>
       </div>
 
@@ -818,6 +1016,32 @@
 <div class="lightbox" id="lightbox" hidden>
   <img id="lightboxImg" alt="照片">
   <div class="lb-meta" id="lightboxMeta"></div>
+</div>
+
+<!-- 麦克风授权：第一次点麦克风时在底部弹一次，确认后才真正申请 -->
+<div class="mic-mask" id="micMask" hidden>
+  <div class="mic-card" role="dialog" aria-modal="true" aria-labelledby="micTitle">
+    <div class="mic-ico" aria-hidden="true">🎤</div>
+    <div class="mic-main">
+      <b id="micTitle">允许桌宠使用麦克风？</b>
+      <p id="micText">只在你按住麦克风说话时录音，松手就停；不会在后台监听。</p>
+      <div class="mic-actions">
+        <button class="btn ghost" id="micDeny" type="button">暂不</button>
+        <button class="btn ghost" id="micRetry" type="button" hidden>重试</button>
+        <button class="btn primary" id="micSettings" type="button" hidden>打开设置</button>
+        <button class="btn primary" id="micAllow" type="button">允许</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 按住说话：录音时铺一层，松手发、上移取消 -->
+<div class="rec-mask" id="recMask" hidden>
+  <div class="rec-card" id="recCard">
+    <div class="rec-time" id="recTime">0:00</div>
+    <div class="rec-bars" id="recBars" aria-hidden="true"></div>
+    <div class="rec-hint" id="recHint">松开发送 · 上移取消 · Esc 取消</div>
+  </div>
 </div>
 
 <!-- 消息右键菜单：撤回 / 删除 / 复制 / 查看 / 下载。放在最外层，免得被 .app 的圆角裁掉 -->

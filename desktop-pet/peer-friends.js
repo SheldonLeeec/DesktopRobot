@@ -27,7 +27,13 @@ class Friends {
   sync() {this.transport({action:'friends-sync',channels:this.channels()});}
   send(fp,type,data={}) {
     const m={from:this.identity.fp,to:fp,at:Date.now(),id:rid(),type,data};m.sig=this.identity.sign(canonical(m));
-    this.transport({action:'friends-send',fp,message:m});
+    return this.transport({action:'friends-send',fp,message:m});
+  }
+  /* 好友通道的在线判断：45 秒内收到过对方任何一条签名消息就算在线。
+     15 秒一次 presence，45 秒是「丢两拍」的容差。 */
+  isOnline(fp) {
+    const r=this.rows.get(fp);
+    return !!(r && Date.now()-r.lastSeen<45000);
   }
   add(fp) {
     if(this.rows.has(fp)) return {ok:false,reason:'已经添加或正在等待同意'};
@@ -58,11 +64,19 @@ class Friends {
   }
   receive(fp,m) {
     const r=this.rows.get(fp);
-    if(!r||!m||JSON.stringify(m).length>4096||m.from!==fp||m.to!==this.identity.fp||!Number.isFinite(m.at)||Math.abs(Date.now()-m.at)>60000||!/^[-\w]{22}$/.test(m.id)||typeof m.type!=='string'||!m.data||typeof m.data!=='object')return false;
+    if(!r||!m||JSON.stringify(m).length>8192||m.from!==fp||m.to!==this.identity.fp||!Number.isFinite(m.at)||Math.abs(Date.now()-m.at)>60000||!/^[-\w]{22}$/.test(m.id)||typeof m.type!=='string'||!m.data||typeof m.data!=='object')return false;
     if(!PeerIdentity.verify(r.pub,canonical(m),m.sig))return false;
     if(this.seen.has(m.id))return false;
     this.seen.set(m.id,Date.now());if(this.seen.size>2048)this.seen.delete(this.seen.keys().next().value);
     r.lastSeen=Date.now();
+    /* 私聊走的就是这条通道：正文、语音分片、送达回执都在这里转给 Dm。
+       放在好友关系校验之后：没通过好友验证的人发不进私聊。 */
+    if(m.type==='dm'||m.type==='dmv'||m.type==='dma'){
+      if(r.state!=='accepted')return false;
+      if(typeof this.onDm==='function')this.onDm(fp,m);
+      return true;
+    }
+    if(m.type==='presence'&&typeof this.onPulse==='function')this.onPulse(fp);
     if((m.type==='accepted'||(m.type==='presence'&&m.data.accepted))&&r.state==='outgoing'){r.state='accepted';this.save();this.note=r.nick+' 已同意好友申请';}
     if(m.type==='declined'||m.type==='removed'){this.rows.delete(fp);this.outgoing.delete(fp);for(const [id,q]of this.requests)if(q.fp===fp)this.requests.delete(id);this.save();this.sync();this.note=r.nick+(m.type==='removed'?' 已解除好友关系':' 拒绝了好友申请');return true;}
     if(m.type==='join'&&r.state==='accepted'){

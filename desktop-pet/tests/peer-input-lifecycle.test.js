@@ -22,14 +22,17 @@ function setup(){
 test('snapshot raises reconcile a stale native input state',()=>{
  const {h,w,calls,read,externalChange}=setup();applyIgnore(w,false);externalChange();
  assert.equal(read(),true);h._show({});applyIgnore(w,false);
- assert.equal(read(),false);assert.equal(calls.filter(x=>x==='style').length,0,'already-topmost window does not need style writes');
+ assert.equal(read(),false);
+ /* 抬升必须以一次 setAlwaysOnTop(true) 收尾：Windows 上 moveTop() 会把
+    WS_EX_TOPMOST 清掉，而 Electron 仍认为自己是置顶的，于是窗口悄悄掉出置顶层。 */
+ assert.equal(calls.filter(x=>x==='style').length,1,'raise ends with a topmost write');
 });
 test('snapshot and focus raises cannot alter a window during pointer capture',()=>{
  const {h,w,calls}=setup();applyIgnore(w,false);calls.length=0;h.inputDragging=true;
  for(let i=0;i<5;i++){h._raisedAt=0;h._show({});assert.equal(h.raise(),false);}
  assert.deepEqual(calls,[]);
  h.inputDragging=false;assert.equal(h.raise(),true);applyIgnore(w,false);
- assert.deepEqual(calls,['raise','ignore:false']);
+ assert.deepEqual(calls,['style','ignore:false']);
 });
 test('failed native input writes remain retryable; successful state is not rewritten during drag',()=>{
  let count=0;const w={isDestroyed:()=>false,setIgnoreMouseEvents:()=>{if(++count===1)throw Error('native failure');}};

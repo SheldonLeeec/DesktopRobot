@@ -70,3 +70,50 @@ test('lost accept message is recovered by signed presence, without auto-acceptin
  const send=h.b.transport;h.b.transport=()=>{};h.b.decideFriend(h.ids[0].fp,true);h.b.transport=send;
  h.b.pulse(h.ids[0].fp);assert.equal(h.a.status().friends[0].state,'accepted');
 });
+
+test('private chat rides the signed friend channel, big chunks capped at 8KB',t=>{
+ const h=setup(t);friends(h);
+ const got=[];h.b.onDm=(fp,m)=>got.push({fp,type:m.type,data:m.data});
+ h.a.send(h.ids[1].fp,'dm',{mid:'M'.repeat(22),text:'在吗',at:Date.now()});
+ assert.equal(got.length,1);assert.equal(got[0].type,'dm');assert.equal(got[0].data.text,'在吗');
+
+ /* 4600 字符的语音片要过得去：这是私聊语音能用的前提 */
+ const chunk={iid:'a'.repeat(22),idx:0,n:2,m:'audio/webm',dur:9,pk:[0.2,0.9],d:'A'.repeat(4600)};
+ h.a.send(h.ids[1].fp,'dmv',chunk);
+ assert.equal(got.at(-1).type,'dmv');assert.equal(got.at(-1).data.d.length,4600);
+
+ /* 再大就该被 8KB 的闸门挡掉，不能因为私聊就放松到 12KB */
+ const huge={iid:'b'.repeat(22),idx:0,n:1,m:'audio/webm',dur:9,d:'A'.repeat(9000)};
+ h.a.send(h.ids[1].fp,'dmv',huge);
+ assert.equal(got.length,2,'超长分片不应进 onDm');
+});
+
+test('两个 Dm 通过真实签名的好友通道互发，回执把待送达改成已送达',t=>{
+ const {Dm}=require('../peer-dm');
+ const h=setup(t);friends(h);
+ const files=new Map();
+ const voice={
+   save:q=>{files.set(q.iid,q.data);return {ok:true,id:q.iid,dur:q.dur||1,peaks:q.peaks||[]};},
+   src:id=>({ok:true,data:files.get(id)})
+ };
+ const dmA=new Dm({file:path.join(h.dir,'dma.json'),friends:h.a,voice,autoFlush:false});
+ const dmB=new Dm({file:path.join(h.dir,'dmb.json'),friends:h.b,voice,autoFlush:false});
+ dmA.setOwner(h.ids[0].fp);dmB.setOwner(h.ids[1].fp);
+ h.a.onDm=(fp,m)=>dmA.receive(fp,m);
+ h.b.onDm=(fp,m)=>dmB.receive(fp,m);
+
+ const r=dmA.sendText(h.ids[1].fp,'今晚看星星吗');
+ assert.equal(r.ok,true);
+ assert.equal(dmB.history(h.ids[0].fp).length,1);
+ assert.equal(dmB.history(h.ids[0].fp)[0].text,'今晚看星星吗');
+ assert.equal(dmA.history(h.ids[1].fp)[0].st,'sent','回执走同一条通道回来，应该已送达');
+
+ const b64=Buffer.alloc(9000,4).toString('base64');
+ const v=dmA.sendVoice(h.ids[1].fp,{data:'data:audio/webm;base64,'+b64,dur:5,peaks:[0.4,0.9]});
+ assert.equal(v.ok,true);
+ const got=dmB.history(h.ids[0].fp).find(m=>m.voice);
+ assert.ok(got,'对方应该收到语音');
+ assert.equal(got.voice.dur,5);
+ assert.ok(got.voice.pk.length>0);
+ assert.equal(dmA.history(h.ids[1].fp).find(m=>m.voice).st,'sent');
+});

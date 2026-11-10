@@ -74,6 +74,10 @@ contextBridge.exposeInMainWorld('petAPI', {
   peerImageFull: (id) => ipcRenderer.invoke('peer:image-full', id),
   /* 右键照片 →「下载照片」：弹系统保存框，存的是原图 */
   peerImageSave: (id) => ipcRenderer.invoke('peer:image-save', id),
+  /* 语音播放：按 id 取 dataURL（只在点播放时取一次） */
+  peerVoiceSrc: (id) => ipcRenderer.invoke('peer:voice-src', id),
+  /* 系统麦克风权限被关时，打开 Windows 的麦克风隐私设置页 */
+  openMicSettings: () => ipcRenderer.invoke('mic:settings'),
   sendPeerFrame: (snap) => ipcRenderer.send('peer:frame', snap),
   /* 渲染层真正 connect 完把结果报回主进程，面板才知道「指令发出去了」≠「连上了」 */
   sendPeerConnectResult: (r) => ipcRenderer.send('peer:connect-result', r),

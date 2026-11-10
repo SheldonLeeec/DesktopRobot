@@ -57,6 +57,24 @@
   let chatToastTimer = 0;
   let lastStatus = null;
 
+  /* ---------------- 私聊 / 语音 ---------------- */
+  let friendRows = [];        // 好友列表（含在线状态），侧栏和私聊页头都用它
+  let friendReqCount = 0;     // 待处理申请数：好友页签红圈的另一半
+  let dmFp = '';              // 当前私聊对象；空 = 不在私聊
+  let dmInfo = null;          // { nick, online }
+  let dmMsgs = [];
+  const dmIndex = new Map();  // id -> 消息，右键菜单用
+  let dmKey = '';
+  let dmStatus = { unread: 0, byFp: {} };
+  let dmSending = false;
+  let sideKey = '';           // 侧栏好友列表的渲染签名：没变就别重写 DOM
+  /* 语音：播放缓存 + 当前播放器 + 正在录音的会话 */
+  const voiceCache = new Map();
+  let audio = null;
+  let audioId = '';
+  let rec = null;
+  let press = null;
+
   /* ---------------- 小工具 ---------------- */
 
   /* 引导页专用的状态行。进房成不成功都得让人看见，
@@ -128,9 +146,692 @@
     });
   }
 
+  /* ---------------- 侧栏好友 / 私聊 ----------------
+   * 好友通道在加好友时就已经连上了，私聊不需要和对方待在同一个房间。
+   * 侧栏只负责「点谁」和「有没有未读」，记录与投递都在主进程。
+   */
+
+  function renderSideFriends() {
+    const el = $('sideFriends');
+    if (!el) return;
+    const rows = friendRows.filter((f) => f.state !== 'incoming');
+    $('friendCount').textContent = String(rows.length);
+    /* 每 900ms 重写一次 innerHTML 会把鼠标悬停和键盘焦点一起清掉，
+       所以先算一个签名：人数、在线、未读、预览都没变就原样不动。 */
+    const sig = dmFp + '|' + rows.map((f) => {
+      const st = dmStatus.byFp[f.fp] || {};
+      return [f.fp, f.nick, f.state, f.online ? 1 : 0,
+        st.unread || 0, st.lastText || '', st.lastSelf ? 1 : 0].join('~');
+    }).join('|');
+    if (sig === sideKey) return;
+    sideKey = sig;
+    if (!rows.length) {
+      el.innerHTML = '<div class="fmini-empty">加好友之后，点名字就能直接私聊，不用先进同一个房间。</div>';
+      return;
+    }
+    el.innerHTML = rows.map((f) => {
+      const st = dmStatus.byFp[f.fp] || {};
+      const unread = Math.max(0, Number(st.unread) || 0);
+      let sub;
+      if (f.state === 'outgoing') sub = '等待对方同意';
+      else if (!f.online) sub = st.lastText ? '离线 · 上线后补发' : '离线';
+      else sub = st.lastText ? ((st.lastSelf ? '我：' : '') + st.lastText) : '在线 · 可以私聊';
+      return '<div class="fmini' + (dmFp === f.fp ? ' on' : '') + '" data-dm-fp="' + esc(f.fp) + '"' +
+        ' data-online="' + (f.online ? '1' : '0') + '" tabindex="0"' +
+        ' title="' + esc((f.nick || '好友') + (f.online ? '：在线' : '：离线')) + '">' +
+        '<span class="dot ' + (f.online ? 'on' : '') + '"></span>' +
+        '<span class="fbody"><b>' + esc(f.nick || '好友') + '</b><small>' + esc(sub) + '</small></span>' +
+        (unread ? '<span class="fmini-badge">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
+        '</div>';
+    }).join('');
+  }
+
+  /* 好友页签的红圈 = 待处理申请 + 私聊未读。两处数字必须同源，不然
+     点进去发现红圈和列表对不上。 */
+  function paintFriendBadge() {
+    const b = $('friendBadge');
+    if (!b) return;
+    const n = Math.max(0, friendReqCount) + Math.max(0, Number(dmStatus.unread) || 0);
+    b.textContent = n ? (n > 99 ? '99+' : String(n)) : '';
+  }
+
+  function dmTarget() {
+    return friendRows.find((f) => f.fp === dmFp) || null;
+  }
+
+  function updateDmHead() {
+    if (!dmFp) return;
+    const f = dmTarget() || {};
+    const nick = (dmInfo && dmInfo.nick) || f.nick || '好友';
+    $('dmName').textContent = nick;
+    const online = dmInfo ? !!dmInfo.online : !!f.online;
+    const pending = Math.max(0, Number((dmStatus.byFp[dmFp] || {}).queued) || 0);
+    $('dmSub').textContent = (online ? '在线' : '离线 · 上线后自动补发') +
+      (pending ? ' · ' + pending + ' 条待送达' : '');
+    const inRoom = !!(lastStatus && (lastStatus.peers || []).some((p) => p.fp === dmFp));
+    $('dmJoin').hidden = inRoom || !online;
+  }
+
+  function openDm(fp) {
+    const f = friendRows.find((x) => x.fp === fp);
+    if (!f) return;
+    /* 还没通过好友验证就点进来：没有可用的加密通道，别让人对着空窗打字 */
+    if (f.state !== 'accepted') {
+      chatToast(f.state === 'incoming' ? '先同意好友申请，才能私聊' : '等对方同意好友申请后再私聊', 'bad');
+      return;
+    }
+    dmFp = fp;
+    dmInfo = { nick: f.nick, online: !!f.online };
+    dmMsgs = [];
+    dmKey = '';
+    dmIndex.clear();
+    /* 私聊不算页签：它挂在「聊天」页下面，切到别的页签就回房间聊天 */
+    for (const b of document.querySelectorAll('.tabs button')) {
+      b.classList.toggle('on', b.dataset.tab === 'chat');
+    }
+    for (const id of ['chat', 'friends', 'play', 'set']) {
+      const el = $('tab-' + id);
+      if (el) el.hidden = true;
+    }
+    $('tab-dm').hidden = false;
+    $('dmText').value = '';
+    autoGrowEl($('dmText'));
+    renderSideFriends();
+    updateDmHead();
+    refreshDm();
+    cmd('dm-read', { fp: fp, on: true });
+    syncDmReading();
+    setTimeout(() => { try { $('dmText').focus(); } catch (e) {} }, 80);
+  }
+
+  function closeDm() {
+    if (!dmFp) return;
+    dmFp = '';
+    dmInfo = null;
+    dmMsgs = [];
+    dmKey = '';
+    dmIndex.clear();
+    $('tab-dm').hidden = true;
+    syncDmReading();
+    renderSideFriends();
+    showTab('chat');
+  }
+
+  async function refreshDm() {
+    if (!dmFp) return;
+    const fp = dmFp;
+    const r = await cmd('dm-history', { fp: fp });
+    if (!r || !r.ok || dmFp !== fp) return;
+    dmInfo = { nick: r.nick, online: !!r.online };
+    dmMsgs = Array.isArray(r.msgs) ? r.msgs : [];
+    renderDm();
+    updateDmHead();
+  }
+
+  async function refreshDmStatus() {
+    const r = await cmd('dm-status');
+    if (!r || !r.ok) return;
+    dmStatus = { unread: r.unread || 0, byFp: r.byFp || {} };
+    renderSideFriends();
+    paintFriendBadge();
+    if (dmFp) updateDmHead();
+  }
+
+  /* 面板看着哪个会话，就告诉主进程「这条算已读」。每轮都报，
+     兼当心跳：面板被强杀后 4 秒，主进程自动恢复计数。 */
+  function syncDmReading() {
+    if (!api.peerCommand) return;
+    const on = !!(dmFp && !$('tab-dm').hidden && document.hasFocus());
+    api.peerCommand('dm-read', on ? { fp: dmFp, on: true } : { on: false }).catch(() => {});
+  }
+
+  function fakePeaks(id, n) {
+    /* 老版本 / 老记录没有波形：按 id 生成一串稳定的高度，
+       不随重绘跳来跳去，也不至于所有语音长得一模一样。 */
+    let h = 0;
+    for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      h = (h * 1103515245 + 12345) >>> 0;
+      out.push(0.22 + (h % 62) / 100);
+    }
+    return out;
+  }
+
+  function fmtDur(s) {
+    const n = Math.max(0, Math.round(Number(s) || 0));
+    return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  }
+
+  /* 波形串的字母表和 peer-proto 里一致：
+     一个竖条一个字符，32 根条只占 32 字节。面板不加载 peer-proto
+     （那是联机层的事），所以这里保留一份最小的解码。 */
+  const PK_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  function unpackPk(s, max) {
+    const str = String(s || '');
+    const out = [];
+    const cap = max == null ? 48 : max;
+    for (let i = 0; i < str.length && out.length < cap; i++) {
+      const idx = PK_ALPHABET.indexOf(str[i]);
+      if (idx < 0) continue;
+      out.push(idx / 63);
+    }
+    return out;
+  }
+
+  function voiceBubbleHtml(m) {
+    const v = (m && m.voice) || {};
+    const dur = Math.max(1, Math.min(120, Math.round(Number(v.dur) || 1)));
+    /* 条数按时长走（12~20 根），气泡宽度交给内容决定。
+       以前是写死 width，波形比气泡宽，时长就被挤出去裁掉了。 */
+    const n = 12 + Math.min(8, Math.floor(dur / 4));
+    let peaks = v.pk ? unpackPk(v.pk, n)
+      : (Array.isArray(v.peaks) && v.peaks.length ? v.peaks.slice(0, n) : fakePeaks(v.id, n));
+    while (peaks.length && peaks.length < n) peaks.push(peaks[peaks.length - 1]);
+    const bars = peaks.map((p) => {
+      const h = Math.round(4 + Math.max(0, Math.min(1, Number(p) || 0)) * 16);
+      return '<i class="v-bar" style="height:' + h + 'px"></i>';
+    }).join('');
+    return '<div class="bubble voice" data-voice="' + esc(v.id) + '" role="button" tabindex="0"' +
+      ' title="点击播放语音">' +
+      '<button class="v-play" type="button" tabindex="-1">▶</button>' +
+      '<span class="v-bars">' + bars + '</span>' +
+      '<span class="v-dur">' + fmtDur(dur) + '</span></div>';
+  }
+
+  function renderDm(force) {
+    if (!dmFp) return;
+    const log = $('dmLog');
+    const key = dmMsgs.length + '|' + (dmInfo && dmInfo.online ? '1' : '0') + '|' +
+      dmMsgs.map((m) => (m.id || '') + (m.st || '') + (m.unread ? 'u' : '')).join(',');
+    if (!force && key === dmKey) return;
+    dmKey = key;
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const oldTop = log.scrollTop;
+    const online = !!(dmInfo && dmInfo.online);
+    dmIndex.clear();
+    let html = '';
+    for (const m of dmMsgs) {
+      if (!m || (!m.text && !m.voice)) continue;
+      dmIndex.set(String(m.id), m);
+      const who = esc(m.self ? '我' : ((dmInfo && dmInfo.nick) || '好友')) + ' · ' + hhmm(m.at);
+      const attrs = ' data-dmid="' + esc(m.id) + '"' + (m.self ? ' data-self="1"' : '');
+      html += '<div class="msg' + (m.self ? ' self' : '') + '"' + attrs + '>' +
+        '<div class="who">' + who + '</div>' +
+        (m.voice ? voiceBubbleHtml(m) : '<div class="bubble">' + esc(m.text) + '</div>') +
+        (m.self && m.st !== 'sent'
+          ? '<div class="delivery">' + (m.st === 'failed'
+            ? '发送失败'
+            : (online ? '发送中…' : '未送达 · 等 TA 上线后补发')) + '</div>'
+          : '') +
+        '</div>';
+    }
+    if (!html) {
+      html = '<div class="msg sys"><div class="bubble">' +
+        (dmInfo && dmInfo.online
+          ? '和 ' + esc(dmInfo.nick || '好友') + ' 说点什么吧'
+          : '好友现在不在线，消息会先存着，等 TA 上线补发') +
+        '</div></div>';
+    }
+    log.innerHTML = html;
+    if (nearBottom || dmMsgs.length <= 1) log.scrollTop = log.scrollHeight;
+    else log.scrollTop = oldTop;
+  }
+
+  async function sendDm() {
+    const el = $('dmText');
+    const text = el.value.trim();
+    if (!text || dmSending || !dmFp) return;
+    if (chatCharCount(text) > CHAT_MAX_CHARS) {
+      chatToast('这条消息有 ' + chatCharCount(text) + ' 字，最多 ' + CHAT_MAX_CHARS + ' 字', 'bad');
+      return;
+    }
+    dmSending = true;
+    const fp = dmFp;
+    const r = await cmd('dm-send', { fp: fp, text: text });
+    dmSending = false;
+    if (r && r.ok) {
+      if (el.value.trim() === text) { el.value = ''; autoGrowEl(el); }
+      refreshDm();
+      setTimeout(refreshDm, 400);
+    } else {
+      chatToast(r && r.reason === 'not-friend' ? 'TA 已经不在好友列表里了' : '没发出去，稍后再试', 'bad');
+    }
+  }
+
+  /* ---------------- 语音 ----------------
+   * 录音在面板里做（MediaRecorder），发出去只传 base64：
+   * 房间走 peer-net 分片，私聊走好友通道分片，落盘都在主进程。
+   */
+  const REC_MAX_MS = 45000;
+  const REC_MIN_MS = 700;
+
+  /* ---------------- 麦克风授权 ----------------
+   * 桌宠是绿色版 exe，Windows 不会给它弹系统级授权框（那是应用商店包才有的）：
+   * 要么被系统隐私开关直接拒掉，要么由应用自己问一次。
+   * 所以第一次点麦克风先弹一张确认卡，点「允许」才真正调 getUserMedia；
+   * 被系统挡住就给出原因，并一键跳到「隐私和安全性 → 麦克风」。
+   */
+  const MIC_KEY = 'qc.peer.mic';
+  let micState = 'unknown';
+  try { if (localStorage.getItem(MIC_KEY) === '1') micState = 'granted'; } catch (e) {}
+  let micBusy = false;
+  let micIssue = '';
+
+  const MIC_TEXT = {
+    ask: '只在你按住麦克风说话时录音，松手就停；不会在后台监听，也不会保存没发出去的声音。',
+    'no-device': '没有找到可用的麦克风。插上耳机或麦克风之后点「重试」。',
+    busy: '麦克风正被别的程序占用（会议、录音软件）。关掉它，再点「重试」。',
+    blocked: 'Windows 把麦克风权限关掉了。打开「隐私和安全性 → 麦克风」，把「桌面应用」打开，回来点「重试」。'
+  };
+
+  function micReason(e) {
+    const name = String((e && e.name) || '');
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'no-device';
+    if (name === 'NotReadableError' || name === 'TrackStartError') return 'busy';
+    return 'blocked';
+  }
+
+  function showMicSheet(issue) {
+    const blocked = !!issue;
+    $('micTitle').textContent = blocked ? '暂时用不了麦克风' : '允许桌宠使用麦克风？';
+    $('micText').textContent = MIC_TEXT[issue] || MIC_TEXT.ask;
+    $('micAllow').hidden = blocked;
+    $('micSettings').hidden = !blocked;
+    $('micRetry').hidden = !blocked;
+    $('micMask').hidden = false;
+  }
+  function hideMicSheet() { $('micMask').hidden = true; }
+
+  async function askMic() {
+    if (micBusy) return { ok: false, reason: micIssue || 'blocked' };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      micIssue = 'no-device';
+      micState = 'blocked';
+      return { ok: false, reason: 'no-device' };
+    }
+    micBusy = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+      });
+      /* 只为拿授权，立刻关掉：别让系统的麦克风指示灯一直亮 */
+      try { for (const t of stream.getTracks()) t.stop(); } catch (e) {}
+      micState = 'granted';
+      micIssue = '';
+      try { localStorage.setItem(MIC_KEY, '1'); } catch (e) {}
+      return { ok: true };
+    } catch (e) {
+      micIssue = micReason(e);
+      micState = 'blocked';
+      return { ok: false, reason: micIssue };
+    } finally {
+      micBusy = false;
+    }
+  }
+
+  async function allowMic(btn) {
+    if (btn) btn.disabled = true;
+    const r = await askMic();
+    if (btn) btn.disabled = false;
+    if (r.ok) {
+      hideMicSheet();
+      chatToast('麦克风已允许，按住麦克风说话', 'ok');
+    } else {
+      showMicSheet(r.reason);
+    }
+  }
+
+  $('micAllow').addEventListener('click', () => allowMic($('micAllow')));
+  $('micRetry').addEventListener('click', () => allowMic($('micRetry')));
+  $('micDeny').addEventListener('click', () => {
+    hideMicSheet();
+    chatToast('没有麦克风也可以正常发文字和照片');
+  });
+  $('micSettings').addEventListener('click', async () => {
+    const r = api.openMicSettings ? await api.openMicSettings().catch(() => null) : null;
+    chatToast(r && r.ok
+      ? '已打开设置：把「桌面应用」的麦克风打开，回来点「重试」'
+      : '没能打开设置，请手动到「设置 → 隐私和安全性 → 麦克风」打开',
+      r && r.ok ? 'ok' : 'bad');
+  });
+  $('micMask').addEventListener('click', (e) => {
+    if (e.target === $('micMask')) $('micDeny').click();
+  });
+
+  function pickAudioMime() {
+    if (!window.MediaRecorder) return '';
+    const list = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4'];
+    for (const m of list) {
+      try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) {}
+    }
+    return '';
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => resolve('');
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  function recBarsHtml() {
+    const N = 36;
+    return Array.from({ length: N }, (_, i) => {
+      const p = rec && rec.peaks.length
+        ? rec.peaks[Math.max(0, rec.peaks.length - N + i)] || 0
+        : 0.08;
+      const h = Math.round(3 + Math.max(0, Math.min(1, p)) * 27);
+      return '<i class="rec-bar" style="height:' + h + 'px"></i>';
+    }).join('');
+  }
+
+  function paintRec() {
+    if (!rec) return;
+    const ms = performance.now() - rec.startedAt;
+    $('recTime').textContent = fmtDur(ms / 1000);
+    $('recBars').innerHTML = recBarsHtml();
+    /* 上限到了就自动收尾：不硬截断音频，直接按「松手」处理 */
+    if (ms >= REC_MAX_MS) stopRec(!rec.cancelled);
+  }
+
+  function samplePeaks() {
+    if (!rec || !rec.an) return;
+    try {
+      rec.an.getByteTimeDomainData(rec.buf);
+      let sum = 0;
+      for (let i = 0; i < rec.buf.length; i++) {
+        const v = (rec.buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / rec.buf.length);
+      rec.peaks.push(Math.max(0, Math.min(1, rms * 3.2)));
+      if (rec.peaks.length > 600) rec.peaks.shift();
+    } catch (e) {}
+  }
+
+  function downsample(list, n) {
+    if (!Array.isArray(list) || !list.length) return [];
+    if (list.length <= n) return list.map((x) => Math.round(x * 100) / 100);
+    const out = [];
+    const step = list.length / n;
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor(i * step);
+      const b = Math.max(a + 1, Math.floor((i + 1) * step));
+      let peak = 0;
+      for (let j = a; j < b && j < list.length; j++) peak = Math.max(peak, list[j]);
+      out.push(Math.round(peak * 100) / 100);
+    }
+    return out;
+  }
+
+  function cleanupRec(r) {
+    try { for (const t of r.stream.getTracks()) t.stop(); } catch (e) {}
+    try { if (r.ac && r.ac.state !== 'closed') r.ac.close(); } catch (e) {}
+  }
+
+  function hideRec() {
+    $('recMask').hidden = true;
+    $('recBars').innerHTML = '';
+    $('recHint').textContent = '松开发送 · 上移取消 · Esc 取消';
+    $('recHint').classList.remove('cancel');
+    $('recCard').classList.remove('cancel');
+  }
+
+  function stopRec(send) {
+    if (!rec) return;
+    const r = rec;
+    rec = null;
+    r.cancelled = !send;
+    clearInterval(r.tick);
+    clearInterval(r.timer);
+    try { r.mr.stop(); } catch (e) { cleanupRec(r); hideRec(); }
+  }
+
+  async function finishRec(r) {
+    if (!r) return;
+    cleanupRec(r);
+    hideRec();
+    const ms = performance.now() - r.startedAt;
+    if (r.cancelled) return;
+    if (ms < REC_MIN_MS) { chatToast('说话时间太短，长按再说一次'); return; }
+    const blob = new Blob(r.chunks, { type: r.mr.mimeType || 'audio/webm' });
+    if (!blob.size) { chatToast('没有录到声音，检查一下麦克风'); return; }
+    const data = await blobToDataUrl(blob);
+    if (!data) { chatToast('这段录音读不出来，再试一次', 'bad'); return; }
+    if (data.length > 1.35 * 1024 * 1024) { chatToast('这段语音太长，说短一点再发', 'bad'); return; }
+    const dur = Math.max(1, Math.round(ms / 1000));
+    const peaks = downsample(r.peaks, 48);
+    const target = r.target;
+    if (target === 'dm' && !dmFp) return;
+    const out = target === 'dm'
+      ? await cmd('dm-voice', { fp: dmFp, data: data, dur: dur, peaks: peaks })
+      : await cmd('voice', { data: data, dur: dur, peaks: peaks });
+    if (!out || !out.ok) {
+      chatToast(out && (out.reason === 'too-big' || out.reason === 'size')
+        ? '这段语音太长，说短一点再发'
+        : '语音没发出去，检查一下连接', 'bad');
+      return;
+    }
+    chatToast(target === 'dm' ? '语音已发出' : '语音已发出', 'ok');
+    if (target === 'dm') setTimeout(refreshDm, 200);
+    else setTimeout(poll, 300);
+  }
+
+  async function startRec(target, ev) {
+    if (rec) return;
+    if (micState !== 'granted') { showMicSheet(micIssue); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) {
+      press = null;
+      micState = 'blocked';
+      micIssue = 'no-device';
+      showMicSheet('no-device');
+      return;
+    }
+    /* 正在放别人的语音就先停掉：不然麦克风会把外放的声音一起录进去 */
+    stopVoice();
+    const mine = press;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+      });
+    } catch (e) {
+      if (press === mine) press = null;
+      micState = 'blocked';
+      micIssue = micReason(e);
+      showMicSheet(micIssue);
+      return;
+    }
+    /* 权限弹窗还没关人就松手了：别偷偷开始录 */
+    if (!mine || mine.released || press !== mine) {
+      try { for (const t of stream.getTracks()) t.stop(); } catch (e) {}
+      return;
+    }
+    const mime = pickAudioMime();
+    if (!mime) {
+      try { for (const t of stream.getTracks()) t.stop(); } catch (e) {}
+      press = null;
+      chatToast('这台电脑的录音格式不支持（需要 Opus）', 'bad');
+      return;
+    }
+    let mr;
+    try {
+      mr = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 24000 });
+    } catch (e) {
+      try { for (const t of stream.getTracks()) t.stop(); } catch (e2) {}
+      press = null;
+      chatToast('录音没能启动，检查麦克风是否被别的软件占用', 'bad');
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    let ac = null;
+    let an = null;
+    let buf = null;
+    try {
+      ac = new AC();
+      const src = ac.createMediaStreamSource(stream);
+      an = ac.createAnalyser();
+      an.fftSize = 512;
+      src.connect(an);
+      buf = new Uint8Array(an.fftSize);
+    } catch (e) {}
+
+    const session = {
+      target: target, mr: mr, stream: stream, ac: ac, an: an, buf: buf,
+      chunks: [], peaks: [], startedAt: performance.now(),
+      cancelled: false, tick: 0, timer: 0
+    };
+    rec = session;
+    mr.ondataavailable = (e) => { if (e.data && e.data.size) session.chunks.push(e.data); };
+    mr.onstop = () => { finishRec(session); };
+    try { mr.start(250); } catch (e) {
+      cleanupRec(session);
+      rec = null;
+      chatToast('录音没能启动，稍后再试', 'bad');
+      return;
+    }
+    if (mine.cancelled) session.cancelled = true;
+    $('recHint').textContent = '松开发送 · 上移取消 · Esc 取消';
+    $('recHint').classList.remove('cancel');
+    $('recMask').hidden = false;
+    $('recTime').textContent = '0:00';
+    $('recBars').innerHTML = recBarsHtml();
+    rec.tick = setInterval(samplePeaks, 100);
+    rec.timer = setInterval(paintRec, 100);
+  }
+
+  function markCancelHint(on) {
+    $('recHint').textContent = on ? '松开取消 · 移回下方继续' : '松开发送 · 上移取消 · Esc 取消';
+    $('recHint').classList.toggle('cancel', !!on);
+    $('recCard').classList.toggle('cancel', !!on);
+  }
+
+  /* 按住说话：pointerdown 开始，松手发送，上移 60px 取消。
+     用 window 上的监听而不是按钮自己：手滑出按钮也要能正常收尾。 */
+  function bindVoiceButton(el, target) {
+    if (!el) return;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || rec || press) return;
+      e.preventDefault();
+      /* 还没授权：这一下只负责把确认卡弹出来，别偷偷开录 */
+      if (micState !== 'granted') { showMicSheet(micIssue); return; }
+      press = { target: target, x: e.clientX, y: e.clientY, cancelled: false, released: false };
+      el.classList.add('on');
+      startRec(target, e);
+    });
+  }
+
+  window.addEventListener('pointermove', (e) => {
+    if (!press) return;
+    const dy = e.clientY - press.y;
+    const cancel = dy < -60;
+    if (cancel !== press.cancelled) {
+      press.cancelled = cancel;
+      if (rec) rec.cancelled = cancel;
+      markCancelHint(cancel);
+    }
+  });
+
+  function endPress() {
+    if (!press) return;
+    const p = press;
+    press = null;
+    p.released = true;
+    if (rec) {
+      rec.cancelled = p.cancelled;
+      stopRec(!p.cancelled);
+    } else {
+      p.cancelled = true;
+    }
+    for (const b of [$('btnVoice'), $('dmVoice')]) if (b) b.classList.remove('on');
+  }
+  window.addEventListener('pointerup', endPress);
+  window.addEventListener('pointercancel', endPress);
+  /* 按着麦克风切到别的窗口，pointerup 可能永远收不到：
+     失焦就收尾，别让录音一路跑到 45 秒上限。 */
+  window.addEventListener('blur', () => {
+    if (!rec && !press) return;
+    if (press) press.released = true;
+    press = null;
+    if (rec) stopRec(false);
+    hideRec();
+    for (const b of [$('btnVoice'), $('dmVoice')]) if (b) b.classList.remove('on');
+  });
+
+  /* ---------------- 语音播放 ---------------- */
+
+  function markPlaying(id, on) {
+    if (!id) return;
+    let list = [];
+    try { list = document.querySelectorAll('.bubble.voice[data-voice="' + CSS.escape(id) + '"]'); } catch (e) {}
+    for (const el of list) {
+      el.classList.toggle('playing', !!on);
+      const b = el.querySelector('.v-play');
+      if (b) b.textContent = on ? '❚❚' : '▶';
+    }
+  }
+
+  function stopVoice() {
+    if (audio) {
+      try { audio.pause(); } catch (e) {}
+      audio.onended = null;
+      audio.onerror = null;
+      try { audio.src = ''; } catch (e) {}
+    }
+    audio = null;
+    if (audioId) markPlaying(audioId, false);
+    audioId = '';
+  }
+
+  async function playVoice(id) {
+    id = String(id || '');
+    if (!id) return;
+    /* 同一条再点 = 暂停 / 继续，不重新拉一遍 */
+    if (audio && audioId === id) {
+      if (audio.paused) {
+        audio.play().then(() => markPlaying(id, true)).catch(() => stopVoice());
+      } else {
+        audio.pause();
+        markPlaying(id, false);
+      }
+      return;
+    }
+    stopVoice();
+    let data = voiceCache.get(id);
+    if (!data) {
+      const r = await api.peerVoiceSrc(id).catch(() => null);
+      if (!r || !r.ok) { chatToast('这条语音读不出来了', 'bad'); return; }
+      data = r.data;
+      voiceCache.set(id, data);
+      capCache(voiceCache, 24);
+    }
+    audio = new Audio(data);
+    audioId = id;
+    audio.onended = () => stopVoice();
+    audio.onerror = () => { chatToast('这段语音放不出来', 'bad'); stopVoice(); };
+    audio.play().then(() => markPlaying(id, true)).catch(() => {
+      chatToast('系统没有允许播放，检查一下音量设备', 'bad');
+      stopVoice();
+    });
+  }
+
   /* ---------------- 页签 ---------------- */
 
   function showTab(name) {
+    /* 私聊是「聊天」页下面的子视图：点任何页签都先退出去 */
+    if (dmFp) {
+      dmFp = '';
+      dmInfo = null;
+      dmMsgs = [];
+      dmKey = '';
+      dmIndex.clear();
+      $('tab-dm').hidden = true;
+      renderSideFriends();
+      syncDmReading();
+    }
     for (const b of document.querySelectorAll('.tabs button')) {
       b.classList.toggle('on', b.dataset.tab === name);
     }
@@ -162,12 +863,17 @@
     if (!r || !r.ok) { $('friendNotice').textContent = r && r.reason || '好友列表加载失败'; return; }
     const rows = r.friends || [], requests = r.requests || [], peers = st && st.peers || [];
     friendData = rows;
+    /* 侧栏好友列表要跟着在线状态和未读走：这两个数字每轮都可能变，
+       所以放在 key 比较之前，不能因为「申请没变」就整段跳过 */
+    friendRows = rows.filter((f) => f.state !== 'incoming');
+    renderSideFriends();
     const key = JSON.stringify([rows,requests,r.note,peers.map(p=>[p.fp,p.nick])]);
     if (key === friendKey) return;
     friendKey = key;
     $('friendNotice').textContent = Date.now()<friendErrorUntil ? friendError : (r.note || '');
     const pending = rows.filter(f=>f.state==='incoming');
-    $('friendBadge').textContent = requests.length+pending.length || '';
+    friendReqCount = requests.length + pending.length;
+    paintFriendBadge();
     const ids = [...requests.map(q=>q.id), ...pending.map(f=>'friend:'+f.fp)];
     seenRequests = new Set(ids);
     const row = (name,sub,buttons,attrs='') => '<div class="friend-row" '+attrs+'><div class="friend-info"><b>'+esc(name)+'</b><small>'+esc(sub)+'</small></div>'+buttons+'</div>';
@@ -262,16 +968,18 @@
         obState('已发出连接请求，正在等中继…', 'busy');
       }
       if (!cfg) loadCfg();
+      $('btnVoice').disabled = true;
       return;
     }
     clearJoinWait();
     $('text').disabled = !hasPeers;
     $('btnSend').disabled = !hasPeers;
     $('btnPhoto').disabled = !hasPeers;
+    $('btnVoice').disabled = !hasPeers;
     $('btnEmoji').disabled = !hasPeers;
     if (!hasPeers) closeEmoji();
     $('text').placeholder = hasPeers
-      ? '说点什么…（回车发送，Shift+回车换行）'
+      ? '说点什么…'
       : '等朋友进来再说话';
     for (const b of document.querySelectorAll('#tab-play .card')) {
       b.disabled = !hasPeers;
@@ -365,6 +1073,68 @@
       toast('互动只对 ' + who + '：再点一次取消', 'ok');
     }
   });
+
+  /* ---------------- 私聊入口 ---------------- */
+
+  /* 侧栏好友：点一下进私聊；键盘 Enter / 空格同样能进 */
+  $('sideFriends').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-dm-fp]');
+    if (row) openDm(row.dataset.dmFp);
+  });
+  $('sideFriends').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target.closest('[data-dm-fp]');
+    if (!row) return;
+    e.preventDefault();
+    openDm(row.dataset.dmFp);
+  });
+
+  /* 好友管理页里的行也能直接点进私聊（按钮除外） */
+  $('friendList').addEventListener('click', (e) => {
+    if (e.target.closest('[data-friend-action]')) return;
+    const row = e.target.closest('[data-friend-fp]');
+    if (row) openDm(row.dataset.friendFp);
+  });
+
+  $('dmBack').addEventListener('click', closeDm);
+  $('dmSend').addEventListener('click', sendDm);
+  $('dmText').addEventListener('input', () => autoGrowEl($('dmText')));
+  $('dmText').addEventListener('keydown', (e) => {
+    /* 和房间聊天一致：回车发、Shift+回车换行、输入法组合中的回车不拦 */
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      sendDm();
+    }
+  });
+  $('dmJoin').addEventListener('click', async () => {
+    if (!dmFp) return;
+    const r = await cmd('friends-join', { fp: dmFp });
+    chatToast(
+      r && r.ok ? '已申请加入 TA 的房间，等对方同意' : ((r && r.reason) || '申请没发出去'),
+      r && r.ok ? 'ok' : 'bad'
+    );
+  });
+
+  bindVoiceButton($('btnVoice'), 'room');
+  bindVoiceButton($('dmVoice'), 'dm');
+
+  /* 两个聊天窗里的语音气泡都能点：事件委托，不在每条消息上挂 handler */
+  for (const root of [$('log'), $('dmLog')]) {
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest('.bubble.voice');
+      if (!b) return;
+      e.stopPropagation();
+      playVoice(b.dataset.voice);
+    });
+    /* 语音气泡是 tab 停靠点：键盘 Enter / 空格也能播 */
+    root.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const b = e.target.closest('.bubble.voice');
+      if (!b) return;
+      e.preventDefault();
+      playVoice(b.dataset.voice);
+    });
+  }
 
   $('chatLatest').addEventListener('click', () => { $('log').scrollTop = $('log').scrollHeight; });
   $('log').addEventListener('scroll', () => {
@@ -514,7 +1284,9 @@
 
   function msgMenuItems(m) {
     const items = [];
-    if (m.img) {
+    if (m.voice) {
+      items.push({ act: 'play', label: '播放语音' });
+    } else if (m.img) {
       items.push({ act: 'open', label: '查看大图' });
       items.push({ act: 'download', label: '下载照片…' });
     } else if (m.text) {
@@ -535,6 +1307,20 @@
     openMsgMenu(e.clientX, e.clientY, msgMenuItems(m), { mid: mid });
   });
 
+  /* 私聊的右键菜单：语音可播放、文字可复制，删除只在这台电脑上生效 */
+  $('dmLog').addEventListener('contextmenu', (e) => {
+    const node = e.target.closest('.msg');
+    if (!node) return;
+    const m = dmIndex.get(node.dataset.dmid || '');
+    if (!m) return;
+    e.preventDefault();
+    const items = [];
+    if (m.voice) items.push({ act: 'play', label: '播放语音' });
+    if (m.text) items.push({ act: 'copy', label: '复制文字' });
+    items.push({ act: 'delete', label: '删除', sep: items.length > 0 });
+    openMsgMenu(e.clientX, e.clientY, items, { dm: true, mid: m.id });
+  });
+
   $('msgMenu').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-act]');
     if (!b) return;
@@ -543,6 +1329,27 @@
     const m = ctx.mid ? msgIndex.get(ctx.mid) : null;
     const imgId = ctx.imgId || (m && m.img && m.img.id) || '';
     closeMsgMenu();
+    if (ctx.dm) {
+      const d = ctx.mid ? dmIndex.get(ctx.mid) : null;
+      if (act === 'play' && d && d.voice) { playVoice(d.voice.id); return; }
+      if (act === 'copy' && d && d.text) {
+        try {
+          navigator.clipboard.writeText(d.text).then(
+            () => chatToast('已复制', 'ok'),
+            () => chatToast('复制失败，选中文字按 Ctrl+C', 'bad')
+          );
+        } catch (err) { chatToast('复制失败，选中文字按 Ctrl+C', 'bad'); }
+        return;
+      }
+      if (act === 'delete' && ctx.mid) {
+        cmd('dm-hide', { fp: dmFp, id: ctx.mid });
+        dmMsgs = dmMsgs.filter((x) => x.id !== ctx.mid);
+        renderDm(true);
+        chatToast('已删除（只在你的聊天里隐藏）');
+        return;
+      }
+      return;
+    }
     if (act === 'copy' && m && m.text) {
       try {
         navigator.clipboard.writeText(m.text).then(
@@ -554,6 +1361,7 @@
     }
     if (act === 'recall' && ctx.mid) { recallMessage(ctx.mid); return; }
     if (act === 'delete' && ctx.mid) { hideMessage(ctx.mid); return; }
+    if (act === 'play' && m && m.voice) { playVoice(m.voice.id); return; }
     if (act === 'open' && imgId) { openLightbox(imgId); return; }
     if (act === 'download' && imgId) { downloadImage(imgId); return; }
     if (act === 'bright' && imgId) { copyImage(imgId); return; }
@@ -598,7 +1406,8 @@
     const shown = chat.filter((m) => !(m && (m.hidden || (m.id && hiddenIds.has(String(m.id))))));
     const last = shown[shown.length - 1];
     const key = shown.length + '|' + shown.map((m) => (m.id || '') + (m.recalled ? 'R' : '')).join(',') +
-      '|' + (last ? last.at + '|' + (last.text || '') + '|' + (last.img ? last.img.id : '') : '');
+      '|' + (last ? last.at + '|' + (last.text || '') + '|' + (last.img ? last.img.id : '') +
+        '|' + (last.voice ? last.voice.id : '') : '');
     if (key === lastChatKey) return;
     lastChatKey = key;
 
@@ -621,6 +1430,11 @@
       if (m.id) msgIndex.set(String(m.id), m);
       const attrs = ' data-mid="' + esc(m.id || '') + '"' +
         (m.self ? ' data-self="1"' : '');
+      if (m.voice) {
+        html += '<div class="msg' + (m.self ? ' self' : '') + '"' + attrs + '>' +
+          '<div class="who">' + who + '</div>' + voiceBubbleHtml(m) + '</div>';
+        continue;
+      }
       if (m.img) {
         /* 用记录的宽高先把位置占住：缩略图是异步取的，
            不预留高度的话，图一加载整段聊天会往上/下跳一次。 */
@@ -659,11 +1473,15 @@
     readingSent = on;
     if (!api.peerCommand) return;
     api.peerCommand('chat-reading', { on: on }).catch(() => {});
+    syncDmReading();
   }
   window.addEventListener('focus', () => syncReading(true));
   window.addEventListener('blur', () => syncReading(true));
   document.addEventListener('visibilitychange', () => syncReading(true));
-  window.addEventListener('beforeunload', () => { try { api.peerCommand('chat-reading', { on: false }); } catch (e) {} });
+  window.addEventListener('beforeunload', () => {
+    try { api.peerCommand('chat-reading', { on: false }); } catch (e) {}
+    try { api.peerCommand('dm-read', { on: false }); } catch (e) {}
+  });
 
   async function poll() {
     if (polling) return;
@@ -674,6 +1492,8 @@
       lastStatus = r.status;
       renderStatus(r.status); renderMembers(r.status); renderChat(r.status);
       await renderFriends(r.status);
+      await refreshDmStatus();
+      if (dmFp) await refreshDm();
     } finally {
       polling = false;
       syncReading();
@@ -923,13 +1743,15 @@
       return Array.from(String(s || '')).length;
     }
   }
-  function autoGrow() {
-    const t = $('text');
+  function autoGrowEl(t) {
     if (!t) return;
     t.style.height = '34px';
     const h = Math.max(34, Math.min(96, t.scrollHeight));
     t.style.height = h + 'px';
     t.style.overflowY = t.scrollHeight > 96 ? 'auto' : 'hidden';
+  }
+  function autoGrow() {
+    autoGrowEl($('text'));
   }
 
   async function sendChat(text, emoji) {
@@ -1294,6 +2116,16 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      /* 授权卡优先：Esc 先收卡片，别把整个面板关了 */
+      if (!$('micMask').hidden) { e.preventDefault(); hideMicSheet(); return; }
+      /* 录音优先：Esc 取消录音，别顺手把面板关了 */
+      if (rec || press) {
+        press = null;
+        if (rec) stopRec(false);
+        hideRec();
+        return;
+      }
+      if (!$('tab-dm').hidden) { e.preventDefault(); closeDm(); return; }
       if (!$('lightbox').hidden) { $('lightbox').hidden = true; return; }
       if (!$('noteModal').hidden) { $('noteModal').hidden = true; return; }
       if (!$('modal').hidden) { $('modal').hidden = true; return; }

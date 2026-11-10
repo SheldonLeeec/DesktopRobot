@@ -76,6 +76,7 @@
     note: '',               // 我的木牌留言
     activity: { k: '', n: '' },
     imgs: new Map(),        // 收图中的分片：fp|iid -> 聚合行
+    voices: new Map(),      // 收语音中的分片：fp|iid -> 聚合行
     entering: new Map(),
     helloAt: new Map(),
     lastPose: null,
@@ -272,7 +273,7 @@
       actn: S.activity.n,
       /* 'ack' 是能力声明：对方据此判断该不该等我回执，
          老版本收到不认识的字符串会直接忽略，不影响兼容。 */
-      caps: ['chat', 'duo', 'pat', 'ack', 'img', 'recall', 'note', 'act', 'ding']
+      caps: ['chat', 'duo', 'pat', 'ack', 'img', 'voice', 'recall', 'note', 'act', 'ding']
     });
     /* 记住 hello 时带的外观，之后只有「真的变了」才补发 appearance */
     const look = lookState();
@@ -347,6 +348,13 @@
         id: String(entry.img.id || '').slice(0, 64),
         w: Number(entry.img.w) || 0,
         h: Number(entry.img.h) || 0
+      } : null,
+      /* 语音只留 id / 时长 / 波形串，音频本体在 userData/peer-voice 里。
+         波形不能留数组：这份日志每 60ms 随帧走一次 IPC。 */
+      voice: entry.voice && /^[\w-]{6,48}$/.test(String(entry.voice.id || '')) ? {
+        id: String(entry.voice.id),
+        dur: Math.max(1, Math.min(120, Math.round(Number(entry.voice.dur) || 0))),
+        pk: String(entry.voice.pk || '').slice(0, 64)
       } : null,
       recalled: !!entry.recalled,
       hidden: false,
@@ -535,8 +543,146 @@
     flushFrame();
   }
 
-  function onJoin(peerId) {
-    if (!S.table) return;
+  /* ---------------- 语音 ----------------
+   * 和照片同一条思路：一段语音切成 10000 字符的 base64 片。
+   * 30 秒 / 24kbps 约 90KB，base64 120KB，12 片就发完。
+   * 片比照片小一档：信封里还带时长和波形，整体要压在 trystero 的 16KB 线下。
+   */
+  const VOICE_CHUNK = 10000;
+  const VOICE_MAX_CHUNKS = 80;
+  const VOICE_MAX_B64 = 2 * 1024 * 1024;
+  const VOICE_TIMEOUT = 45000;
+
+  function parseAudioUrl(s) {
+    const m = /^data:(audio\/(?:webm|ogg|mp4|x-m4a|mpeg))(?:;[^,]*)?;base64,([A-Za-z0-9+/=]+)$/
+      .exec(String(s || ''));
+    if (!m) return null;
+    return { mime: m[1], b64: m[2] };
+  }
+
+  function dropVoice(key) {
+    const row = S.voices.get(key);
+    if (!row) return;
+    clearTimeout(row.timer);
+    S.voices.delete(key);
+  }
+
+  function cleanPeaks(v) {
+    if (!Array.isArray(v)) return [];
+    const out = [];
+    for (const x of v.slice(0, 48)) {
+      const n = Number(x);
+      if (!Number.isFinite(n)) continue;
+      out.push(Math.max(0, Math.min(1, Math.round(n * 100) / 100)));
+    }
+    return out;
+  }
+
+  async function sendVoice(q) {
+    const p = parseAudioUrl(q && q.data);
+    if (!p) return { ok: false, reason: 'bad-voice' };
+    if (!S.on) return { ok: false, reason: 'offline' };
+    const audience = S.table
+      ? S.table.list().filter((x) => S.verified.has(x.peerId))
+      : [];
+    if (!audience.length) return { ok: false, reason: 'nobody' };
+    if (p.b64.length > VOICE_MAX_B64) return { ok: false, reason: 'too-big' };
+    const n = Math.ceil(p.b64.length / VOICE_CHUNK);
+    if (!n || n > VOICE_MAX_CHUNKS) return { ok: false, reason: 'too-big' };
+
+    const iid = eid();
+    const dur = Math.max(1, Math.min(120, Math.round(Number(q.dur) || 0)));
+    const peaks = cleanPeaks(q.peaks);
+    for (let i = 0; i < n; i++) {
+      const ok = send('voice', {
+        iid: iid, idx: i, n: n, m: p.mime, dur: dur,
+        /* 波形只跟第一片：48 个数字挂在每片上纯属浪费带宽 */
+        pk: i === 0 ? peaks : undefined,
+        d: p.b64.slice(i * VOICE_CHUNK, (i + 1) * VOICE_CHUNK)
+      }, { eventId: iid + '-' + i });
+      if (!ok) return { ok: false, reason: 'send-fail' };
+      if (i % 6 === 5) await new Promise((r) => setTimeout(r, 16));
+    }
+
+    let saved = null;
+    try {
+      saved = await api.peerCommand('voice-in', {
+        iid: iid, data: q.data, dur: dur, peaks: peaks
+      });
+    } catch (e) {}
+    if (!saved || !saved.ok) return { ok: false, reason: 'save-fail' };
+
+    pushChat({
+      id: iid, fp: 'self', nick: S.nick || '我', self: true,
+      voice: { id: iid, dur: saved.dur || dur, pk: P.packPeaks(saved.peaks || peaks, 32) }
+    });
+    flushFrame();
+    return { ok: true, id: iid };
+  }
+
+  function onVoiceChunk(env, fp, snap) {
+    const q = env.payload || {};
+    const iid = String(q.iid || '');
+    const idx = Number(q.idx);
+    const n = Number(q.n);
+    const mime = String(q.m || '');
+    if (!/^[\w-]{6,48}$/.test(iid)) return;
+    if (!Number.isInteger(idx) || !Number.isInteger(n)) return;
+    if (n < 1 || n > VOICE_MAX_CHUNKS || idx < 0 || idx >= n) return;
+    if (!/^audio\/(webm|ogg|mp4|x-m4a|mpeg)$/.test(mime)) return;
+    const d = String(q.d || '');
+    if (d.length > VOICE_CHUNK) return;
+
+    const key = fp + '|' + iid;
+    let row = S.voices.get(key);
+    if (!row) {
+      /* 同时收的语音最多 4 条：一边发一边收也不至于把内存吃光 */
+      if (S.voices.size >= 4) dropVoice(S.voices.keys().next().value);
+      row = {
+        iid: iid, fp: fp, nick: String((snap && snap.nick) || ''), n: n, mime: mime,
+        parts: new Array(n), got: 0, bytes: 0, dur: 0, peaks: [], timer: 0
+      };
+      row.timer = setTimeout(() => dropVoice(key), VOICE_TIMEOUT);
+      S.voices.set(key, row);
+    }
+    if (row.n !== n || row.mime !== mime) return;
+    row.dur = Math.max(row.dur, Math.max(0, Math.min(120, Number(q.dur) || 0)));
+    if (!row.peaks.length && Array.isArray(q.pk)) row.peaks = cleanPeaks(q.pk);
+
+    if (row.parts[idx] == null) {
+      row.parts[idx] = d;
+      row.got++;
+      row.bytes += d.length;
+      if (row.bytes > VOICE_MAX_B64) { dropVoice(key); return; }
+    }
+    if (row.got < row.n) return;
+
+    clearTimeout(row.timer);
+    S.voices.delete(key);
+    const b64 = row.parts.join('');
+    if (!/^[A-Za-z0-9+/=]+$/.test(b64)) return;
+    finishVoice(row, 'data:' + row.mime + ';base64,' + b64);
+  }
+
+  async function finishVoice(row, dataUrl) {
+    let saved = null;
+    try {
+      saved = await api.peerCommand('voice-in', {
+        iid: row.iid, data: dataUrl, dur: row.dur, peaks: row.peaks
+      });
+    } catch (e) {}
+    if (!saved || !saved.ok) {
+      feedback('收到一条语音，但没能保存（可能太大或格式不支持）');
+      return;
+    }
+    pushChat({
+      id: row.iid, fp: row.fp, nick: row.nick, text: '',
+      voice: { id: row.iid, dur: saved.dur || row.dur, pk: P.packPeaks(saved.peaks || row.peaks, 32) }
+    }, true);
+    flushFrame();
+  }
+
+  function onJoin(peerId) {    if (!S.table) return;
     if (!S.table.add(peerId, performance.now())) {
       log('room-full');
       return;
@@ -634,8 +780,9 @@
     }
 
     const cost = P.COST[env.type] == null ? 1 : P.COST[env.type];
-    const bucket = env.type === 'img' ? S.imgLimiter : S.limiter;
-    if (!bucket.take(peerId, env.type === 'img' ? 1 : cost, performance.now())) {
+    const media = env.type === 'img' || env.type === 'voice';
+    const bucket = media ? S.imgLimiter : S.limiter;
+    if (!bucket.take(peerId, media ? 1 : cost, performance.now())) {
       log('rate-limited:' + env.type);
       return;
     }
@@ -694,6 +841,7 @@
             m.recalled = true;
             m.text = '';
             m.img = null;
+            m.voice = null;
             break;
           }
         }
@@ -703,6 +851,10 @@
 
       case 'img':
         onImgChunk(env, fp, snap);
+        break;
+
+      case 'voice':
+        onVoiceChunk(env, fp, snap);
         break;
 
       case 'action':
@@ -893,6 +1045,7 @@
     S.helloAt.clear();
     S.events.length = 0;
     for (const key of Array.from(S.imgs.keys())) dropImage(key);
+    for (const key of Array.from(S.voices.keys())) dropVoice(key);
     for (const row of pendingReceipts.values()) clearTimeout(row.timer);
     pendingReceipts.clear();
     S.chatLog.length = 0;
@@ -971,6 +1124,7 @@
     S.entering.clear();
     S.events.length = 0;
     for (const key of Array.from(S.imgs.keys())) dropImage(key);
+    for (const key of Array.from(S.voices.keys())) dropVoice(key);
     S.lastPose = null;
     for (const row of pendingReceipts.values()) clearTimeout(row.timer);
     pendingReceipts.clear();
@@ -1069,6 +1223,19 @@
       return { ok: true };
     }
 
+    /* 发语音：面板已经录好并压过，这里只做分片和投递。 */
+    if (action === 'voice') {
+      sendVoice(cmd).then((r) => {
+        if (r && r.ok) return;
+        feedback(r && r.reason === 'too-big'
+          ? '这段语音太长，说短一点再发'
+          : r && r.reason === 'nobody'
+            ? '语音没发出去：房间里还没有已连接的朋友'
+            : '语音没发出去，检查一下连接后重试');
+      }).catch(() => feedback('语音没发出去，检查一下连接后重试'));
+      return { ok: true };
+    }
+
     /* 撤回自己的消息。2 分钟内有效 —— 再久就当成聊天记录的一部分。 */
     if (action === 'recall') {
       const id = String(cmd.id || '').slice(0, 64);
@@ -1084,6 +1251,7 @@
       row.recalled = true;
       row.text = '';
       row.img = null;
+      row.voice = null;
       /* 自己头顶的气泡如果还挂着，一起收掉 */
       try { api.clearSay(); } catch (e) {}
       flushFrame();

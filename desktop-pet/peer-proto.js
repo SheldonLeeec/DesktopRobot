@@ -19,7 +19,7 @@
   /* 消息类型白名单。新增类型必须同时在这里和 MAX_BYTES/COST 里登记，
      否则会被当成未知类型丢掉 —— 这是故意的，宁可丢也不能放行。 */
   const TYPES = new Set([
-    'hello', 'state', 'appearance', 'action', 'chat', 'recall', 'img',
+    'hello', 'state', 'appearance', 'action', 'chat', 'recall', 'img', 'voice',
     'duo', 'effect', 'prank', 'friend', 'ack', 'ping', 'pong', 'bye'
   ]);
 
@@ -30,18 +30,22 @@
        图片是一张照片切出来的一片 —— 两者不是一个量级。
        12000 字符的 base64 + JSON 外壳 ≈ 12.2KB，安全。 */
     img: 13000, recall: 512,
+    /* 语音片比图片小一档：10000 字符 base64 + 时长/波形/序号，
+       整条信封约 10.6KB。trystero 在 16KB 附近会改走文件提案，
+       访客层只接了 onMessage，越过那条线就会静默丢包。 */
+    voice: 11600,
     duo: 1024, effect: 1024, prank: 1024, friend: 1024, ack: 1024, ping: 128, pong: 128, bye: 128
   };
 
   /* scan() 的字符串上限默认 512。图片分片和聊天正文各放宽一档：
      按类型放宽，而不是整体放宽 —— 别让聊天消息也能塞进 12KB 文本。 */
-  const MAX_STRING = { img: 12288, chat: 2600 };
+  const MAX_STRING = { img: 12288, chat: 2600, voice: 10240 };
 
   /* 令牌桶消耗：聊天和动作最贵，心跳免费。
      图片按「片」记 1 —— 它实际走 peer-net 里单独的一只大桶（capacity 220）：
      一张 300KB 的照片就是 30-80 片，混在聊天这只 40 容量的桶里会被整片丢掉。 */
   const COST = {
-    state: 1, appearance: 2, action: 4, chat: 8, recall: 2, img: 1, duo: 6,
+    state: 1, appearance: 2, action: 4, chat: 8, recall: 2, img: 1, voice: 1, duo: 6,
     effect: 8, prank: 8, friend: 8, ack: 1, ping: 0, pong: 0, bye: 1, hello: 4
   };
 
@@ -95,6 +99,38 @@
   /* 聊天正文和昵称不一样：要保留换行。
      只统一换行符、去掉控制字符、收拾行尾空格和空行，再按字素限长。
      以前套用 sanitizeText 会把 \s+ 全压成空格，Shift+Enter 分的段全丢。 */
+  /* ---------------- 语音波形 ----------------
+   * 聊天记录每 60ms 会随状态帧走一遍 IPC，波形不能存成数字数组：
+   * 一条语音 48 个 0..1 的小数，500 条记录就是几万个数字。
+   * 压成「一根竖条一个字符」之后，32 根条只占 32 字节，
+   * 视觉上仍然是真实波形。
+   */
+  const PK_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+  function packPeaks(list, n) {
+    const k = Math.max(1, Math.min(64, n || 32));
+    const src = Array.isArray(list) ? list.filter((x) => Number.isFinite(Number(x))) : [];
+    if (!src.length) return '';
+    const out = [];
+    for (let i = 0; i < k; i++) {
+      const v = Number(src[Math.min(src.length - 1, Math.floor((i * src.length) / k))]) || 0;
+      out.push(PK_ALPHABET[Math.max(0, Math.min(63, Math.round(v * 63)))]);
+    }
+    return out.join('');
+  }
+
+  function unpackPeaks(s, max) {
+    const str = String(s || '');
+    const out = [];
+    const cap = max == null ? 64 : max;
+    for (let i = 0; i < str.length && out.length < cap; i++) {
+      const idx = PK_ALPHABET.indexOf(str[i]);
+      if (idx < 0) continue;
+      out.push(idx / 63);
+    }
+    return out;
+  }
+
   function sanitizeChatText(s, max) {
     const limit = max == null ? 1200 : max;
     const t = String(s == null ? '' : s)
@@ -511,6 +547,7 @@
 
   return {
     VERSION, TYPES, MAX_BYTES, MAX_STRING, COST, PEER_STATE, WEAR_SLOTS,
+    packPeaks, unpackPeaks, PK_ALPHABET,
     parseRelayUrls, parseTurnServers, MAX_RELAYS, MAX_TURNS,
     isPlainObject, clamp, clampNum, str, graphemes, sanitizeText, sanitizeChatText,
     validateEnvelope, SeqWindow, EventDeduper, RateLimiter, PeerTable,

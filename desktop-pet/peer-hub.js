@@ -242,8 +242,12 @@ class PeerHub extends EventEmitter {
     // Never change native window styles/z-order while it owns pointer capture.
     if (this.inputDragging) return false;
     this._raisedAt = Date.now();
-    if (!win.isAlwaysOnTop()) win.setAlwaysOnTop(true);
-    try { win.moveTop(); } catch (e) {}
+    /* 这里绝对不能用 moveTop()：Windows 上它等价于 HWND_TOP，会把
+       WS_EX_TOPMOST 一并清掉，而 Electron 的 isAlwaysOnTop() 仍然返回 true。
+       结果就是覆盖层悄悄掉出置顶层——桌面上看着正常，一旦打开浏览器 /
+       WorkBuddy，宠物就被盖在下面（最小化那个窗口又能看见）。
+       setAlwaysOnTop(true) 本身就会把它抬到置顶组最上面，且不会丢置顶位。 */
+    try { win.setAlwaysOnTop(true); } catch (e) {}
     const pw = this.getPetWin();
     /* Windows 上 moveTop() 会把隐藏的窗口重新显示出来。
        用户用 Ctrl+Alt+H 收起桌宠后，覆盖层每次刷新都调到这里，
