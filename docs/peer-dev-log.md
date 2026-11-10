@@ -1827,3 +1827,25 @@ window._qcIgnore = ignore;
   日志出现 `[overlay] ignore=false (force)` → 紧跟
   `[drag] down btn=0` → `hit fC6N` → `move-first` → `up moved=1`，连续 4 次全部成功。
   修复前同一位置 5 秒内 0 条按下。
+
+### 追加：访客活动范围四周有一圈「边框」
+
+用户反馈访客只能在屏幕中间一块活动，四周明显留边。
+
+`peer-layout.clampPoint()` 里的边距是写死的：
+
+```js
+const half = Math.min(60 * scale, a.width / 2);   // 左右各 60×缩放
+const head = Math.min(100 * scale, a.height - 34); // 上方 100×缩放
+```
+
+1.5 倍缩放下就是左边 90px、顶部 150px 的死区，而访客贴图实际只有 75×78。
+改法：
+
+- `clampPoint(p, vp, scale, box)` 新增可选 `box`（贴图真实尺寸），
+  拿不到时退回 `BASE_BOX = 50×52 × scale`；
+- 左右只留 `box.w / 2 + 2`，上方只留 `box.h + 2`，底部保留 34px 给昵称牌；
+- `peers.js` 拖动时用 `boxOf(n)` 取 `getBoundingClientRect()` 实测尺寸传进去。
+
+新增测试：左边距 ≤ 45px、顶部 ≤ 90px；传入 40×40 的贴图时边距同步缩到 22px。
+全量 272 条单测全绿，`peer-layout-ui` / `peer-layout-multi-ui` / `peer-drag-stuck` 全 PASS。

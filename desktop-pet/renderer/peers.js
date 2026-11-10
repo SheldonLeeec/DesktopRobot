@@ -706,6 +706,15 @@
      现在改成按「离鼠标最近」选，并把半宽收到 30。 */
   /* 命中盒直接取 .qc-bot 的真实矩形（已包含外层 scale），不再用固定像素系数猜。
      forExit=true 时外扩 10px：离开要跨出更远才算离开，鼠标停在边界上不会来回抖。 */
+  /* 贴图真实尺寸（已含外层缩放）。约束坐标时按它留边，
+     不再用写死的 60/100，否则四周会空出一圈拖不进去的边框。 */
+  function boxOf(n) {
+    try {
+      const r = n && n.bot && n.bot.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) return { w: r.width, h: r.height };
+    } catch (e) {}
+    return null;
+  }
   function hitPet(x, y, forExit) {
     let best = null;
     let bestD = Infinity;
@@ -811,7 +820,7 @@
       diag('move-first ' + Math.round(e.clientX) + ',' + Math.round(e.clientY) +
         ' id=' + e.pointerId);
     }
-    const p = layout.clampPoint({x:e.clientX-drag.dx,y:e.clientY-drag.dy},lastVp,petScale);
+    const p = layout.clampPoint({x:e.clientX-drag.dx,y:e.clientY-drag.dy},lastVp,petScale,boxOf(n));
     n.x = n.tx = p.x; n.y = n.ty = p.y;
     place(n,p.x,p.y);
     // Memory only during movement; disk writes happen once on release.
