@@ -48,6 +48,7 @@ class PeerHub extends EventEmitter {
     this.roomLabel = '';
     this.fakeTimer = null;
     this.inputDragging = false;
+    this.holdBelow = false;   // 我们自己的面板在前台时，覆盖层要让位
   }
 
   start() {
@@ -235,6 +236,9 @@ class PeerHub extends EventEmitter {
   raise() {
     const win = this.overlay;
     if (!win || win.isDestroyed() || !win.isVisible()) return false;
+    /* 自己的面板/设置窗口在前台时不要抬：否则宠物会压在面板上，
+       点面板等于点宠物。 */
+    if (this.holdBelow) return false;
     // Never change native window styles/z-order while it owns pointer capture.
     if (this.inputDragging) return false;
     this._raisedAt = Date.now();

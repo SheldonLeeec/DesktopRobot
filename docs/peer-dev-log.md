@@ -2072,3 +2072,27 @@ const head = Math.min(100 * scale, a.height - 34); // 上方 100×缩放
 
 - `npm test` **287 条全绿**（保护期与强制路径的用例同步更新）；
 - `peer-heartbeat-ui` / `peer-drag-stuck` / `peer-hover-ui` / `peer-layout-multi-ui` 全 PASS。
+
+### 追加：「好友与联机」面板被宠物压住，拖不动
+
+用户反馈打开好友面板后必须先把宠物从面板上方拖走，才能拖动面板。
+
+根因在主进程的焦点处理：
+
+```js
+app.on('browser-window-focus', () => { if (peerHub) peerHub.raise(); });
+```
+
+**任何**窗口获得焦点都会抬覆盖层——包括我们自己的面板。于是面板一获得焦点，
+宠物反而被抬到面板上面；覆盖层又是全屏的，点面板的位置正好落在宠物上，
+点击就被宠物吃掉了。
+
+改法：
+
+- 识别自己的窗口（好友面板、设置、番茄钟、待办、饮食、衣橱、新手引导）；
+- 它们获得焦点时：`peerHub.holdBelow = true`，覆盖层 `setAlwaysOnTop(false)`
+  并强制整块穿透，`raise()` 直接返回（`_show` 每帧都会调它，不拦住会立刻抬回去）；
+- 焦点离开我们的窗口（切浏览器/桌面）后 160ms 恢复置顶与正常接管。
+
+`overlayShouldTakeNow()` 在 `holdBelow` 时直接返回 false，
+避免「宠物在面板下面、光标位置却仍被判为命中」继续吃点击。

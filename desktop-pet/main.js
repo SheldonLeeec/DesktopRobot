@@ -1720,6 +1720,7 @@ function overlayShouldTakeNow() {
   if (!ov || ov.isDestroyed()) return null;
   let b;
   try { b = ov.getBounds(); } catch (e) { return null; }
+  if (peerHub && peerHub.holdBelow) return false;
   const p = screen.getCursorScreenPoint();
   return shouldTakeOver({
     cursor: { x: p.x - b.x, y: p.y - b.y },
@@ -3611,11 +3612,39 @@ if (!gotLock) {
     } catch (e) {}
 
     /* 有窗口重新获得焦点时抬一次层级；快照高频时不再反复抬，避免远端闪烁 */
-    app.on('browser-window-focus', () => {
+    /* 自己的面板/设置/功能窗获得焦点时，宠物必须让位。
+       以前这里是「任何窗口获得焦点就抬覆盖层」，结果一打开好友面板，
+       宠物反而被抬到面板上面 —— 点面板等于点宠物，必须先把宠物拖走才能拖面板。 */
+    const ownUiWindows = () => [peerPanelWin, settingsWin, pomoWin, todoWin, dietWin, wardrobeWin, welcomeWin]
+      .filter((w) => w && !w.isDestroyed());
+    const isOwnUi = (w) => !!w && ownUiWindows().some((x) => x === w);
+    const setOverlayHold = (hold) => {
+      if (!peerHub) return;
+      peerHub.holdBelow = hold === true;
+      const ov = peerHub.overlay;
+      if (!ov || ov.isDestroyed()) return;
+      if (hold) {
+        /* 让位：不再置顶，并且整块穿透，保证面板拿得到鼠标。 */
+        try { ov.setAlwaysOnTop(false); } catch (e) {}
+        try { setOverlayIgnore(true, true); } catch (e) {}
+      } else {
+        try { ov.setAlwaysOnTop(true); } catch (e) {}
+        try { peerHub.raise(); } catch (e) {}
+      }
+    };
+    app.on('browser-window-focus', (e, win) => {
       try {
         if (!peerHub) return;
-        peerHub.raise();
-      } catch (e) {}
+        if (win && peerHub.overlay && win === peerHub.overlay) return;
+        setOverlayHold(isOwnUi(win));
+      } catch (err) {}
+    });
+    /* 焦点离开我们的窗口（切到浏览器、桌面）后恢复置顶；
+       延时一点是因为焦点切换时 getFocusedWindow 可能还是旧值。 */
+    app.on('browser-window-blur', () => {
+      setTimeout(() => {
+        try { setOverlayHold(isOwnUi(BrowserWindow.getFocusedWindow())); } catch (e) {}
+      }, 160);
     });
 
     // 先按存下来的大小算好机器人边界，再建窗口，首帧就不会按错尺寸贴边
