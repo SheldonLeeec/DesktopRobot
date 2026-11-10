@@ -407,22 +407,25 @@
   const REC_MIN_MS = 700;
 
   /* ---------------- 麦克风授权 ----------------
-   * 桌宠是绿色版 exe，Windows 不会给它弹系统级授权框（那是应用商店包才有的）：
-   * 要么被系统隐私开关直接拒掉，要么由应用自己问一次。
-   * 所以第一次点麦克风先弹一张确认卡，点「允许」才真正调 getUserMedia；
-   * 被系统挡住就给出原因，并一键跳到「隐私和安全性 → 麦克风」。
+   * 桌宠是绿色版 exe，Windows 不会给它弹系统级授权框（那是应用商店包才有的），
+   * 但「设置 → 隐私和安全性 → 麦克风 → 让桌面应用访问麦克风」开着时，
+   * getUserMedia 本来就该直接成功。
+   *
+   * 所以这里不再做「先弹一张确认卡」的假动作：
+   * 第一次按住麦克风就直接申请并开录，成功就记下状态；
+   * 只有系统真的拒绝 / 没设备 / 被占用时，才弹说明卡并给设置入口。
    */
-  const MIC_KEY = 'qc.peer.mic';
-  let micState = 'unknown';
-  try { if (localStorage.getItem(MIC_KEY) === '1') micState = 'granted'; } catch (e) {}
   let micBusy = false;
-  let micIssue = '';
 
   const MIC_TEXT = {
-    ask: '只在你按住麦克风说话时录音，松手就停；不会在后台监听，也不会保存没发出去的声音。',
     'no-device': '没有找到可用的麦克风。插上耳机或麦克风之后点「重试」。',
     busy: '麦克风正被别的程序占用（会议、录音软件）。关掉它，再点「重试」。',
-    blocked: 'Windows 把麦克风权限关掉了。打开「隐私和安全性 → 麦克风」，把「桌面应用」打开，回来点「重试」。'
+    blocked: 'Windows 或系统安全软件拦住了麦克风。打开「隐私和安全性 → 麦克风」，把「桌面应用」打开，回来点「重试」。'
+  };
+  const MIC_TITLE = {
+    'no-device': '没有找到麦克风',
+    busy: '麦克风被占用了',
+    blocked: '暂时用不了麦克风'
   };
 
   function micReason(e) {
@@ -433,21 +436,17 @@
   }
 
   function showMicSheet(issue) {
-    const blocked = !!issue;
-    $('micTitle').textContent = blocked ? '暂时用不了麦克风' : '允许桌宠使用麦克风？';
-    $('micText').textContent = MIC_TEXT[issue] || MIC_TEXT.ask;
-    $('micAllow').hidden = blocked;
-    $('micSettings').hidden = !blocked;
-    $('micRetry').hidden = !blocked;
+    const why = issue || 'blocked';
+    $('micTitle').textContent = MIC_TITLE[why] || MIC_TITLE.blocked;
+    $('micText').textContent = MIC_TEXT[why] || MIC_TEXT.blocked;
     $('micMask').hidden = false;
   }
   function hideMicSheet() { $('micMask').hidden = true; }
 
+  /* 真正申请麦克风。成功只停掉预览轨道，录音由 startRec 自己再开一条。 */
   async function askMic() {
-    if (micBusy) return { ok: false, reason: micIssue || 'blocked' };
+    if (micBusy) return { ok: false, reason: 'blocked' };
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      micIssue = 'no-device';
-      micState = 'blocked';
       return { ok: false, reason: 'no-device' };
     }
     micBusy = true;
@@ -455,39 +454,29 @@
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
       });
-      /* 只为拿授权，立刻关掉：别让系统的麦克风指示灯一直亮 */
       try { for (const t of stream.getTracks()) t.stop(); } catch (e) {}
-      micState = 'granted';
-      micIssue = '';
-      try { localStorage.setItem(MIC_KEY, '1'); } catch (e) {}
       return { ok: true };
     } catch (e) {
-      micIssue = micReason(e);
-      micState = 'blocked';
-      return { ok: false, reason: micIssue };
+      return { ok: false, reason: micReason(e) };
     } finally {
       micBusy = false;
     }
   }
 
-  async function allowMic(btn) {
+  async function retryMic(btn) {
     if (btn) btn.disabled = true;
     const r = await askMic();
     if (btn) btn.disabled = false;
     if (r.ok) {
       hideMicSheet();
-      chatToast('麦克风已允许，按住麦克风说话', 'ok');
+      chatToast('麦克风已就绪，按住麦克风说话', 'ok');
     } else {
       showMicSheet(r.reason);
     }
   }
 
-  $('micAllow').addEventListener('click', () => allowMic($('micAllow')));
-  $('micRetry').addEventListener('click', () => allowMic($('micRetry')));
-  $('micDeny').addEventListener('click', () => {
-    hideMicSheet();
-    chatToast('没有麦克风也可以正常发文字和照片');
-  });
+  $('micRetry').addEventListener('click', () => retryMic($('micRetry')));
+  $('micDeny').addEventListener('click', () => hideMicSheet());
   $('micSettings').addEventListener('click', async () => {
     const r = api.openMicSettings ? await api.openMicSettings().catch(() => null) : null;
     chatToast(r && r.ok
@@ -496,7 +485,7 @@
       r && r.ok ? 'ok' : 'bad');
   });
   $('micMask').addEventListener('click', (e) => {
-    if (e.target === $('micMask')) $('micDeny').click();
+    if (e.target === $('micMask')) hideMicSheet();
   });
 
   function pickAudioMime() {
@@ -622,11 +611,8 @@
 
   async function startRec(target, ev) {
     if (rec) return;
-    if (micState !== 'granted') { showMicSheet(micIssue); return; }
     if (!navigator.mediaDevices || !window.MediaRecorder) {
       press = null;
-      micState = 'blocked';
-      micIssue = 'no-device';
       showMicSheet('no-device');
       return;
     }
@@ -640,9 +626,7 @@
       });
     } catch (e) {
       if (press === mine) press = null;
-      micState = 'blocked';
-      micIssue = micReason(e);
-      showMicSheet(micIssue);
+      showMicSheet(micReason(e));
       return;
     }
     /* 权限弹窗还没关人就松手了：别偷偷开始录 */
@@ -716,8 +700,7 @@
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || rec || press) return;
       e.preventDefault();
-      /* 还没授权：这一下只负责把确认卡弹出来，别偷偷开录 */
-      if (micState !== 'granted') { showMicSheet(micIssue); return; }
+      /* 直接开录：权限在 getUserMedia 里申请，失败才弹说明卡 */
       press = { target: target, x: e.clientX, y: e.clientY, cancelled: false, released: false };
       el.classList.add('on');
       startRec(target, e);

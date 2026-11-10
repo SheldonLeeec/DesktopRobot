@@ -1018,18 +1018,17 @@
   <div class="lb-meta" id="lightboxMeta"></div>
 </div>
 
-<!-- 麦克风授权：第一次点麦克风时在底部弹一次，确认后才真正申请 -->
+<!-- 麦克风失败提示：只有 getUserMedia 被拒/没设备/被占用时才出现，给原因和设置入口 -->
 <div class="mic-mask" id="micMask" hidden>
   <div class="mic-card" role="dialog" aria-modal="true" aria-labelledby="micTitle">
     <div class="mic-ico" aria-hidden="true">🎤</div>
     <div class="mic-main">
-      <b id="micTitle">允许桌宠使用麦克风？</b>
-      <p id="micText">只在你按住麦克风说话时录音，松手就停；不会在后台监听。</p>
+      <b id="micTitle">暂时用不了麦克风</b>
+      <p id="micText">Windows 或系统安全软件拦住了麦克风。打开「隐私和安全性 → 麦克风」，把「桌面应用」打开，回来点「重试」。</p>
       <div class="mic-actions">
         <button class="btn ghost" id="micDeny" type="button">暂不</button>
-        <button class="btn ghost" id="micRetry" type="button" hidden>重试</button>
-        <button class="btn primary" id="micSettings" type="button" hidden>打开设置</button>
-        <button class="btn primary" id="micAllow" type="button">允许</button>
+        <button class="btn ghost" id="micRetry" type="button">重试</button>
+        <button class="btn primary" id="micSettings" type="button">打开设置</button>
       </div>
     </div>
   </div>

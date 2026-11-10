@@ -328,6 +328,7 @@
         fp: '', nick: '', skin: 'blue', wear: {}, petScale: 1, area: null, caps: [],
         nx: 0.5, ny: 0.9, st: 'idle', md: '', mv: 0, away: 0,
         note: '', act: '', actn: '',
+        ver: '',
         sessionId: '', state: PEER_STATE.AUTH,
         firstSeen: now || 0, lastSeen: now || 0, lastAt: 0
       });
@@ -357,6 +358,9 @@
             ? [clampNum(q.area[0], 1, 32768, 1920), clampNum(q.area[1], 1, 32768, 1080)]
             : null;
           p.caps = Array.isArray(q.caps) ? q.caps.slice(0, 8).map((x) => str(x, 16)) : [];
+          /* 版本号只收 x.y.z：右键菜单要拿它和本机比，
+             乱七八糟的字符串不进成员表。老版本没有这个字段，留空。 */
+          p.ver = /^\d+\.\d+\.\d+$/.test(String(q.ver || '')) ? String(q.ver).slice(0, 16) : '';
           /* 留言与活动也随 hello 带一次：人多时后进来的人不用等 3 秒心跳
              才知道「他挂着去睡觉的牌子」。老版本没有这两个字段，忽略即可。 */
           p.note = sanitizeText(q.note, 24);
@@ -442,7 +446,7 @@
         peerId: p.peerId, fp: p.fp, nick: p.nick, skin: p.skin,
         wear: Object.assign({}, p.wear), petScale: p.petScale, area: p.area, caps: p.caps.slice(),
         nx: p.nx, ny: p.ny, st: p.st, md: p.md, mv: p.mv, away: p.away,
-        note: p.note, act: p.act, actn: p.actn,
+        note: p.note, act: p.act, actn: p.actn, ver: p.ver,
         state: p.state, lastSeen: p.lastSeen
       };
     }

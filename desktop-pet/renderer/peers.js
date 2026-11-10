@@ -779,7 +779,20 @@
   }
 
   window.addEventListener('mousemove', e => {
-    if (drag) return;
+    if (drag) {
+      /* 按着拖动时不可能没有左键。看不到左键 = 我们漏掉了 pointerup/mouseup
+         （切窗口、系统弹窗、远程桌面、驱动丢事件）。以前这种残影要等 8 秒
+         看门狗才清，期间这只宠物被标成 dragging，命中判定直接跳过它 ——
+         用户看到的就是「拖了一次之后这只再也拖不动了」。 */
+      if ((e.buttons & 1) === 0) {
+        diag('up-lost buttons=' + e.buttons);
+        endDrag();
+        return;
+      }
+      drag.at = Date.now();          // 真的还按着：刷新看门狗，别误伤长按
+      lastCursor = { x: e.clientX, y: e.clientY };
+      return;
+    }
     lastCursor = { x: e.clientX, y: e.clientY };
     mouseInput(!!hitPet(e.clientX, e.clientY));
   });
@@ -793,6 +806,27 @@
     mouseInput(true);
     try { if (api.peerContext) api.peerContext(n.fp); } catch (err) {}
   });
+
+  /* 统一的「开始拖」入口。pointerdown 和 mousedown 两条通道都走这里，
+     保证无论 Pointer Events 有没有被系统吞掉，都只有一份拖动状态。 */
+  function beginDrag(n, e, source) {
+    const id = e.pointerId == null ? 1 : e.pointerId;
+    /* 抓住就接管：把可能残留的接触动画 / 动画标记一并清掉，
+       否则节点会一直以 animating 状态被排到互动之外。 */
+    try { if (n.cancelContact) n.cancelContact(); } catch (err) {}
+    n.animating = false;
+    drag = { n: n, dx: e.clientX - n.x, dy: e.clientY - n.y, id: id, at: Date.now(), src: source || 'pointer' };
+    try { if (api.peerDrag) api.peerDrag(true); } catch (err) {}
+    n.dragging = true;
+    n.root.dataset.dragging = '1';
+    lastCursor = { x: e.clientX, y: e.clientY };
+    /* 捕获失败不再等于「这次拖动作废」：覆盖层本身就是一块全屏窗口，
+       鼠标跑不出这块窗口，没有捕获也照样能收到 pointermove。
+       以前这里一失败就 endDrag，表现正是「按下去闪一下、完全拖不动」。 */
+    try { document.body.setPointerCapture(id); }
+    catch (err) { diag('capture-miss ' + String((err && err.message) || err).slice(0, 40)); }
+    return drag;
+  }
 
   window.addEventListener('pointerdown', e => {
     /* 第一行就记：要能区分「事件没到覆盖层」和「到了但后面抛异常」。 */
@@ -816,16 +850,7 @@
     diag('hit ' + String(n.fp).slice(0, 4) + ' x=' + Math.round(e.clientX) + ' y=' + Math.round(e.clientY));
     e.preventDefault();
     Q.director.cancel(n.fp, 'local-drag');
-    /* 抓住就接管：把可能残留的接触动画 / 动画标记一并清掉，
-       否则节点会一直以 animating 状态被排到互动之外。 */
-    try { if (n.cancelContact) n.cancelContact(); } catch (err) {}
-    n.animating = false;
-    drag = {n, dx:e.clientX-n.x, dy:e.clientY-n.y, id:e.pointerId, at:Date.now()};
-    try { if (api.peerDrag) api.peerDrag(true); } catch (err) {}
-    n.dragging = true;
-    n.root.dataset.dragging = '1';
-    try { document.body.setPointerCapture(e.pointerId); }
-    catch (err) { diag('capture-failed'); endDrag(); }
+    beginDrag(n, e, 'pointer');
   });
   window.addEventListener('pointermove', e => {
     if (!drag || !lastVp) return;
@@ -881,8 +906,24 @@
     hoverFp = '';
   });
   /* 第二条通道：如果 mousedown 有而 pointerdown 没有，问题就在 Pointer Events
-     这一层（被捕获/CSS 吃掉）；两个都没有，才是输入根本没进窗口。 */
-  window.addEventListener('mousedown', e => diag('mdown btn=' + e.button));
+     这一层（被捕获/CSS 吃掉）；两个都没有，才是输入根本没进窗口。
+     pointerdown 一定早于 mousedown，所以走到这里 drag 还是空，
+     就说明 Pointer Events 这一路真的被系统吞了 —— 直接用鼠标事件把拖动接起来，
+     不能因为没有 pointerId 就让人拖不动。 */
+  window.addEventListener('mousedown', e => {
+    diag('mdown btn=' + e.button + ' drag=' + (drag ? 1 : 0));
+    if (e.button !== 0 || drag) return;
+    const n = hitPet(e.clientX, e.clientY);
+    if (!n) return;
+    diag('mdown-fallback ' + String(n.fp).slice(0, 4));
+    e.preventDefault();
+    try { Q.director.cancel(n.fp, 'local-drag'); } catch (err) {}
+    beginDrag(n, e, 'mouse');
+  });
+  /* 鼠标事件这条通道没有 pointerup 兜底，自己收尾。
+     无条件收（不管这次拖动是哪个通道开的）：mouseup 一定在 pointerup 之后，
+     那时 drag 已经是 null，多调一次没有副作用；反过来漏掉就会留下残影。 */
+  window.addEventListener('mouseup', () => { if (drag) endDrag(); });
 
   /* 心跳 + 兜底上报：不依赖 place 是否被调用，保证主进程始终有最新的命中盒。
      同时这一次必发的 IPC 就是主进程判断「渲染层还活着吗」的依据。 */
@@ -896,6 +937,15 @@
       endDrag();
     }
   }, 2000);
+
+  /* 主进程说「你手里的拖动已经不算数了」（窗口重建 / 重排 / 心跳超时）：
+     它那边已经把拖动锁解开了，这边必须跟着收尾。否则下一次 800ms 心跳
+     又把 dragging=true 顶回去，两边永远对不上，这只宠物就再也拖不动。 */
+  try {
+    if (api.onPeerCmd) api.onPeerCmd(function (c) {
+      if (c && c.t === 'abort-drag' && drag) { diag('abort-drag'); endDrag(); }
+    });
+  } catch (e) {}
 
   /* 全量状态快照（只读，不改任何状态）。
      主进程按需调用，用来做「打开浏览器前 / 后」的对比：

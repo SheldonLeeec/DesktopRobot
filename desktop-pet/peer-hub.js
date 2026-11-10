@@ -139,6 +139,9 @@ class PeerHub extends EventEmitter {
     /* 和主窗同一层级：全屏浏览器下两边的桌宠都得在，不能只留朋友那只。 */
     win.setAlwaysOnTop(true, 'screen-saver');
     win.setIgnoreMouseEvents(true, { forward: true });   // 默认穿透，只在访客命中区域临时接收拖动
+    /* 缓存必须和真实写入同步初始化。留空也能工作（第一次 set 会写），
+       但留空期间任何「状态没变」的调用都会白白重建一次分层窗口。 */
+    win._qcIgnore = true;
     try { win.setSkipTaskbar(true); } catch (e) {}
 
     try {
@@ -200,6 +203,16 @@ class PeerHub extends EventEmitter {
      重发 setIgnoreMouseEvents 已经压不住（表现为能悬停、按下去没有事件）。
      直接换一个新的原生窗口，样式、层级、输入状态全部从零开始。 */
   recreate(reason) {
+    /* 正在拖动时绝不换窗：换窗 = 指针捕获立刻失效，用户手里那只就飞了。
+       等松手之后再说；真的漏了，1.5 秒后这次重试会兜住。 */
+    if (this.inputDragging) {
+      hubLog('recreate-deferred ' + (reason || ''));
+      setTimeout(() => {
+        if (this.inputDragging) return;
+        this.recreate((reason || '') + '+retry');
+      }, 1500);
+      return false;
+    }
     const old = this.overlay;
     this.overlay = null;
     this.ready = false;
@@ -248,17 +261,13 @@ class PeerHub extends EventEmitter {
        WorkBuddy，宠物就被盖在下面（最小化那个窗口又能看见）。
        setAlwaysOnTop(true) 本身就会把它抬到置顶组最上面，且不会丢置顶位。 */
     try { win.setAlwaysOnTop(true); } catch (e) {}
-    const pw = this.getPetWin();
-    /* Windows 上 moveTop() 会把隐藏的窗口重新显示出来。
-       用户用 Ctrl+Alt+H 收起桌宠后，覆盖层每次刷新都调到这里，
-       以前无条件 pw.moveTop()，结果下一帧就把桌宠拉回来（闪一下又出现），
-       而且绕过了 showPet() 的输入复位，随后两只桌宠都点不动。
-       隐藏时只抬覆盖层，绝不动主窗。 */
-    if (pw && !pw.isDestroyed() && pw.isVisible()) {
-      try { pw.moveTop(); } catch (e) {}
-    }
-    // Every raise path, including snapshot-driven raises, must reconcile input.
-    this.emit('input-reset', { clearRects: false });
+    /* 这里以前还会 pw.moveTop()，把桌宠主窗提到覆盖层上面。
+       后果很具体：主窗是一整块 1008×450 的窗口，鼠标一进它的范围它就变可交互，
+       于是「把朋友拖到自己桌宠身上」时指针被主窗抢走，拖动当场断掉。
+       访客层必须永远在桌宠主窗之上（它只有宠物那一小块吃鼠标，不影响主窗）。
+       另外抬升以前还会 emit('input-reset')，接收方清缓存后强制重写穿透状态；
+       快照每 3 秒抬一次，空闲时也在重建全屏分层窗口，拖动就「卡一下」。
+       层级和鼠标穿透是两件事，这里只碰层级。 */
     return true;
   }
 
@@ -400,7 +409,8 @@ class PeerHub extends EventEmitter {
         /* 面板左侧成员行要用：木牌留言 + 正在用的软件（都只有短标识） */
         note: p.note || '',
         act: p.act || '',
-        actn: p.actn || ''
+        actn: p.actn || '',
+        ver: p.ver || ''
       })),
       relays: this.relays,
       chat: (this.lastSnap && Array.isArray(this.lastSnap.chat)) ? this.lastSnap.chat : [],

@@ -8,7 +8,8 @@
  * 业务逻辑一律不写在这里。
  * ============================================================ */
 const { app, BrowserWindow, ipcMain, screen, powerMonitor, Tray, Menu, nativeImage, session, globalShortcut, Notification, clipboard, safeStorage, dialog, shell } = require('electron');
-const { shouldTakeOver, probeDue, applyIgnore, desiredIgnore } = require('./overlay-hit');
+const { shouldTakeOver, probeDue, desiredIgnore, shouldRepair } = require('./overlay-hit');
+const { createOverlayMouse } = require('./overlay-mouse');
 const { diffState } = require('./peer-snapshot');
 const path = require('path');
 const fs = require('fs');
@@ -27,6 +28,7 @@ const { PrankRunner } = require('./peer-prank');
 const { PetUpdater } = require('./peer-update');
 const voiceStore = require('./peer-voice');
 const { Dm } = require('./peer-dm');
+const { state: peerVersionState, menuTitle: peerMenuTitle } = require('./peer-version');
 const autoStart = require('./autostart');
 const {
   PeerIdentity, fingerprintOf, parseInvite, makeInvite,
@@ -567,12 +569,41 @@ function showPet() {
    这里只在「光标确实在桌宠上」时单向打开鼠标事件，离开仍然交给
    renderer 的 mouseleave 处理，不会影响气泡 / 聊天面板这些更大的 UI。 */
 let petHoverTimer = null;
+/* 渲染层报上来的「当前可点区域」（窗口内 CSS 坐标，含气泡 / 聊天面板）。
+   主进程拿它判断「窗口还开着鼠标事件，但光标早就不在上面了」这种僵死状态。 */
+let petHitRect = null;
+let petHitRectAt = 0;
+let petOutsideAt = 0;
 function startPetHoverPoll() {
   if (petHoverTimer) clearInterval(petHoverTimer);
   petHoverTimer = setInterval(() => {
     try {
       if (!win || win.isDestroyed() || !win.isVisible()) return;
-      if (followTarget === win || petHoverOn) return;
+      if (followTarget === win) return;
+      const now = Date.now();
+      /* 反向兜底：窗口仍然是「可交互」，但光标已经不在可点区域里 1.5 秒。
+         典型成因是 renderer 的 mouseleave 没送到（切窗口 / 窗口被压到下层），
+         结果一整块 1008×450 的透明窗一直在吃点击 —— 别的窗口就点不到了。
+         注意两个前置条件都要满足：既不在 petRect 里，也不在渲染层报的
+         可点区域里；只要有一个说「在」，就一律不动。 */
+      if (ignoreState === false && petHitRect && now - petHitRectAt < 3000) {
+        const p = screen.getCursorScreenPoint();
+        const b = win.getBounds();
+        const inReported = p.x - b.x >= petHitRect.left - 4 && p.x - b.x <= petHitRect.right + 4 &&
+          p.y - b.y >= petHitRect.top - 4 && p.y - b.y <= petHitRect.bottom + 4;
+        if (!inReported && !cursorOnPet()) {
+          if (!petOutsideAt) petOutsideAt = now;
+          else if (now - petOutsideAt > 1500) {
+            petOutsideAt = 0;
+            ignoreState = true;
+            win.setIgnoreMouseEvents(true, { forward: true });
+            return;
+          }
+        } else {
+          petOutsideAt = 0;
+        }
+      }
+      if (petHoverOn) return;
       if (!cursorOnPet()) return;
       if (ignoreState === false) return;
       ignoreState = false;
@@ -589,6 +620,9 @@ const TOP_GUARD_KEYS = new Set(['browser', 'video', 'game']);
 
 function raisePet() {
   if (!win || win.isDestroyed() || !win.isVisible()) return;
+  /* 正在拖访客时绝不改主窗层级：主窗一被提到覆盖层上面，
+     它的透明区域（1008×450）会立刻把指针从拖动里抢走，拖动就断在半路。 */
+  if (overlayDragging) return;
   /* 用户正在看我们自己的面板 / 设置页时不要抢 z 序 */
   try {
     if (peerPanelWin && !peerPanelWin.isDestroyed() && peerPanelWin.isFocused()) return;
@@ -1025,6 +1059,9 @@ function peerConnectArgs(cfg, room) {
     secret: room.secret,
     roomEpoch: room.roomEpoch,
     nick: cfg.peerNick || ('小蓝-' + String(peerIdentity ? peerIdentity.fp : '').slice(0, 2)),
+    /* 本机版本号：随 hello 发出去，朋友右键我时能看到。
+       打包后 app.getVersion() 读的是 package.json，和更新站点的版本同源。 */
+    ver: app.getVersion(),
     maxPeople: cfg.peerMaxPeople,
     turn: cfg.peerTurn || '',
     relayUrls: cfg.peerRelayUrls || '',
@@ -1223,10 +1260,10 @@ ipcMain.handle('peer:voice-src', (e, id) => {
 /* 麦克风被系统挡住时，把用户送到正确的那一页设置。
    Windows 不会给未打包的桌面程序弹系统授权框（那是 MSIX 才有的能力），
    能做的只有：应用内先问一次 + 一键跳到「隐私和安全性 → 麦克风」。 */
-ipcMain.handle('mic:settings', (e) => {
+ipcMain.handle('mic:settings', async (e) => {
   if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
   try {
-    shell.openExternal('ms-settings:privacy-microphone');
+    await shell.openExternal('ms-settings:privacy-microphone');
     return { ok: true };
   } catch (err) {
     return { ok: false, reason: 'open' };
@@ -1478,18 +1515,15 @@ const OVERLAY_ALLOWED = new Set([
 ]);
 
 // Only the visitor overlay may temporarily request mouse input over a pet.
-/* 覆盖层穿透统一由这里控制，避免多处调用互相打架。
-   状态挂在窗口对象上：窗口重建后自动失效，不会出现「新窗口穿透着、
-   缓存却以为已经接管」这种死锁。 */
-function setOverlayIgnore(ignore, force) {
-  const overlay = peerHub && peerHub.overlay;
-  if (!overlay || overlay.isDestroyed()) return;
-  try { if (!applyIgnore(overlay, ignore, force === true)) return; } catch (e) { return; }
-  try {
-    fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
-      new Date().toISOString() + ' [overlay] ignore=' + ignore + (force === true ? ' (force)' : '') + '\n');
-  } catch (e) {}
-}
+/* 覆盖层穿透统一由 overlayMouse 这一个出口控制。
+   以前这里直接调 applyIgnore，调用点有 8 个，每个都各自「先清缓存再下发」，
+   同一个状态一秒钟能被写十几次 —— 每次都是重建整块全屏分层窗口，
+   指针事件在重建瞬间丢失，表现出来就是「鼠标闪、按下去没反应」。
+   overlayMouse 内部会合并同一轮的请求、状态没变就不写、拖动期间拒绝改穿透。 */
+const overlayMouse = createOverlayMouse({
+  getWin: () => (peerHub && !peerHub.overlay?.isDestroyed?.() ? peerHub.overlay : null),
+  log: (line) => peerTrace('[overlay] ' + line)
+});
 
 /* 渲染层上报的访客命中盒（覆盖层窗口内 CSS 坐标）。
    seq / at 是心跳：渲染层每 800ms 必发一次，主进程据此判断它是否还活着。 */
@@ -1512,8 +1546,16 @@ ipcMain.on('peer:hit-rects', (e, rects, input) => {
   overlayRectsAt = Date.now();
   // The heartbeat also repairs a lost drag-end IPC or a renderer reload.
   if (input && typeof input.dragging === 'boolean') {
+    const was = overlayDragging;
     overlayDragging = input.dragging;
     peerHub.inputDragging = overlayDragging;
+    /* 心跳也要参与拖动锁的开关。只改这个布尔量是不够的：
+       真正的「不许写穿透」在 overlayMouse 里，两边不同步，
+       轮询就会在拖动中途把窗口设成穿透，把这次拖动掐断。 */
+    if (was !== overlayDragging) {
+      if (overlayDragging) { overlayTakeoverAt = Date.now(); overlayMouse.beginDrag('heartbeat'); }
+      else overlayMouse.endDrag('heartbeat');
+    }
   }
 });
 
@@ -1525,37 +1567,38 @@ let overlayTakeoverAt = 0;
 
 ipcMain.on('peer:drag', (e, on) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
-  overlayDragging = on === true;
-  peerHub.inputDragging = overlayDragging;
-  peerTrace('[overlay] renderer-drag=' + (overlayDragging ? 1 : 0));
-  if (overlayDragging) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
-  else {
-    /* 松手后让下一次轮询重新判定一次，避免缓存与实际状态脱节 */
-    const ov = peerHub && peerHub.overlay;
-    if (ov && !ov.isDestroyed()) ov._qcIgnore = null;
+  const next = on === true;
+  if (next === overlayDragging) return;              // 重复上报不再扰动系统
+  overlayDragging = next;
+  peerHub.inputDragging = next;
+  peerTrace('[overlay] renderer-drag=' + (next ? 1 : 0));
+  if (next) {
+    overlayTakeoverAt = Date.now();
+    overlayMouse.beginDrag('renderer');
+  } else {
+    overlayTakeoverAt = Date.now();
+    overlayMouse.endDrag('renderer');
+    /* 松手后按当前光标重新算一次：如果还在宠物上就保持接管，
+       离开就恢复穿透。这里不做强制写入 —— 状态没变就不该动系统。 */
+    if (overlayShouldTakeNow() === true) overlayMouse.set(false, 'drag-end');
   }
 });
 
-let overlayHoverPrev = false;   // 上一次上报时鼠标是否在宠物上
+let overlayHoverPrev = false;   // 渲染层说「鼠标在宠物上」
+let overlayInsideSince = 0;     // 光标连续落在命中盒里的起始时间
+let overlayRepairAt = 0;        // 上一次「没收到 hover」的强制修复
 let overlayTakePrev = false;    // 上一次轮询判定是否「应该接管」
-let overlayForceAt = 0;         // 上一次强制下发系统状态的时间
 ipcMain.on('peer:mouse', (e, active) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   if (active !== true) { overlayHoverPrev = false; return; }
   /* 只接受「立即接管」。释放交给下面的光标轮询判断：
      两边都能释放的话，命中边界上会来回抖，光标就在箭头和 grab 之间闪。 */
   overlayTakeoverAt = Date.now();
-  const now = Date.now();
-  const entering = !overlayHoverPrev;
   overlayHoverPrev = true;
-  /* 进入宠物的那一刻、以及悬停期间每 3 秒，强制把「不穿透」写进系统一次。
-     缓存只代表「我们以为设过了」；系统那边被重置（窗口重建、Electron 重新
-     加回分层样式、外部工具）时，缓存会让我们永远不再下发，窗口就一直穿透，
-     表现是「看得见、能悬停、按下去没有 pointerdown」，只有重启才恢复。 */
-  if (entering || now - overlayForceAt > 3000) {
-    overlayForceAt = now;
-    setOverlayIgnore(false, true);
-  }
+  /* 幂等：状态已经是「不穿透」时这一句什么都不写。
+     以前这里无条件 force，和轮询、抬升各自再 force 一次，
+     一次鼠标进入要重建三次分层窗口 —— 正好把按下那一下吃掉。 */
+  overlayMouse.set(false, 'hover');
 });
 
 let traceWrites = 0;
@@ -1634,21 +1677,19 @@ function osTopAt(dipX, dipY, hwnd) {
    所以在探测前临时取消穿透，测完原样恢复——这样才能区分
    「覆盖层不在最上层」和「覆盖层在最上层只是当时不接管鼠标」。 */
 async function probeTopAt(overlay, dipX, dipY) {
+  /* 探测要临时取消穿透，这会打断正在进行的拖动 —— 拖动时直接不测。 */
+  if (overlayDragging) return 'skip-drag';
   const hwnd = overlay && !overlay.isDestroyed() ? overlayHwnd(overlay) : '';
-  let prev = null;
   if (overlay && !overlay.isDestroyed()) {
-    prev = overlay._qcIgnore;
-    if (prev !== false) {
-      try { overlay.setIgnoreMouseEvents(false); } catch (e) {}
-    }
-    overlay._qcIgnore = false;
+    overlayMouse.force(false, 'probe-top');
+    overlayMouse.syncNow('probe-top', true);
   }
   await new Promise((r) => setTimeout(r, 80));
   const out = await osTopAt(dipX, dipY, hwnd);
-  if (overlay && !overlay.isDestroyed() && prev !== false) {
-    try { overlay.setIgnoreMouseEvents(!!prev, { forward: true }); } catch (e) {}
-    /* 缓存清空，让下一轮 120ms 的轮询重新按真实状态下发 */
-    overlay._qcIgnore = null;
+  if (overlay && !overlay.isDestroyed()) {
+    /* 恢复「当前期望值」，同时作废缓存强制写一次真实值 */
+    overlayMouse.invalidate('probe-top-restore');
+    overlayMouse.syncNow('probe-top-restore', true);
   }
   return out;
 }
@@ -1687,9 +1728,10 @@ async function dumpOverlayState(tag, withTop) {
       const w0 = tops[0] && tops[0].win;
       if (w0 && w0.topmost === false && overlay && !overlay.isDestroyed()) {
         try {
-          overlay.moveTop();
-          overlay.setAlwaysOnTop(false);
-          overlay.setAlwaysOnTop(true);
+          /* 千万别在这里 moveTop()：它会清掉 WS_EX_TOPMOST，
+             那正是「覆盖层悄悄掉出置顶层」的成因，修一次反而更糟。
+             setAlwaysOnTop 本身就会把它抬到置顶组最上面。 */
+          overlay.setAlwaysOnTop(true, 'screen-saver');
         } catch (e) {}
         const r0 = snap.main.rects && snap.main.rects[0];
         const px = r0 ? b[0] + r0[0] + r0[2] / 2 : b[0] + b[2] / 2;
@@ -1752,24 +1794,44 @@ let overlayHitTimer = 0;
 let overlayLogAt = 0;
 let overlayHiddenLogAt = 0;
 let overlayCursorWasInside = false;
+/* 自己的面板 / 设置页在前台时，光标落在这块矩形里不接管鼠标。
+   注意只挡「矩形内」，不是整块屏幕 —— 以前一打开面板就整窗穿透+掉出置顶层，
+   宠物明明还在桌面上，却怎么也拖不动。 */
+let overlayHoldBounds = null;
+
+function overlayHoldBlocks(cursor) {
+  const b = overlayHoldBounds;
+  if (!b || !cursor) return false;
+  return cursor.x >= b.x && cursor.x <= b.x + b.width &&
+    cursor.y >= b.y && cursor.y <= b.y + b.height;
+}
+
 function resetOverlayInput(clearRects) {
-  const ov = peerHub && peerHub.overlay;
-  if (ov && !ov.isDestroyed()) ov._qcIgnore = null;
   overlayHoverPrev = false;
   overlayTakePrev = false;
+  overlayInsideSince = 0;
   if (clearRects) {
     overlayRects = [];
     overlayRectsAt = 0;
     overlayDragging = false;
     overlayTakeoverAt = 0;
     overlayCursorWasInside = false;
+    overlayInsideSince = 0;
     if (peerHub) peerHub.inputDragging = false;
-    setOverlayIgnore(true);
+    /* 告诉渲染层：你手里的拖动已经不算数了。否则它下一次心跳又把
+       dragging=true 顶回来，主进程就永远卡在「按住中」，谁也别想再拖。 */
+    try {
+      const ov = peerHub && peerHub.overlay;
+      if (ov && !ov.isDestroyed()) ov.webContents.send('peer:cmd', { t: 'abort-drag' });
+    } catch (e) {}
+    overlayMouse.endDrag('reset');
+    overlayMouse.set(true, 'reset');
   } else {
-    /* 抬升 / 隐藏后重新显示：缓存已作废，如果光标此刻正好在宠物上，
-       直接强制写一次，不必等下一轮 120ms 轮询 —— 休眠唤醒后那一次
-       可能被 Electron 内部标记吞掉。 */
-    try { if (overlayShouldTakeNow() === true) setOverlayIgnore(false, true); } catch (e) {}
+    /* 只是抬升 / 重排：按当前光标重算一次即可。
+       这里**不能**清缓存 —— 以前每次抬升都清，抬升又是每 3 秒一次，
+       于是空闲时也在不停地重写穿透状态，把拖动打断。 */
+    if (overlayShouldTakeNow() === true) overlayMouse.set(false, 'reconcile');
+    else overlayMouse.ensure('reconcile');
   }
 }
 
@@ -1780,13 +1842,16 @@ function overlayShouldTakeNow() {
   if (!ov || ov.isDestroyed()) return null;
   let b;
   try { b = ov.getBounds(); } catch (e) { return null; }
-  if (peerHub && peerHub.holdBelow) return false;
   const p = screen.getCursorScreenPoint();
+  /* 自己的面板在前台：只把面板那块让出去，面板之外的宠物照样能拖。
+     拖动中永远不让 —— 拖到面板上方松手也不能断。 */
+  if (peerHub && peerHub.holdBelow && !overlayDragging && overlayHoldBlocks(p)) return false;
   return shouldTakeOver({
     cursor: { x: p.x - b.x, y: p.y - b.y },
     rects: overlayRects,
     dragging: overlayDragging,
     lastTakeoverAt: 0,
+    taking: overlayTakePrev,
     now: Date.now()
   });
 }
@@ -1797,7 +1862,7 @@ function reconcileOverlayIgnore(tag) {
   if (!ov || ov.isDestroyed() || !ov.isVisible()) return;
   const take = overlayShouldTakeNow();
   if (take == null) return;
-  setOverlayIgnore(!take, true);
+  overlayMouse.force(!take, 'reconcile-' + tag);
   peerTrace('[overlay] reconcile ' + tag + ' take=' + (take ? 1 : 0));
 }
 
@@ -1807,9 +1872,10 @@ function reconcileOverlayIgnore(tag) {
 function noteSessionResume(tag) {
   const ov = peerHub && peerHub.overlay;
   if (!ov || ov.isDestroyed()) return;
-  ov._qcIgnore = null;
+  overlayMouse.invalidateCacheOnly();
   overlayTakePrev = false;
   overlayHoverPrev = false;
+  overlayInsideSince = 0;
   overlayTakeoverAt = 0;
   peerTrace('[overlay] session-' + tag);
   for (const ms of [200, 800, 2000, 4500]) {
@@ -1844,33 +1910,52 @@ function startOverlayHitPoll() {
     const x = p.x - b.x;
     const y = p.y - b.y;
     const age = overlayRectsAt ? now - overlayRectsAt : -1;
-    const inside = shouldTakeOver({cursor: {x, y}, rects: overlayRects});
-    if (inside && !overlayCursorWasInside && !overlayDragging) {
-      // Recover from another application covering/reordering the overlay, even
-      // when forwarded mousemove never reaches Chromium. Do this once on entry.
-      peerHub.raise();
+    /* 面板在前台时，光标在面板范围内不算「进入宠物」 */
+    const inside = !(peerHub.holdBelow && !overlayDragging && overlayHoldBlocks(p)) &&
+      shouldTakeOver({ cursor: { x, y }, rects: overlayRects, taking: overlayCursorWasInside });
+    if (inside && !overlayCursorWasInside) {
+      if (!overlayDragging) {
+        // Recover from another application covering/reordering the overlay, even
+        // when forwarded mousemove never reaches Chromium. Do this once on entry.
+        peerHub.raise();
+      }
+      overlayInsideSince = now;
+    } else if (!inside) {
+      overlayInsideSince = 0;
     }
     overlayCursorWasInside = inside;
+    /* 拖动中渲染层心跳断了 3 秒 = 它已经不可能再把拖动做完。
+       这是唯一允许「拖动中主动松手」的场合。 */
     if (overlayDragging && age > 3000) {
+      peerTrace('[overlay] drag-stale age=' + age);
       overlayDragging = false;
       peerHub.inputDragging = false;
       overlayTakeoverAt = 0;
-      setOverlayIgnore(true);
+      overlayMouse.endDrag('stale');
+      overlayMouse.set(true, 'drag-stale');
+      try { overlay.webContents.send('peer:cmd', { t: 'abort-drag' }); } catch (e) {}
     }
     const take = age >= 0 && age <= 3000 && shouldTakeOver({
       cursor: { x: x, y: y },
       rects: overlayRects,
       dragging: overlayDragging,
       lastTakeoverAt: overlayTakeoverAt,
+      taking: overlayTakePrev,
       now: now
     });
-    /* 进入宠物的那一刻、以及悬停期间每 3 秒，强制把「不穿透」写进系统。
-       这条不依赖渲染层：锁屏/唤醒后 mousemove 转发可能没了，
-       渲染层的 peer:mouse 也就发不出来，只靠它就再也修不回来。
-       缓存只代表「我们以为设过了」，系统那边可能已经被重置。 */
-    const want = desiredIgnore(take, overlayTakePrev, overlayForceAt, now);
-    if (want.force) overlayForceAt = now;
-    setOverlayIgnore(want.ignore, want.force);
+    /* 决定这一轮的目标状态。正常情况下状态没变就一次原生写入都不会发生；
+       只有「光标在宠物上、渲染层却始终没报 hover」才强制重写 ——
+       那是系统穿透位和缓存脱钩的唯一可靠证据。 */
+    const want = desiredIgnore(take);
+    overlayMouse.set(want.ignore, 'poll');
+    if (shouldRepair({
+      take: take, dragging: overlayDragging, hoverAcked: overlayHoverPrev,
+      insideSince: overlayInsideSince, now: now, lastRepairAt: overlayRepairAt
+    })) {
+      overlayRepairAt = now;
+      peerTrace('[overlay] repair no-hover ' + Math.round(now - overlayInsideSince) + 'ms');
+      overlayMouse.force(false, 'repair');
+    }
     overlayTakePrev = take;
     if (probeDue(age, overlayProbeAt, now)) probeOverlayAlive(overlay);
     /* 只记录，不重发 setIgnoreMouseEvents：
@@ -1885,6 +1970,8 @@ function startOverlayHitPoll() {
         ' seq=' + overlayRectsSeq + ' age=' + age +
         (r0 ? ' r0=' + Math.round(r0.x) + ',' + Math.round(r0.y) + ',' + Math.round(r0.w) + 'x' + Math.round(r0.h) : '') +
         ' drag=' + (overlayDragging ? 1 : 0) +
+        ' hover=' + (overlayHoverPrev ? 1 : 0) +
+        ' hold=' + (peerHub && peerHub.holdBelow ? 1 : 0) +
         ' ign=' + (overlay._qcIgnore ? 1 : 0));
     }
   }, 60);
@@ -2205,23 +2292,67 @@ ipcMain.on('peer-panel:close', () => closePeerPanel());
 
 /* 右键某位朋友的桌宠：只给几个高频动作，完整互动仍然在面板里。
    菜单由主进程弹，渲染层只上报「点到了谁」。 */
+/* 右键访客 -> 原生菜单。第一行是昵称，版本号靠右对齐；
+   对方的版本比本机旧时，多一项「提醒 TA 更新」。
+   原生菜单没有「右侧副标题」这种能力，只能用全角空格把版本顶到右边。 */
+const peerHintAt = new Map();   // fp -> 上次提醒更新时间（发送端防连点）
+
 ipcMain.on('peer:context', (e, fp) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
   const id = String(fp || '').slice(0, 64);
   if (!id) return;
   const peer = (peerHub.status().peers || []).find((p) => p.fp === id);
   const nick = (peer && peer.nick) || '这位朋友';
-  const send = (arg) => { try { peerSend(Object.assign({ to: id }, arg)); } catch (err) {} };
-  const menu = Menu.buildFromTemplate([
-    { label: nick, enabled: false },
+  const ver = String((peer && peer.ver) || '').slice(0, 16);
+  const mine = app.getVersion();
+  const rel = peerVersionState(ver, mine);
+  const toPeer = (arg) => { try { peerSend(Object.assign({ to: id }, arg)); } catch (err) {} };
+
+  const template = [
+    { label: peerMenuTitle(nick, ver), enabled: false },
     { type: 'separator' },
-    { label: '👋  摸一下', click: () => send({ action: 'pat' }) },
-    { label: '🔔  叮一下', click: () => send({ action: 'ding' }) },
-    { label: '🤝  击掌', click: () => send({ action: 'duo', id: 'duo_highfive' }) },
-    { label: '🎁  送个礼物', click: () => send({ action: 'duo', id: 'duo_gift' }) },
-    { type: 'separator' },
-    { label: '取消', role: 'cancel' }
-  ]);
+    { label: '👋  摸一下', click: () => toPeer({ action: 'pat' }) },
+    { label: '🔔  叮一下', click: () => toPeer({ action: 'ding' }) },
+    { label: '🤝  击掌', click: () => toPeer({ action: 'duo', id: 'duo_highfive' }) },
+    { label: '🎁  送个礼物', click: () => toPeer({ action: 'duo', id: 'duo_gift' }) }
+  ];
+
+  const remind = (viaChat) => {
+    const now = Date.now();
+    if (now - (peerHintAt.get(id) || 0) < 60000) {
+      send({ type: 'say', text: '刚提醒过 TA，等一分钟再说', ms: 4200 });
+      return;
+    }
+    peerHintAt.set(id, now);
+    /* 新版本收 effect（桌宠冒泡，不进聊天）；
+       旧版根本不认识 effect，只能发一条定向聊天，保证他看得见。 */
+    if (viaChat) {
+      toPeer({ action: 'say', text: '你的桌宠版本有点旧啦，去「好友与联机 → 设置」更新一下吧～' });
+    } else {
+      toPeer({ action: 'update-hint' });
+    }
+    send({ type: 'say', text: '已提醒 ' + String(nick).slice(0, 12) + ' 去更新', ms: 4200 });
+  };
+
+  if (rel === 'older') {
+    template.push({ type: 'separator' }, {
+      label: '⬆  提醒 TA 更新（v' + ver + ' → v' + mine + '）',
+      click: () => remind(false)
+    });
+  } else if (rel === 'newer') {
+    template.push({ type: 'separator' }, {
+      label: 'TA 的版本比你新（v' + ver + '），你也该更新了',
+      enabled: false
+    });
+  } else if (rel === 'unknown') {
+    template.push({ type: 'separator' }, {
+      label: '⬆  提醒 TA 更新（对方是旧版）',
+      click: () => remind(true)
+    });
+  }
+
+  template.push({ type: 'separator' }, { label: '取消', role: 'cancel' });
+  const menu = Menu.buildFromTemplate(template);
   try { menu.popup({ window: peerHub.overlayWin() }); } catch (err) { menu.popup(); }
 });
 
@@ -3489,10 +3620,23 @@ let petHoverOn = false;
 ipcMain.on('pet:setInteractive', (e, on) => {
   if (!win || e.sender !== win.webContents) return;
   petHoverOn = !!on;
+  petOutsideAt = 0;
   const ignore = !on;
   if (ignore === ignoreState) return;
   ignoreState = ignore;
   win.setIgnoreMouseEvents(ignore, { forward: true });
+});
+
+/* 渲染层当前的可点区域（含气泡、聊天/装扮面板）。只在诊断与「反向兜底」里用，
+   不参与正常判定 —— 正常判定仍然走 mousemove，快得多。 */
+ipcMain.on('pet:hit-rect', (e, r) => {
+  if (!win || e.sender !== win.webContents) return;
+  if (!r) { petHitRect = null; petHitRectAt = 0; return; }
+  const left = Number(r.left), top = Number(r.top), right = Number(r.right), bottom = Number(r.bottom);
+  if (![left, top, right, bottom].every(Number.isFinite)) return;
+  if (right < left || bottom < top) return;
+  petHitRect = { left, top, right, bottom };
+  petHitRectAt = Date.now();
 });
 
 /* 拖动：主进程直接跟鼠标位置。
@@ -3648,6 +3792,7 @@ ipcMain.on('pet:focus', () => {
   /* 从隐藏状态被叫出来时也走 showPet：否则窗口显示了，但穿透/hover
      还停在隐藏前那一套，鼠标放上去一样没反应。 */
   if (!win.isVisible()) showPet();
+  if (overlayDragging) return;     // 拖动中别抢 z 序，否则拖动会被主窗接管
   win.setAlwaysOnTop(true, 'screen-saver');
   win.moveTop();
   win.focus();
@@ -3700,17 +3845,28 @@ if (!gotLock) {
     /* 覆盖层鼠标接管的兜底：不依赖渲染层 mousemove 是否还收得到 */
     startOverlayHitPoll();
 
-    /* 第二层兜底：光标确实停在宠物上、又没在拖动时，每 5 秒强制重发一次接管。
-       锁屏/唤醒后渲染层的 mousemove 转发可能已经断了，靠 peer:mouse 自愈不了；
-       这条只依赖主进程的系统光标，是那种场景下唯一还能生效的路径。 */
+    /* 健康检查（不是「兜底重发」）。
+       只做三件便宜的事：覆盖层该在置顶层就别掉出去、房间有人就该可见、
+       以及把当前期望的穿透状态对齐一次（状态没变时这一步什么都不写）。
+       以前这里是「每 5 秒强制重发一次接管」，和轮询、抬升叠在一起，
+       空闲时也在不停地重建分层窗口 —— 那正是拖动断掉的来源之一。 */
     setInterval(() => {
       try {
         const ov = peerHub && peerHub.overlay;
-        if (!ov || ov.isDestroyed() || !ov.isVisible() || overlayDragging) return;
-        if (!overlayRects.length) return;
-        if (overlayShouldTakeNow() === true) setOverlayIgnore(false, true);
+        if (!ov || ov.isDestroyed()) return;
+        const wantVisible = !!(peerHub && peerHub.lastSnap &&
+          Array.isArray(peerHub.lastSnap.peers) && peerHub.lastSnap.peers.length &&
+          !peerHub.muted);
+        if (wantVisible && !ov.isVisible()) ov.showInactive();
+        if (!peerHub.holdBelow && !ov.isAlwaysOnTop()) {
+          try { ov.setAlwaysOnTop(true, 'screen-saver'); } catch (e) {}
+          peerTrace('[overlay] topmost-restored');
+        }
+        if (!ov.isVisible() || overlayDragging) return;
+        if (overlayShouldTakeNow() === true) overlayMouse.set(false, 'health');
+        else overlayMouse.ensure('health');
       } catch (e) {}
-    }, 5000);
+    }, 2000);
 
     /* 锁屏/睡眠会重建桌面合成层，覆盖层的穿透位可能被系统重置，
        而缓存仍记着旧值，于是之后再也不下发。这里把缓存全部作废，
@@ -3733,23 +3889,34 @@ if (!gotLock) {
     } catch (e) {}
 
     /* 有窗口重新获得焦点时抬一次层级；快照高频时不再反复抬，避免远端闪烁 */
-    /* 自己的面板/设置/功能窗获得焦点时，宠物必须让位。
-       以前这里是「任何窗口获得焦点就抬覆盖层」，结果一打开好友面板，
-       宠物反而被抬到面板上面 —— 点面板等于点宠物，必须先把宠物拖走才能拖面板。 */
+    /* 自己的面板/设置/功能窗获得焦点时，宠物要让路。
+       注意「让路」只是把面板那块矩形排除出接管范围，**不**把覆盖层降级：
+       以前这里调 setAlwaysOnTop(false)，一旦焦点事件漏了（面板被销毁、
+       焦点落到别的进程、blur 没来），覆盖层就永远掉在浏览器下面 ——
+       桌面上还看得见两只宠物，却怎么点都点不动，只能重启。 */
     const ownUiWindows = () => [peerPanelWin, settingsWin, pomoWin, todoWin, dietWin, wardrobeWin, welcomeWin]
       .filter((w) => w && !w.isDestroyed());
     const isOwnUi = (w) => !!w && ownUiWindows().some((x) => x === w);
-    const setOverlayHold = (hold) => {
+    const setOverlayHold = (hold, src) => {
       if (!peerHub) return;
-      peerHub.holdBelow = hold === true;
-      const ov = peerHub.overlay;
-      if (!ov || ov.isDestroyed()) return;
-      if (hold) {
-        /* 让位：不再置顶，并且整块穿透，保证面板拿得到鼠标。 */
-        try { ov.setAlwaysOnTop(false); } catch (e) {}
-        try { setOverlayIgnore(true, true); } catch (e) {}
+      const on = hold === true;
+      if (peerHub.holdBelow === on) {
+        if (on && src) overlayHoldBounds = src.getBounds();
+        return;
+      }
+      peerHub.holdBelow = on;
+      if (on && src) overlayHoldBounds = src.getBounds();
+      if (!on) overlayHoldBounds = null;
+      peerTrace('[overlay] hold=' + (on ? 1 : 0) +
+        ' win=' + (src && src.getTitle ? String(src.getTitle()).slice(0, 24) : '-'));
+      if (on) {
+        /* 先把整窗设成穿透，保证这次点击落在面板上；
+           面板之外如果正好有宠物，60ms 的轮询会重新接管，仍然拖得动。 */
+        overlayMouse.set(true, 'hold');
       } else {
-        try { ov.setAlwaysOnTop(true); } catch (e) {}
+        if (!peerHub.overlay || peerHub.overlay.isDestroyed()) return;
+        if (overlayShouldTakeNow() === true) overlayMouse.set(false, 'hold-clear');
+        else overlayMouse.ensure('hold-clear');
         try { peerHub.raise(); } catch (e) {}
       }
     };
@@ -3757,16 +3924,42 @@ if (!gotLock) {
       try {
         if (!peerHub) return;
         if (win && peerHub.overlay && win === peerHub.overlay) return;
-        setOverlayHold(isOwnUi(win));
+        setOverlayHold(isOwnUi(win), win);
       } catch (err) {}
     });
     /* 焦点离开我们的窗口（切到浏览器、桌面）后恢复置顶；
        延时一点是因为焦点切换时 getFocusedWindow 可能还是旧值。 */
     app.on('browser-window-blur', () => {
       setTimeout(() => {
-        try { setOverlayHold(isOwnUi(BrowserWindow.getFocusedWindow())); } catch (e) {}
+        try {
+          const f = BrowserWindow.getFocusedWindow();
+          setOverlayHold(isOwnUi(f), f);
+        } catch (e) {}
       }, 160);
     });
+    /* 焦点事件本身不可靠：面板被 destroy、点了别的进程、系统弹窗都可能
+       让 focus/blur 少来一次。每 600ms 拿「真实的前台窗口」对一次账，
+       对不上就自己纠正 —— 这是「宠物还在、就是拖不动」的最终保险。 */
+    setInterval(() => {
+      try {
+        if (!peerHub) return;
+        let f = null;
+        try { f = BrowserWindow.getFocusedWindow(); } catch (e) {}
+        const shouldHold = isOwnUi(f);
+        if (shouldHold) {
+          const b = f.getBounds();
+          const o = overlayHoldBounds;
+          if (!o || o.x !== b.x || o.y !== b.y || o.width !== b.width || o.height !== b.height) {
+            overlayHoldBounds = b;
+            /* 面板被拖走了：新位置之外如果有宠物，立刻恢复可拖 */
+            if (overlayShouldTakeNow() === true) overlayMouse.set(false, 'hold-move');
+          }
+        } else if (peerHub.holdBelow) {
+          peerTrace('[overlay] hold-stuck cleared');
+          setOverlayHold(false, null);
+        }
+      } catch (e) {}
+    }, 600);
 
     // 先按存下来的大小算好机器人边界，再建窗口，首帧就不会按错尺寸贴边
     /* 首次运行 = 配置文件还不存在。必须在任何 saveConfig 之前判断，

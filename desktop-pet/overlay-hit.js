@@ -21,7 +21,10 @@ function shouldTakeOver(state) {
   const y = Number(s.cursor && s.cursor.y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   const rects = Array.isArray(s.rects) ? s.rects : [];
-  const pad = s.pad == null ? 6 : Number(s.pad);
+  /* 滞回：已经在接管时用更大的外扩（10px）才释放。
+     进入 6px / 退出 10px，光标沿着命中边界移动时不会一直开开关关 ——
+     每一次切换都是一次分层窗口重建，用户看到的就是「鼠标和拖动不停闪」。 */
+  const pad = s.pad == null ? (s.taking ? 10 : 6) : Number(s.pad);
   for (const r of rects) {
     if (!r) continue;
     if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) return true;
@@ -50,14 +53,32 @@ function probeDue(age, lastProbeAt, now, staleMs, gapMs) {
   return Number(now) - last > gap;
 }
 
-/* 这一轮该把窗口设成什么、要不要强制下发。
-   进入宠物的那一刻必须强制（缓存可能与系统脱钩），悬停期间每 gap 兜底一次；
-   离开宠物则恢复穿透，交给缓存去重即可。 */
-function desiredIgnore(take, prevTake, lastForceAt, now, gapMs) {
-  if (!take) return { ignore: true, force: false };
-  const gap = gapMs == null ? 3000 : Number(gapMs);
-  const last = Number(lastForceAt) || 0;
-  return { ignore: false, force: !prevTake || Number(now) - last > gap };
+/* 这一轮该把窗口设成什么。
+   注意这里**不带时间兜底**：以前悬停期间每 3 秒强制重发一次，本意是
+   「怕系统把状态重置了」，实测代价是每 3 秒重建一次全屏分层窗口 ——
+   指针事件在重建瞬间会丢，用户看到的就是「拖动一直闪、必须很慢才拖得动」。
+   真正的脱钩由 shouldRepair 按证据判定，不由时间猜。 */
+function desiredIgnore(take) {
+  return { ignore: !take, force: false };
+}
+
+/* 需不需要强制重写一次系统状态？只认证据：
+   光标确实停在宠物命中盒里，但渲染层一次 hover 都没报上来 ——
+   说明 forward 的 mousemove 根本没送到页面，系统那边还挂着穿透位。
+   这比「每 N 秒无脑重发」精确得多，正常使用时一次都不会触发。 */
+function shouldRepair(state) {
+  const s = state || {};
+  if (s.dragging) return false;
+  if (!s.take) return false;
+  if (s.hoverAcked) return false;
+  const since = Number(s.insideSince) || 0;
+  if (!since) return false;
+  const wait = s.waitMs == null ? 1200 : Number(s.waitMs);
+  if (Number(s.now) - since < wait) return false;
+  /* 冷却：渲染层真死了的时候别每 60ms 写一次 */
+  const last = Number(s.lastRepairAt) || 0;
+  const gap = s.gapMs == null ? 2000 : Number(s.gapMs);
+  return !last || Number(s.now) - last >= gap;
 }
 
 // Cache only a successfully applied native state; failed calls must be retryable.
@@ -82,4 +103,4 @@ function applyIgnore(window, ignore, force) {
   return true;
 }
 
-module.exports = { shouldTakeOver, shouldRaise, probeDue, applyIgnore, desiredIgnore };
+module.exports = { shouldTakeOver, shouldRaise, probeDue, applyIgnore, desiredIgnore, shouldRepair };

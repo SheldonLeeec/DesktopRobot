@@ -834,13 +834,33 @@
     return r;
   }
 
+  /* 把可点区域同步给主进程。窗口的穿透开关在主进程，它看不到 DOM，
+     一旦 mouseleave 丢了就会一直以为「鼠标还在桌宠上」，
+     整块 1008×450 的透明窗于是持续吃点击 —— 别的窗口就点不到了。
+     主进程拿这个矩形 + 系统光标就能自己纠正。 */
+  let petRectAt = 0;
+  function reportHitRect(r) {
+    const now = Date.now();
+    if (now - petRectAt < 400) return;
+    petRectAt = now;
+    try { if (api.petHitRect) api.petHitRect({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }); } catch (e) {}
+  }
+
   function syncHover(x, y) {
     const r = hitRect();
+    reportHitRect(r);
     const on = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     if (on === interactive) return;
     interactive = on;
     if (api) api.setInteractive(on);
   }
+
+  /* 可交互期间定期重报一次：气泡/面板的开关不会触发 mousemove，
+     主进程手里的矩形要能跟着更新。 */
+  setInterval(function () {
+    if (interactive !== true) return;
+    try { petRectAt = 0; reportHitRect(hitRect()); } catch (e) {}
+  }, 700);
 
   window.addEventListener('mousemove', function (e) {
     if (dragging) return;

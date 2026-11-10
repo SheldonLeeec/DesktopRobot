@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('petAPI', {
   setInteractive: (on) => ipcRenderer.send('pet:setInteractive', !!on),
+  /* 当前可点区域：主进程用它判断「窗口还开着鼠标事件，但光标早就不在上面」 */
+  petHitRect: (r) => ipcRenderer.send('pet:hit-rect', r),
   dragStart: (x, y) => ipcRenderer.send('pet:dragStart', x, y),
   dragMove: (x, y) => ipcRenderer.send('pet:dragMove', x, y),
   dragEnd: () => ipcRenderer.send('pet:dragEnd'),

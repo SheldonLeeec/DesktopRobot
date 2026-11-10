@@ -155,3 +155,20 @@ test('留言里的控制字符会被清掉，不会带进状态包', () => {
   assert.equal(r.ok, true);
   assert.equal(r.value.peerNote, '去睡觉');
 });
+
+/* ---------------- 成员表：版本号 ---------------- */
+
+test('hello 里的版本号进快照；老版本没带就留空，非法值丢弃', () => {
+  const t = new P.PeerTable({ max: 3 });
+  t.add('p1', 0);
+  t.apply('p1', env({ type: 'hello', payload: { fp: 'A'.repeat(22), nick: '阿蓝', ver: '0.27.1' } }), 100);
+  assert.equal(t.snapshot('p1').ver, '0.27.1');
+
+  const t2 = new P.PeerTable({ max: 3 });
+  t2.add('p2', 0);
+  t2.apply('p2', env({ type: 'hello', payload: { nick: '旧版' } }), 100);
+  assert.equal(t2.snapshot('p2').ver, '');
+
+  t2.apply('p2', env({ type: 'hello', payload: { nick: '坏版本', ver: 'v0.27.1-rc1' } }), 101);
+  assert.equal(t2.snapshot('p2').ver, '', '只认 x.y.z，别把乱七八糟的字符串塞进菜单');
+});

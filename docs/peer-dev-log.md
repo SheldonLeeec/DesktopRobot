@@ -2213,3 +2213,114 @@ Windows 上 `moveTop()` 等价于 `SetWindowPos(HWND_TOP)`，**会把 WS_EX_TOPM
 ### 验证
 
 `npm test` **297 条全绿**。
+
+### 22:45 · 更正：不要「假确认卡」，第一次按住就直接录
+
+**现象**：用户点麦克风 → 弹「允许桌宠使用麦克风？」→ 点允许，但感觉是假允许，还是得自己去系统里给权限。
+
+**查证**：这台机器上
+`HKCU/HKLM ...\CapabilityAccessManager\ConsentStore\microphone\Value` 和
+`...\NonPackaged\Value` 全是 `Allow`；用真实默认麦克风跑 `getUserMedia` 直接成功，
+`navigator.permissions.query({name:'microphone'})` 也是 `granted`。
+也就是说 Windows 早就允许了，那张确认卡不改变任何系统状态，纯粹是多一步。
+
+**改法**：
+
+- 去掉首次点击的确认卡。按住麦克风就直接 `getUserMedia` 并开始录；
+  成功就继续，失败才弹说明卡。
+- 说明卡只剩「暂不 / 重试 / 打开设置」，标题按原因区分：
+  没设备 / 被占用 / 被系统拦住。不再有「允许」这个假按钮。
+- `mic:settings` 的 `openExternal` 改成 await，打不开就如实提示，不再假装成功。
+
+**验证**：
+
+- 真机（真实麦克风，不用假设备）：按住 1.5 秒 → 录音浮层出现、计时走动 →
+  松手拿到 `data:audio/webm;codecs=opus`，`dm-voice` 正常发出；
+- `peer-voice-ui`：第一次按住即开录，不再出现授权卡；
+- `peer-mic-ui`：模拟 `NotAllowedError` → 按住直接落到说明卡 → 打开设置 → 重试 → 暂不。
+
+## 2026-11-10 22:40 · 右键访客显示版本号 + 提醒更新
+
+**目标**：右键别人的桌宠，菜单第一行是昵称，右边能看到对方的版本；比本机旧时给一个「提醒 TA 更新」的入口。
+
+**做法**：
+
+- **版本随 hello 走**：`peerConnectArgs` 带上 `app.getVersion()`；
+  `peer-net` 存进 `S.ver`，hello 里发 `ver`；`PeerTable` 只收 `x.y.z`
+  （`p.ver`），`snapshot` 里带出来；`peer-hub.status()` 再给菜单用。
+  老版本不带这个字段，成员表里就是空字符串。
+- **原生菜单没有「右侧副标题」**（`sublabel` 只有 macOS 有）。
+  `peer-version.js` 用「显示列宽 + 全角空格补位」把版本顶到第一行右边：
+  中文/全角算 2 列，英文数字算 1 列，目标 30 列；昵称太长时退化成
+  「昵称 + 一个全角空格 + 版本」，不把菜单撑到屏幕外。
+- **状态判断**用 `compareVersion`：older / same / newer / unknown。
+  只在 older 时加「⬆ 提醒 TA 更新（v旧 → v本机）」；
+  newer 时加一条只读提示「TA 的版本比你新，你也该更新了」；
+  unknown（老版本不带 ver）也给按钮，但走**定向聊天**而不是 effect：
+  旧版根本不认识 effect，聊天消息才一定看得见。两种情况发送端都有 60 秒冷却。
+- **提醒走 effect**：`update-hint` → `effect {k:'update', ver}`，
+  接收端冒一条桌宠气泡 + 一条系统聊天提示，60 秒内同一个人只提醒一次；
+  发送端也做 60 秒冷却，并冒泡「已提醒 XX 去更新」。
+
+**涉及文件**：`peer-version.js`（新）、`peer-proto.js`、`peer-hub.js`、
+`renderer/peer-net.js`、`main.js`。
+
+**验证**：
+
+- `peer-version.test.js`：四种版本状态、菜单标题列宽、未知版本；
+- `peer-social.test.js`：hello 的版本进快照，非法值/缺省值留空；
+- 联机相关 160 条、除并发改动外的全量 300 条全绿。
+
+## 2026-11-10 22:42 · 「拖不动」收口：穿透状态只留一个出口
+
+**背景**：用户反馈这件事已经反复很久，要求「把其他代码里所有可能触发拖不动的地方一次改掉」。
+
+**先取证，再改**。翻 `%TEMP%\pet-peer.log`（修复前的部分另存为
+`pet-peer.before-fix.log`）发现两件事：
+
+1. 光标停在 `(705,552)`、离最近的宠物 900 多像素，**45 秒内系统接口被写了 13 次**
+   `ignore=true`。整份日志累计 **785** 次 `ignore=false (force)`、**4612** 次 `ignore=true`。
+2. 每次鼠标进入宠物，同一瞬间会有 3 条 `ignore=false (force)`（相差 40ms 以内）——
+   渲染层上报、光标轮询、抬升后的「输入复位」各写了一次。
+
+`setIgnoreMouseEvents` 在 Windows 上会重建整块全屏分层窗口，重建瞬间的指针事件
+会丢。所以「一次进入 = 三次重建」正好解释了用户的两句话：
+「鼠标和拖动不停闪烁」「必须非常非常慢地拖」。
+
+**根因链**（三条路径各自为政，且都先清缓存）：
+
+- `peer-hub.raise()` 每 3 秒执行一次（快照驱动），末尾 `emit('input-reset')`
+  → 接收方 `resetOverlayInput` 把 `_qcIgnore` 置空 → 下一轮 60ms 轮询重写一次；
+- `app.whenReady` 里还有一条 5 秒的「兜底强制重发」；
+- `peer:mouse` 进入时 `force`、轮询 `desiredIgnore` 每 3 秒 `force`。
+
+**改法**：
+
+- 新增 `overlay-mouse.js`：穿透状态的**唯一出口**。同一轮合并成一次原生写入、
+  状态没变就不写、拖动期间拒绝写「穿透」、写失败不污染缓存。
+  缓存仍然挂在窗口对象上，窗口重建后自动失效。
+- `peer-hub.raise()` 不再碰输入，只做层级；同时删掉 `pw.moveTop()`——
+  它会把 1008×450 的桌宠主窗提到访客层上面，鼠标一进主窗范围就抢走指针，
+  「把朋友拖到自己桌宠身上」必断。
+- `resetOverlayInput` / 5 秒兜底 / 健康检查全部改成**幂等对齐**；
+  「系统状态真的脱钩」改成按证据触发：光标在命中盒里超过 1.2 秒却一直没收到
+  `peer:mouse`（说明 forward 的 mousemove 根本没到页面），才强制重写一次，2 秒冷却。
+- 面板让位不再 `setAlwaysOnTop(false)`，改成「只把面板那块矩形排除出接管范围」，
+  外加 600ms 一次的前台窗口对账；焦点事件漏了也能自己恢复。
+- 渲染层：鼠标移动时按 `buttons` 判断拖动是否还活着（漏掉 `pointerup` 立刻收尾）、
+  指针捕获失败不再作废这次拖动、补 `mousedown` 回退通道、
+  命中判定加滞回（6px 进入 / 10px 退出）、主进程可以下发 `abort-drag` 双向对账。
+- 桌宠主窗：渲染层把「当前可点区域」报给主进程，窗口还开着鼠标事件但光标已经
+  离开 1.5 秒时自动恢复穿透（修「挡住别的窗口点不到」）。
+- 锁屏/唤醒触发的 `recreate()` 在拖动中会延后重试，不再把用户手里的宠物换掉。
+
+**验证**：
+
+- 真机日志对比：修复前空闲 3 分钟 **73** 次穿透写入；修复后同一台机器、
+  同一光标位置、3 分钟 **0** 次（轮询照常每秒记录一行 `take=`）。
+- 真机拖拽：`[overlay] ignore=false hover` → `[drag] down` → `move-first` →
+  `up moved=1` → `[overlay] ignore=true poll`，一次拖动全程只有 2 次原生写入。
+- 新增 `overlay-mouse.test.js`（9 条：合并、幂等、force、拖动锁、失败重试、
+  窗口重建）；`overlay-hit.test.js` 增加滞回与 `shouldRepair`；
+  `peer-input-lifecycle.test.js` 改为断言「抬升不碰输入状态」。
+  本次相关 21 条全绿；除另一会话正在改的 `peer-proto` 版本号用例外，全量通过。

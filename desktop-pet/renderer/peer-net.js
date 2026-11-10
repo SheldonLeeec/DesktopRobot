@@ -37,6 +37,7 @@
     roomEpoch: '',
     sessionId: '',
     nick: '',
+    ver: '',            // 本机版本号：随 hello 发出去，右键菜单用来和对方比
     maxPeople: 4,
     net: null,
     table: null,
@@ -74,6 +75,7 @@
     allowDing: true,        // 允许别人叮我（响铃）
     shareActivity: true,    // 把「我正在用什么软件」发给房间里的人
     note: '',               // 我的木牌留言
+    updateHintAt: new Map(),// fp -> 上次提醒他更新的时间（接收端防刷）
     activity: { k: '', n: '' },
     imgs: new Map(),        // 收图中的分片：fp|iid -> 聚合行
     voices: new Map(),      // 收语音中的分片：fp|iid -> 聚合行
@@ -262,6 +264,9 @@
 
     const payload = Object.assign(readLook(), {
       fp: fp, pub: pub, sig: sig,
+      /* 自己的版本号：对面右键我时，菜单标题右边显示的就是它。
+         老版本收到不认识的字段会直接忽略，不影响兼容。 */
+      ver: S.ver,
       /* 我是什么时候进的房。对面靠它区分「他本来就在房里」和「他跟我一起到」，
          只看「我启动了几秒」是不够的 —— 握手本身就要几秒，
          同时开机的人永远落在 5 秒窗口里，结果两边都不演入场。 */
@@ -394,6 +399,7 @@
             note: p.note || '',
             act: p.act || '',
             actn: p.actn || '',
+            ver: p.ver || '',
             state: p.state,
             lost: p.state === 'suspect',
             entering: S.entering.get(p.fp) !== false,
@@ -874,6 +880,23 @@
           S.events.push({ k: 'ding', fp: fp });
           receipt(env, fp, { ok: true, kind: 'ding' });
         }
+        /* 「你的版本旧了，去更新」——对方在右键菜单里点的。
+           一分钟内同一个人只提醒一次，免得连点刷屏。 */
+        else if (env.payload.k === 'update') {
+          const now = Date.now();
+          if (now - (S.updateHintAt.get(fp) || 0) > 60000) {
+            S.updateHintAt.set(fp, now);
+            const who = String(snap.nick || '朋友').slice(0, 24);
+            const ver = String(env.payload.ver || '').slice(0, 16);
+            pushChat({
+              sys: true,
+              text: who + ' 提醒你更新桌宠' +
+                (ver ? '（TA 是 v' + ver + '，你是 v' + (S.ver || '未知') + '）' : '') +
+                '：到「好友与联机 → 设置」里点检查更新。'
+            });
+            try { api.sayLocal('该更新啦：' + who + ' 提醒你', 6500); } catch (e) {}
+          }
+        }
         break;
 
       case 'duo':
@@ -1020,6 +1043,7 @@
     S.secret = String(cfg.secret || '');
     S.roomEpoch = String(cfg.roomEpoch || '');
     S.nick = String(cfg.nick || '');
+    S.ver = /^\d+\.\d+\.\d+$/.test(String(cfg.ver || '')) ? String(cfg.ver).slice(0, 16) : '';
     S.maxPeople = P.clampNum(cfg.maxPeople, 2, 8, 4);
     S.hideReceipts = !!cfg.hideReceipts;
     S.allowDing = cfg.allowDing !== false;
@@ -1038,6 +1062,7 @@
     S.imgLimiter.reset();
     S.peerIds.clear();
     S.peerFp.clear();
+    S.updateHintAt.clear();
     S.verified.clear();
     S.ackSeen.clear();
     S.hintAt = 0;
@@ -1121,6 +1146,7 @@
     S.imgLimiter.reset();
     S.peerIds.clear();
     S.peerFp.clear();
+    S.updateHintAt.clear();
     S.entering.clear();
     S.events.length = 0;
     for (const key of Array.from(S.imgs.keys())) dropImage(key);
@@ -1313,6 +1339,14 @@
 
     if (action === 'pat') {
       return { ok: interactive('effect', { k: 'pat' }, cmd.to, { k: 'pat' }) };
+    }
+
+    /* 提醒对方更新：只带一个版本号，不带聊天内容，也不打断对方。
+       接收端会冒一条气泡 + 一条系统提示，一分钟内不重复。 */
+    if (action === 'update-hint') {
+      const to = String(cmd.to || '');
+      if (!to) return { ok: false, reason: 'no-target' };
+      return { ok: send('effect', { k: 'update', ver: S.ver }, { to: to, eventId: eid() }) };
     }
 
     if (action === 'duo') {
