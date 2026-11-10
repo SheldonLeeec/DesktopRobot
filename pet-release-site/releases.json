@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.26.0",
+    "tag_name": "pet-v0.26.1",
     "draft": false,
     "prerelease": false,
-    "body": "解压后直接双击 QuizCopilot.exe 启动，不用再找 launch.vbs；第一次打开有五步新手引导，可以跳过；开机自启和自动更新默认打开；修复改名后开机自启只起一个没有界面的空壳",
+    "body": "修复联机访客拖不动；访客活动范围不再四周留边",
     "assets": [
       {
-        "name": "desktop-pet-0.26.0.zip",
-        "browser_download_url": "desktop-pet-0.26.0.zip",
-        "size": 439713
+        "name": "desktop-pet-0.26.1.zip",
+        "browser_download_url": "desktop-pet-0.26.1.zip",
+        "size": 441219
       },
       {
-        "name": "desktop-pet-0.26.0.json",
-        "browser_download_url": "desktop-pet-0.26.0.json",
-        "size": 12293
+        "name": "desktop-pet-0.26.1.json",
+        "browser_download_url": "desktop-pet-0.26.1.json",
+        "size": 12131
       },
       {
-        "name": "desktop-pet-0.26.0.sig",
-        "browser_download_url": "desktop-pet-0.26.0.sig",
+        "name": "desktop-pet-0.26.1.sig",
+        "browser_download_url": "desktop-pet-0.26.1.sig",
         "size": 86
       }
     ]
