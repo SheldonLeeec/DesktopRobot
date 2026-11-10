@@ -51,3 +51,21 @@ test('心跳超过 2.5 秒才探活，且 5 秒内不重复探', () => {
   assert.equal(probeDue(2600, 1e6, 1e6 + 2000), false, '2 秒内不重复探');
   assert.equal(probeDue(2600, 1e6, 1e6 + 6000), true, '超过 5 秒可以再探');
 });
+
+/* 缓存说「已经设过了」，但系统那边被重置时，必须能强制重发一次。
+   没有这条，窗口会一直穿透到重启 —— 表现就是「看得见、悬停正常、
+   按下去没有任何 pointerdown」。 */
+test('force 无视缓存，强制把状态写进系统', () => {
+  const { applyIgnore } = require('../overlay-hit');
+  const calls = [];
+  let native = true;
+  const w = { isDestroyed: () => false, setIgnoreMouseEvents: (v) => { native = v; calls.push(v); } };
+  assert.equal(applyIgnore(w, false), true);
+  assert.equal(native, false);
+  assert.equal(applyIgnore(w, false), false, '缓存相同不重复调用');
+  native = true;                                   // 模拟系统被外部重置
+  assert.equal(applyIgnore(w, false), false, '这正是修复前的死锁：永远不再下发');
+  assert.equal(applyIgnore(w, false, true), true, 'force 必须真的调用系统接口');
+  assert.equal(native, false);
+  assert.equal(calls.length, 2);
+});

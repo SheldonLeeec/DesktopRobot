@@ -51,9 +51,15 @@ function probeDue(age, lastProbeAt, now, staleMs, gapMs) {
 }
 
 // Cache only a successfully applied native state; failed calls must be retryable.
-function applyIgnore(window, ignore) {
+//
+// force=true 时无视缓存，直接把状态写进系统。缓存只是「我们以为的状态」，
+// 一旦系统那边被谁重置（窗口重建、Electron 重新加回分层样式、外部工具），
+// 缓存会永远认为「已经设过了」，之后再也不下发 —— 窗口就一直穿透，
+// 表现为「宠物看得见、鼠标能悬停、但按下去没有 pointerdown」，只有重启才恢复。
+// 鼠标真正进入宠物时强制下发一次，是唯一不需要高频轮询、又能自愈的时机。
+function applyIgnore(window, ignore, force) {
   if (!window || window.isDestroyed()) return false;
-  if (window._qcIgnore === ignore) return false;
+  if (!force && window._qcIgnore === ignore) return false;
   window.setIgnoreMouseEvents(ignore, { forward: true });
   window._qcIgnore = ignore;
   return true;

@@ -1360,13 +1360,13 @@ const OVERLAY_ALLOWED = new Set([
 /* 覆盖层穿透统一由这里控制，避免多处调用互相打架。
    状态挂在窗口对象上：窗口重建后自动失效，不会出现「新窗口穿透着、
    缓存却以为已经接管」这种死锁。 */
-function setOverlayIgnore(ignore) {
+function setOverlayIgnore(ignore, force) {
   const overlay = peerHub && peerHub.overlay;
   if (!overlay || overlay.isDestroyed()) return;
-  try { if (!applyIgnore(overlay, ignore)) return; } catch (e) { return; }
+  try { if (!applyIgnore(overlay, ignore, force === true)) return; } catch (e) { return; }
   try {
     fs.appendFileSync(path.join(app.getPath('temp'), 'pet-peer.log'),
-      new Date().toISOString() + ' [overlay] ignore=' + ignore + '\n');
+      new Date().toISOString() + ' [overlay] ignore=' + ignore + (force === true ? ' (force)' : '') + '\n');
   } catch (e) {}
 }
 
@@ -1415,11 +1415,25 @@ ipcMain.on('peer:drag', (e, on) => {
   }
 });
 
+let overlayHoverPrev = false;   // 上一次上报时鼠标是否在宠物上
+let overlayForceAt = 0;         // 上一次强制下发系统状态的时间
 ipcMain.on('peer:mouse', (e, active) => {
   if (!peerHub || peerHub.overlayWin() !== e.sender) return;
+  if (active !== true) { overlayHoverPrev = false; return; }
   /* 只接受「立即接管」。释放交给下面的光标轮询判断：
      两边都能释放的话，命中边界上会来回抖，光标就在箭头和 grab 之间闪。 */
-  if (active === true) { overlayTakeoverAt = Date.now(); setOverlayIgnore(false); }
+  overlayTakeoverAt = Date.now();
+  const now = Date.now();
+  const entering = !overlayHoverPrev;
+  overlayHoverPrev = true;
+  /* 进入宠物的那一刻、以及悬停期间每 3 秒，强制把「不穿透」写进系统一次。
+     缓存只代表「我们以为设过了」；系统那边被重置（窗口重建、Electron 重新
+     加回分层样式、外部工具）时，缓存会让我们永远不再下发，窗口就一直穿透，
+     表现是「看得见、能悬停、按下去没有 pointerdown」，只有重启才恢复。 */
+  if (entering || now - overlayForceAt > 3000) {
+    overlayForceAt = now;
+    setOverlayIgnore(false, true);
+  }
 });
 
 let traceWrites = 0;
@@ -1619,6 +1633,7 @@ let overlayCursorWasInside = false;
 function resetOverlayInput(clearRects) {
   const ov = peerHub && peerHub.overlay;
   if (ov && !ov.isDestroyed()) ov._qcIgnore = null;
+  overlayHoverPrev = false;
   if (clearRects) {
     overlayRects = [];
     overlayRectsAt = 0;

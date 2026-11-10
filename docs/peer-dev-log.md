@@ -1762,3 +1762,68 @@ A STUCK、B/C MOVED。
 - 新增 `startPetHoverPoll()`：160ms 检查光标是否在 `petRect()`，在内则强制
   `setIgnoreMouseEvents(false)`，解决 hide/show 后 hover 转发丢失导致的拖不动。
 - 叮：`interactive('effect', {k:'ding'}, to, {k:'ding'})`，发送方本地播铃铛。
+
+---
+
+## 2026-11-10 11:14–11:25 · 0.26.1 「能悬停但拖不动」的真正根因
+
+用户连续多次报「别人的桌宠看得见、能悬停，怎么拖都不动，重启才好」。
+这一轮先拿到复现证据，再改代码。
+
+### 证据（手动快照 + 点击日志对齐）
+
+用户在 11:14 按了 7 次 Ctrl+Alt+F9，快照全部落盘。逐份对比：
+
+| 时间 | 光标 | 命中盒 | 在盒内 | `ign`（缓存） | 系统 `exStyle` | `[drag] down` |
+|---|---|---|---|---|---|---|
+| 11:14:07 | 1530,498 | 1490,446,75×78 | ✅ | 0 | `0x8200008` 无穿透 | ❌ |
+| 11:14:41 | 1516,504 | 同上 | ✅ | 0 | `0x8200008` | ❌ |
+| 11:14:47 | 1466,529 | 同上 | ❌ 左24px | 1 | `0x8280028` 穿透 | ❌ |
+
+关键在 11:21:18–11:21:22：光标连续 5 秒停在 (1532,504)，**完全在命中盒内**，
+`take=1`、`ign=0`、渲染层帧计数持续增长、`mouseActive=1`，
+但整段时间 **0 条 `[drag] down`**，宠物坐标也没变 —— 是真的「按下了没反应」。
+
+### 根因
+
+`overlay-hit.js` 的 `applyIgnore()`：
+
+```js
+if (window._qcIgnore === ignore) return false;   // 缓存相同就直接 return
+window.setIgnoreMouseEvents(ignore, { forward: true });
+window._qcIgnore = ignore;
+```
+
+`_qcIgnore` 只是「我们以为的状态」。Windows 那边会因为分层窗口重建、
+`moveTop`/`setAlwaysOnTop`、隐藏再显示等操作把 `WS_EX_TRANSPARENT` 重新挂上，
+而缓存仍然记着 `false`，于是**之后所有 `applyIgnore(false)` 都被跳过**，
+窗口永久保持穿透。穿透状态下 `forward: true` 只转发鼠标移动、
+**不转发按键**，所以悬停、光标变手型全正常，按下却一个事件都收不到。
+重启会重建窗口对象、缓存清空，于是「重启就好」。
+
+### 试过但排除的（都在日志里有反证）
+
+- 「缓存与系统脱钩」曾被我自己否掉一次：手动快照里 4 份显示
+  `ign=0` 但 `transparent=true`，一度以为是探针和 120ms 轮询抢跑造成的假象。
+  复核后确认：那 4 份的光标都在宠物盒子**外面**，穿透是**正确行为**；
+  真正的异常是 11:21:18 那 5 秒 —— 在盒内、`ign=0`、却没有任何按下。
+- `WS_EX_NOACTIVATE`、`setContentProtection`、前台是别的程序：
+  之前用真实系统输入做过对照，均不影响命中，继续排除。
+
+### 改法
+
+- `applyIgnore(window, ignore, force)`：`force=true` 无视缓存，强制调系统接口。
+- `peer:mouse` 进入宠物时（`entering`）强制下发一次；悬停期间每 3 秒兜底一次。
+  拖动中渲染层不发这个信号，所以不会打断指针捕获。
+- `resetOverlayInput()` 同步清 `overlayHoverPrev`，隐藏/重连后状态不串。
+- 新增回归 `tests/overlay-hit.test.js`：模拟「缓存说已设过、系统被外部重置」，
+  断言行修复前会永远跳过、传 `force` 必须真的调到系统接口。
+
+### 验证
+
+- `npm test` **271 条全绿**；`peer-drag-stuck` / `peer-hover-ui` /
+  `peer-layout-multi-ui` / `peer-settings-ui` 四个真窗口回归全 PASS。
+- 真机：重启后同一只宠物、同一位置，
+  日志出现 `[overlay] ignore=false (force)` → 紧跟
+  `[drag] down btn=0` → `hit fC6N` → `move-first` → `up moved=1`，连续 4 次全部成功。
+  修复前同一位置 5 秒内 0 条按下。
