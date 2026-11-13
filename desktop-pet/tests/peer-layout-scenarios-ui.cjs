@@ -302,6 +302,20 @@ app.whenReady().then(async () => {
     const logH = (await L('r("#tab-chat .logwrap")')).h;
     assert.ok(logH > 120, '两条活动条之后消息区仍要有高度，实际 ' + logH);
 
+    /* 浅色主题下标题必须是深色：防止某次改样式把文字改没了 */
+    const lums = await js(`(() => {
+      const lum = (s) => {
+        const m = /rgb\\((\\d+),\\s*(\\d+),\\s*(\\d+)/.exec(s || '');
+        if (!m) return -1;
+        const c = [+m[1], +m[2], +m[3]].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      };
+      const get = (sel) => { const e = document.querySelector(sel); return e ? lum(getComputedStyle(e).color) : -2; };
+      return { study: get('#qcStudyBar .qs-title'), game: get('#qgBar .qg-title') };
+    })()`);
+    assert.ok(lums.study >= 0 && lums.study < 0.35, '自习条标题太浅：' + JSON.stringify(lums));
+    assert.ok(lums.game >= 0 && lums.game < 0.35, '游戏条标题太浅：' + JSON.stringify(lums));
+
     /* ---------- B. 自习详情：8 人 + 24 字昵称 ---------- */
     await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
     await wait(500);
