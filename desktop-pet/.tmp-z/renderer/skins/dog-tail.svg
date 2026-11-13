@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 80" width="64" height="80">
+  <defs>
+    <linearGradient id="dt" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#f2ddbb"/>
+      <stop offset=".7" stop-color="#c99a67"/>
+      <stop offset="1" stop-color="#fdf6e8"/>
+    </linearGradient>
+    <linearGradient id="dp" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdf8ee"/>
+      <stop offset="1" stop-color="#e7d3b2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 后爪 -->
+  <g fill="url(#dp)" stroke="#bd946a" stroke-width="2">
+    <ellipse cx="9" cy="60" rx="6.4" ry="6.6"/>
+    <ellipse cx="21" cy="56" rx="6.8" ry="7"/>
+    <ellipse cx="33" cy="60" rx="6.4" ry="6.6"/>
+    <ellipse cx="21" cy="70" rx="14" ry="9"/>
+  </g>
+
+  <!-- 尾巴：短一些、向上翘，尾尖浅色 -->
+  <path d="M4 50 C6 34 18 24 32 24"
+        stroke="#a9764a" stroke-width="18" fill="none" stroke-linecap="round"/>
+  <path d="M4 50 C6 34 18 24 32 24"
+        stroke="url(#dt)" stroke-width="14" fill="none" stroke-linecap="round"/>
+</svg>

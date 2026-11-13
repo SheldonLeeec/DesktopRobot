@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>联机访客层</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    pointer-events: none;              /* 整层永久穿透，绝不关 */
+    cursor: default;
+  }
+</style>
+</head>
+<body>
+<!-- 只给 80-mascot.js 造一个「它以为自己在扩展里」的环境。
+     绝对不要加载 pet.js：它会 mount() 并接管点击穿透，
+     全屏窗口接管穿透 = 整个桌面点不动。 -->
+<script src="./shim.js"></script>
+<script src="../../quiz-copilot/content/81-lines.js"></script>
+<script src="../../quiz-copilot/content/80-mascot.js"></script>
+<!-- 22 个快速动作的曲线库：motion-quick 会把 CSS 追加进 Q.mascot.CSS -->
+<script src="./motion.js"></script>
+<script src="./motion-quick.js"></script>
+<!-- 史诗动画也要注册进来，否则「表演一下」的那些动作在访客层查不到，
+     对面就只看到你的桌宠站着不动 -->
+<script src="./motion-epic.js"></script>
+<script src="../peer-proto.js"></script>
+<script src="./scene-registry.js"></script>
+<script src="./scene-director.js"></script>
+<script src="./peer-scenes.js"></script>
+<script src="./peer-layout.js"></script>
+<!-- 木牌 / 铃铛 / 活动气泡：主窗用的是同一份 -->
+<script src="./peer-extra.js"></script>
+<script src="./peers.js"></script>
+</body>
+</html>

@@ -184,3 +184,19 @@ test('大厅不落盘，也不占群名额', () => {
   assert.equal(body.groups.some((r) => r.roomId === LOBBY.roomId), false, '大厅不该写进文件');
   assert.equal(body.groups.length, 1);
 });
+
+test('成员名册：离线后保留，重复记录只更新昵称', () => {
+  const file = path.join(tmp(), 'g.json');
+  const g = new PeerGroups({ file, safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  const fp = 'H'.repeat(22);
+  g.seenMembers('room-abc123', [{ fp: fp, nick: '阿满' }]);
+  g.flushNow();
+  const again = new PeerGroups({ file, safe: SAFE });
+  again.load();
+  assert.equal(again.get('room-abc123').members.length, 1);
+  assert.equal(again.get('room-abc123').members[0].nick, '阿满');
+  again.seenMembers('room-abc123', [{ fp: fp, nick: '阿满2' }]);
+  assert.equal(again.get('room-abc123').members.length, 1, '同一个人不能记两行');
+  assert.equal(again.get('room-abc123').members[0].nick, '阿满2');
+});

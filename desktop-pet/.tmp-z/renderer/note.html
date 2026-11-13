@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>提醒</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    color-scheme: light;
+  }
+  .note {
+    position: absolute; inset: 14px 12px 12px 12px;
+    padding: 12px 14px 10px;
+    background:
+      repeating-linear-gradient(to bottom, rgba(120,110,60,.07) 0 1px, transparent 1px 18px),
+      linear-gradient(168deg, #fdf8d4, #f8efbe 62%, #f1e6b0);
+    border-radius: 3px;
+    box-shadow: 0 10px 22px rgba(20,20,10,.28), 0 1px 0 rgba(255,255,255,.7) inset;
+    transform: rotate(-1.2deg);
+    display: flex; flex-direction: column;
+    cursor: move;
+    font-family: "KaiTi", "STKaiti", "楷体", "Segoe UI", sans-serif;
+  }
+  .tape {
+    position: absolute; top: 0; left: 50%; width: 62px; height: 14px;
+    margin-left: -31px; border-radius: 1px;
+    background: rgba(255,255,255,.55);
+    box-shadow: 0 1px 2px rgba(0,0,0,.08);
+    transform: rotate(2.6deg);
+  }
+  .ttl {
+    font-size: 15px; font-weight: 700; color: #3b3520; line-height: 1.35;
+    max-height: 3.9em; overflow: hidden;
+    word-break: break-all;
+  }
+  .when {
+    margin-top: 3px; font-size: 11px; color: #6f6642; letter-spacing: .2px;
+  }
+  .acts {
+    margin-top: auto; display: flex; align-items: center; gap: 5px;
+  }
+  .acts button {
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 11px; height: 23px; padding: 0 8px;
+    border-radius: 6px; cursor: pointer;
+    border: 1px solid rgba(80,70,30,.22);
+    background: rgba(255,255,255,.5); color: #4a4226;
+  }
+  .acts button:hover { background: rgba(255,255,255,.8); }
+  .acts .ok {
+    border-color: rgba(30,120,80,.35); color: #1c6b49;
+    background: rgba(120,220,170,.4);
+  }
+  .acts .x { margin-left: auto; font-size: 13px; padding: 0 7px; }
+</style>
+</head>
+<body>
+  <div class="note" data-drag>
+    <div class="tape"></div>
+    <div class="ttl" data-title>提醒</div>
+    <div class="when" data-when></div>
+    <div class="acts">
+      <button class="ok" data-done type="button">完成</button>
+      <button data-snooze type="button">10 分钟后再提</button>
+      <button data-open-todo type="button" style="display:none">去待办看看</button>
+      <button class="x" data-close type="button" title="关掉这张便签">×</button>
+    </div>
+  </div>
+
+  <script src="./theme.js"></script>
+  <script src="./note.js"></script>
+</body>
+</html>

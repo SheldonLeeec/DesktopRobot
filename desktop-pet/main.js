@@ -2646,6 +2646,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       if (a === 'groups-read') return ensureGroup(q.roomId).markRead(q.roomId);
       if (a === 'groups-remove') return g.remove(q.roomId);
       if (a === 'groups-invite-mark') return ensureGroup(q.roomId).markInvited(q.roomId, q.fps || []);
+      if (a === 'groups-seen') return ensureGroup(q.roomId).seenMembers(q.roomId, q.members || []);
       if (a === 'groups-invite-clear') return g.clearInvited(q.roomId, q.fps || []);
       if (a === 'groups-join') {
         const row = g.get(q.roomId);

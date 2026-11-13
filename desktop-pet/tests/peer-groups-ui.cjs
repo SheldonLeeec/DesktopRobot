@@ -22,7 +22,7 @@ const state = {
 
 const groups = [
   { roomId: 'lobby-room01', invite: 'QC2.lobby', name: '大厅', alias: '大厅', lobby: true, addedAt: 0, lastAt: 0, lastCount: 3, lastCountAt: Date.now(), muted: false, roomNick: '', unread: 0 },
-  { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0, invited: [{ fp: FRIEND, at: Date.now() }] },
+  { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0, invited: [{ fp: FRIEND, at: Date.now() }], members: [{ fp: 'H'.repeat(22), nick: '老K', at: Date.now() - 3600000 }] },
   { roomId: ROOM2, invite: 'QC2.side', name: '群聊 side', alias: '夜猫子', addedAt: 2, lastAt: 2, lastCount: 4, lastCountAt: Date.now() - 7200000, muted: true, roomNick: '', unread: 3 },
   { roomId: 'room-third3', invite: 'QC2.third', name: '群聊 thir', alias: '', addedAt: 3, lastAt: 1, lastCount: 0, lastCountAt: 0, muted: false, roomNick: '', unread: 0 }
 ];
@@ -147,6 +147,10 @@ app.whenReady().then(async () => {
     }
     assert.ok(info.includes('待加入'), '发过邀请的好友应显示「待加入」');
     assert.ok(info.includes('小满'), '待加入的应是那位好友');
+    /* 离线成员也要在：名册里见过的人不能因为不在线就消失 */
+    assert.ok(info.includes('离线'), '离线成员应标「离线」：' + info);
+    assert.ok(info.includes('老K'), '离线成员应显示出来');
+    assert.ok(info.includes('3 位成员'), '人数要算上离线成员：' + info);
 
     /* 6.1 ＋ 直接邀请好友，不再只给邀请码 */
     await jsx(`document.querySelector('#groupInfo [data-invite]').click()`);

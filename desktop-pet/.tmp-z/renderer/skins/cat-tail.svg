@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 84" width="64" height="84">
+  <defs>
+    <linearGradient id="t" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#f8eedd"/>
+      <stop offset="1" stop-color="#d8c099"/>
+    </linearGradient>
+    <linearGradient id="p" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdf8ee"/>
+      <stop offset="1" stop-color="#e6d4b6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 后爪：压在身体下沿外，露出三个脚趾 -->
+  <g fill="url(#p)" stroke="#c0a37e" stroke-width="2">
+    <ellipse cx="9" cy="62" rx="6.4" ry="6.6"/>
+    <ellipse cx="21" cy="58" rx="6.8" ry="7"/>
+    <ellipse cx="33" cy="62" rx="6.4" ry="6.6"/>
+    <ellipse cx="21" cy="72" rx="14" ry="9"/>
+  </g>
+
+  <!-- 尾巴：从后爪旁边立起来，向右上卷 -->
+  <path d="M4 52 C4 34 14 16 30 14 C42 13 46 24 38 29 C32 33 26 26 30 21"
+        stroke="#b99b78" stroke-width="17" fill="none" stroke-linecap="round"/>
+  <path d="M4 52 C4 34 14 16 30 14 C42 13 46 24 38 29 C32 33 26 26 30 21"
+        stroke="url(#t)" stroke-width="13" fill="none" stroke-linecap="round"/>
+  <path d="M7 42 l8 -3 M11 30 l8 -3 M18 20 l8 -2"
+        stroke="#cbac84" stroke-width="2.6" stroke-linecap="round" opacity=".45"/>
+</svg>

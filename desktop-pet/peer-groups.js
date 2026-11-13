@@ -52,6 +52,18 @@ function cleanRow(r) {
         .filter((x) => x && /^[\w-]{22}$/.test(String(x.fp || '')))
         .slice(0, 20)
         .map((x) => ({ fp: String(x.fp), at: Math.max(0, Number(x.at) || 0) }))
+      : [],
+    /* 本机见过的成员名册：对方离线后靠它把人留在「聊天信息」里。
+       不是权威名单 —— P2P 没有服务器，只能记住自己亲眼见过的人。 */
+    members: Array.isArray(r.members)
+      ? r.members
+        .filter((m) => m && /^[\w-]{22}$/.test(String(m.fp || '')))
+        .slice(0, 100)
+        .map((m) => ({
+          fp: String(m.fp),
+          nick: cleanText(m.nick, 24),
+          at: Math.max(0, Number(m.at) || 0)
+        }))
       : []
   };
 }
@@ -95,7 +107,8 @@ class PeerGroups {
       muted: this.lobbyMuted === true,
       roomNick: '',
       unread: this.lobbyUnread || 0,
-      invited: []
+      invited: [],
+      members: []
     };
   }
 
@@ -198,7 +211,8 @@ class PeerGroups {
         muted: false,
         roomNick: '',
         unread: 0,
-        invited: []
+        invited: [],
+        members: []
       };
       this.rows.set(roomId, row);
     } else {
@@ -208,6 +222,27 @@ class PeerGroups {
     }
     this.save(true);
     return { ok: true, row: Object.assign({}, row) };
+  }
+
+  /* 记下「这次真的看到他在房里」的人。离线后就靠这份名册继续显示，
+     而不是一离线就从成员列表里消失。 */
+  seenMembers(roomId, list) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    const now = Date.now();
+    const map = new Map((r.members || []).map((m) => [m.fp, m]));
+    for (const it of (Array.isArray(list) ? list : [])) {
+      const fp = String((it && it.fp) || '');
+      if (!/^[\w-]{22}$/.test(fp)) continue;
+      const old = map.get(fp) || {};
+      const nick = cleanText(it && it.nick, 24) || old.nick || '';
+      map.set(fp, { fp: fp, nick: nick, at: now });
+    }
+    r.members = Array.from(map.values())
+      .sort((a, b) => (b.at || 0) - (a.at || 0))
+      .slice(0, 100);
+    this.save();
+    return { ok: true, count: r.members.length };
   }
 
   /* 发过邀请就记下来：抽屉里先显示「待加入」，等对方真的连上再变成成员。

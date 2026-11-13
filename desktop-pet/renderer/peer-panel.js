@@ -1211,6 +1211,8 @@
   /* 群行单击延时器 / 正在加入的群：声明放这里，showTab 初始化时就能安全清掉 */
   let groupClickTimer = 0;
   let joiningRoom = '';
+  /* 上一轮记进名册的成员集合：变了才写盘，不用每 900ms 一次 IPC */
+  let seenRosterKey = '';
 
   /* 指纹 -> 稳定色相：只差一两个字符也要落到很远的色相上。 */
   function hueOf(seed) {
@@ -1301,8 +1303,15 @@
         bits.push((g.lastCount || 0) + '/' + (g.maxPeople || 16) + ' 人');
         if (!live) bits.push('单击进入');
       } else {
-        if (live) bits.push('已加入');
-        bits.push(g.lastCount ? g.lastCount + ' 人' : '人数未知');
+        if (live) {
+          bits.push((g.lastCount || 0) + ' 人在线');
+        } else {
+          /* 不在房里时不再显示「上次 2 人」这种像实时人数的数字：
+             有本机名册就写「共 N 人」，没有才退回「上次 N 人」。 */
+          const known = 1 + ((g.members || []).length);
+          bits.push(known > 1 ? '共 ' + known + ' 人'
+            : (g.lastCount ? '上次 ' + g.lastCount + ' 人' : '人数未知'));
+        }
         if (g.muted) bits.push('免打扰');
       }
       const unread = Math.max(0, Number(g.unread) || 0);
@@ -1354,8 +1363,10 @@
     } else if (String(g.roomId) === groupActive) {
       $('chatSub').textContent = '正在连接…';
     } else {
-      $('chatSub').textContent = (g.lastCount ? '上次 ' + g.lastCount + ' 人' : '未加入') +
-        (g.lastCountAt ? ' · ' + seenAgo(g.lastCountAt) : '') + ' · 双击加入';
+      const known = 1 + ((g.members || []).length);
+      $('chatSub').textContent = (known > 1 ? '共 ' + known + ' 人'
+        : (g.lastCount ? '上次 ' + g.lastCount + ' 人' : '未加入')) +
+        (g.lastCountAt ? ' · 上次在线 ' + seenAgo(g.lastCountAt) : '') + ' · 双击加入';
     }
     $('chatAva').textContent = firstGrapheme(groupName(g)) || '群';
   }
@@ -1518,6 +1529,23 @@
         if (hit.length) {
           g.invited = g.invited.filter((x) => !inRoom.has(String(x.fp)));
           cmd('groups-invite-clear', { roomId: g.roomId, fps: hit }).catch(() => {});
+        }
+      }
+    }
+    /* 把「现在真的在房里的人」写进本机名册：等他们离线后，
+       聊天信息里仍然能看到这些人，而不是凭空消失。大厅不记。 */
+    {
+      const roomId = String((st && st.roomId) || '');
+      const g0 = groupRows.find((x) => x.roomId === roomId);
+      const peersNow = (st && st.peers) || [];
+      if (joined && roomId && g0 && !g0.lobby && peersNow.length) {
+        const key = roomId + '|' + peersNow.map((p) => String(p.fp)).sort().join(',');
+        if (key !== seenRosterKey) {
+          seenRosterKey = key;
+          cmd('groups-seen', {
+            roomId: roomId,
+            members: peersNow.map((p) => ({ fp: p.fp, nick: p.nick || '' }))
+          }).then((r) => { if (r && r.ok) loadGroups().catch(() => {}); }).catch(() => {});
         }
       }
     }
@@ -2080,14 +2108,20 @@
     const selfNick = g.roomNick || (cfg && cfg.peerNick) || '我';
     const name = groupName(g);
     const isLobby = !!g.lobby;
-    /* 发过邀请、还没连上的好友。等对方真的进房后 peers 里就有了，
-       这里自动让位，不会出现同一个人两行。 */
+    /* 在线 = peers；离线 = 本机名册里见过、但此刻不在房的；
+       待加入 = 发过邀请、还没在名册里出现过的。三组互斥，不会同一个人两行。 */
+    const liveFps = new Set(peers.map((p) => String(p.fp)));
+    const roster = (g.members || []).map((m) => m.fp);
+    const offline = (g.members || []).filter((m) =>
+      m.fp !== selfFp && !liveFps.has(String(m.fp)));
     const pending = (g.invited || []).filter((x) =>
-      x.fp !== selfFp && !peers.some((p) => String(p.fp) === x.fp));
+      x.fp !== selfFp && !liveFps.has(String(x.fp)) && roster.indexOf(String(x.fp)) < 0);
+    const memberTotal = 1 + peers.length + offline.length;
     const sig = JSON.stringify([
       g.roomId, g.alias, g.name, g.roomNick, g.lobby,
       selfFp, selfNick, selfProfile.av && selfProfile.av.k, selfProfile.av && selfProfile.av.v,
       peers.map((p) => [p.fp, p.nick, p.lost, p.av && p.av.k, p.av && p.av.v]),
+      offline.map((m) => [m.fp, m.nick, m.at]),
       pending.map((x) => x.fp)
     ]);
     if (!force && sig === giSig) return;
@@ -2106,6 +2140,14 @@
       '<span>' + esc(selfNick) + '</span></div>' +
       peers.map((p) => '<div class="gm" data-card-fp="' + esc(p.fp) + '" title="' + esc(p.nick || '') + '">' +
         avatarHtml(p, p.lost ? 'lost' : 'on') + '<span>' + esc(p.nick || '') + '</span></div>').join('') +
+      offline.map((m) => {
+        const f = friendRows.find((q) => q.fp === m.fp) || {};
+        const nick = f.display || m.nick || f.nick || '成员';
+        const seen = m.at ? ('上次 ' + seenAgo(m.at) + '在线') : '现在不在线';
+        return '<div class="gm offline" data-card-fp="' + esc(m.fp) + '" title="' + esc(seen) + '">' +
+          avatarHtml({ fp: m.fp, nick: nick, av: f.av }, 'lost') +
+          '<span>' + esc(nick) + '</span><i class="gm-tag">离线</i></div>';
+      }).join('') +
       pending.map((x) => {
         const f = friendRows.find((q) => q.fp === x.fp) || {};
         const nick = f.display || f.nick || '好友';
@@ -2118,9 +2160,12 @@
 
     $('giBody').innerHTML =
       '<div class="g-hero"><div class="g-big">' + esc(isLobby ? '厅' : (firstGrapheme(name) || '群')) + '</div>' +
-      '<div><b>' + esc(name) + '</b><small>' + (peers.length + 1) + ' 位成员 · ' +
-      (isLobby ? '公共频道 · ' + (g.maxPeople || 16) + ' 人上限，所有人可进' : '你已加入') +
-      (pending.length ? ' · ' + pending.length + ' 人待加入' : '') + '</small></div></div>' +
+      '<div><b>' + esc(name) + '</b><small>' +
+      (isLobby
+        ? (peers.length + 1) + '/' + (g.maxPeople || 16) + ' 人在线 · 公共频道，所有人可进'
+        : memberTotal + ' 位成员 · ' + (peers.length + 1) + ' 人在线' +
+          (pending.length ? ' · ' + pending.length + ' 人待加入' : '')) +
+      '</small></div></div>' +
       members +
       (isLobby ? '' :
         '<div class="info-row static"><span class="k">群聊名称</span>' +
