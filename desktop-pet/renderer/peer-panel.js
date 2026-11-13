@@ -3351,9 +3351,13 @@
     /* 换房间就把「本地删除」清掉：上一间房的消息 id 不再有意义。
        用完整 roomId，别用 6 位显示名，否则两间房可能撞键。 */
     const room = String((st && (st.roomId || st.room)) || '');
-    if (room && lastRoomKey && room !== lastRoomKey && hiddenIds.size) {
-      hiddenIds.clear();
-      saveHidden();
+    if (room && lastRoomKey && room !== lastRoomKey) {
+      if (hiddenIds.size) {
+        hiddenIds.clear();
+        saveHidden();
+      }
+      /* 换房了：上一条引用属于上一间房，别带过去 */
+      clearQuote(false);
     }
     if (room) lastRoomKey = room;
 
