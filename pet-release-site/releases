@@ -3,17 +3,17 @@
     "tag_name": "pet-v0.29.2",
     "draft": false,
     "prerelease": false,
-    "body": "群邀请回执与寿命：待加入可重发、右键撤回，失败有原因",
+    "body": "群聊 ＋ 双入口：新建 / 加入；邀请回执与寿命",
     "assets": [
       {
         "name": "desktop-pet-0.29.2.zip",
         "browser_download_url": "desktop-pet-0.29.2.zip",
-        "size": 734165
+        "size": 735190
       },
       {
         "name": "desktop-pet-0.29.2.json",
         "browser_download_url": "desktop-pet-0.29.2.json",
-        "size": 18560
+        "size": 18544
       },
       {
         "name": "desktop-pet-0.29.2.sig",
