@@ -403,13 +403,12 @@ app.whenReady().then(async () => {
     await wait(200);
 
     /* ---------- E. 窄 + 矮窗口 ---------- */
-    /* 主进程给面板设的下限是 460×420，这里就用真实最小值测 */
-    w.setSize(460, 420);
+    /* 主进程给面板设的下限是 600×480，这里就用真实最小值测 */
+    w.setSize(600, 480);
     await wait(700);
     const tab2 = await L('r("#tab-chat")');
-    /* 460 是主进程给的硬下限，扣掉导航 56 + 侧栏 186 + 内边距后只剩 ~134。
-       这里不评判窄不窄，只保证不溢出、不重叠、还能滚动。 */
-    assert.ok(tab2.w > 120, '最小窗口下聊天区仍要有宽度：' + tab2.w);
+    /* 600 是主进程给的硬下限，扣掉导航 56 + 侧栏 186 + 内边距后约 274。 */
+    assert.ok(tab2.w > 240, '最小窗口下聊天区仍要有可用宽度：' + tab2.w);
     const overList = await js(`(() => {
       const tab = document.getElementById('tab-chat');
       const tr = tab.getBoundingClientRect();
@@ -430,7 +429,14 @@ app.whenReady().then(async () => {
     assert.equal(await L(`inside("#qcStudyBar", ${JSON.stringify(tab2)})`), true);
     assert.equal(await L(`inside("#qgBar", ${JSON.stringify(tab2)})`), true);
     const logH2 = (await L('r("#tab-chat .logwrap")')).h;
-    assert.ok(logH2 > 40, '窄矮窗口消息区仍要能看：' + logH2);
+    assert.ok(logH2 > 80, '窄矮窗口消息区仍要能看：' + logH2);
+
+    /* QC_LAYOUT_SHOT=1 时留一张最小窗口的截图，方便肉眼看挤不挤 */
+    if (process.env.QC_LAYOUT_SHOT) {
+      const img = await w.webContents.capturePage();
+      fs.writeFileSync(path.resolve(__dirname, '../../docs/layout-min-bars.png'), img.toPNG());
+      console.log('wrote docs/layout-min-bars.png');
+    }
 
     await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
     await wait(400);
@@ -438,7 +444,12 @@ app.whenReady().then(async () => {
     const sheet2 = await L('r("#qcStudySheet")');
     assert.ok(card2.w <= tab2.w + 1, '窄窗口卡片不能溢出：' + card2.w + ' vs ' + tab2.w);
     assert.ok(card2.h <= tab2.h + 1, '矮窗口卡片不能溢出：' + card2.h + ' vs ' + tab2.h);
-    assert.ok(card2.w >= 90, '卡片不能被压没：' + card2.w);
+    assert.ok(card2.w >= 220, '卡片不能被压没：' + card2.w);
+    if (process.env.QC_LAYOUT_SHOT) {
+      const img = await w.webContents.capturePage();
+      fs.writeFileSync(path.resolve(__dirname, '../../docs/layout-min-study.png'), img.toPNG());
+      console.log('wrote docs/layout-min-study.png');
+    }
     const qsBad = await js(`(() => {
       const body = document.getElementById('qsBody');
       const br = body.getBoundingClientRect();
@@ -453,7 +464,7 @@ app.whenReady().then(async () => {
     assert.ok(qsOver.sw <= qsOver.cw + 2, '弹层内部不能横向滚动：' + JSON.stringify(qsOver) + ' ' + JSON.stringify(qsBad) + ' ' + JSON.stringify(textBad));
     /* 最矮窗口下详情一定放不下：必须能滚到底，而且底部按钮能露出来 */
     const sc = await js('(()=>{const b=document.querySelector("#qcStudySheet .qs-bd");return {need:b.scrollHeight>b.clientHeight};})()');
-    assert.equal(sc.need, true, '420 高的窗口里 8 人详情应该需要滚动');
+    assert.equal(sc.need, true, '480 高的窗口里 8 人详情应该需要滚动');
     await js('document.querySelector("#qcStudySheet .qs-bd").scrollTop = 99999');
     await wait(200);
     const endBtn = await L('r("#qsEnd")');

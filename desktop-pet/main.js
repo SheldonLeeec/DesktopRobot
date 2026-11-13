@@ -2037,8 +2037,10 @@ function openPeerPanel(focus) {
     /* 无边框窗口在 Windows 上靠自定义手柄拖大小（HTML 右下角），
        resizable 仍然打开：这样系统级的最小/最大尺寸限制才生效。 */
     resizable: true,
-    minWidth: 460,
-    minHeight: 420,
+    /* 460 宽时扣掉导航和侧栏只剩 134 给聊天区，标题会被压成单个字。
+       下限提到 600×480，保证活动条、输入行和弹层都能正常读。 */
+    minWidth: 600,
+    minHeight: 480,
     movable: true,
     minimizable: false,
     maximizable: false,
@@ -2102,8 +2104,8 @@ ipcMain.on('peer-panel:resize', (e, size) => {
   const w = peerPanelWin;
   const b = w.getBounds();
   const area = screen.getDisplayNearestPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 }).workArea;
-  const W = Math.min(Math.max(460, Math.round(Number(size && size.width) || b.width)), area.width - 16, 1100);
-  const H = Math.min(Math.max(420, Math.round(Number(size && size.height) || b.height)), area.height - 16, 1000);
+  const W = Math.min(Math.max(600, Math.round(Number(size && size.width) || b.width)), area.width - 16, 1100);
+  const H = Math.min(Math.max(480, Math.round(Number(size && size.height) || b.height)), area.height - 16, 1000);
   if (W === b.width && H === b.height) return;
   const x = Math.min(Math.max(b.x, area.x + 8), area.x + area.width - W - 8);
   const y = Math.min(Math.max(b.y, area.y + 8), area.y + area.height - H - 8);

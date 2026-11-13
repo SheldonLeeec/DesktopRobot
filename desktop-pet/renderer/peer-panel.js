@@ -5055,8 +5055,8 @@
     });
     g.addEventListener('pointermove', (e) => {
       if (!drag) return;
-      const w = Math.max(460, Math.round(drag.w + (e.clientX - drag.x)));
-      const h = Math.max(420, Math.round(drag.h + (e.clientY - drag.y)));
+      const w = Math.max(600, Math.round(drag.w + (e.clientX - drag.x)));
+      const h = Math.max(480, Math.round(drag.h + (e.clientY - drag.y)));
       api.peerPanelResize(w, h);
     });
     const end = () => {
