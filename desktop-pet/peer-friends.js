@@ -41,6 +41,9 @@ class Friends {
     this.recos=new Map();
     /* 好友拉我进的群邀请：内存有效，最多 20 条、7 天过期。 */
     this.groupInvites=new Map();
+    /* 「拉我进群直接进」：默认开。关掉后只在侧栏出现加入卡片。 */
+    this.autoJoinInvites=o.autoJoinInvites!==false;
+    this.autoJoinAt=new Map();
     /* 「最后在线」落盘节流：心跳 15 秒一次，不能每次都加密写盘 */
     this.lastPersist=0;
     try {
@@ -218,6 +221,27 @@ class Friends {
         if(this.groupInvites.size>20)this.groupInvites.delete(this.groupInvites.keys().next().value);
         this.note=r.nick+' 邀请你加入「'+name+'」';
         this.notify(this.note);
+        /* 直接拉进来：微信也是拉的人不用同意，不想待再退。
+           同一间房 60 秒内只自动进一次，防止好友连点把界面刷爆；
+           已经在同一间房就不重复连接。 */
+        if(this.autoJoinInvites&&typeof this.join==='function'){
+          const now=Date.now();
+          const cur=this.currentRoom?String(this.currentRoom()||''):'';
+          const rid=String(m.data&&m.data.roomId||'');
+          const last=this.autoJoinAt.get(invite)||0;
+          if((!cur||cur!==rid)&&now-last>60000){
+            this.autoJoinAt.set(invite,now);
+            try{
+              const result=this.join(invite);
+              this.note=result&&result.ok
+                ?('已进入「'+name+'」，不想待可以直接退出')
+                :('收到「'+name+'」邀请，但自动进入失败');
+              /* 已经进去了就不该再留一张「加入」卡片；退出后群列表里还有这个群 */
+              if(result&&result.ok)this.groupInvites.delete(m.id);
+              if(this.autoJoinAt.size>20)this.autoJoinAt.delete(this.autoJoinAt.keys().next().value);
+            }catch(e){}
+          }
+        }
       }
       return true;
     }
@@ -316,6 +340,9 @@ class Friends {
   }
   dismissGroupInvite(id) {
     return {ok:this.groupInvites.delete(String(id||''))};
+  }
+  setAutoJoinInvites(on) {
+    this.autoJoinInvites = on !== false;
   }
   /* 推荐给朋友：把名片快照发过去。收到的人只能当「推荐人转述」看，
      真正建立关系仍要同房或走信箱，不能凭这张卡直接加。 */

@@ -159,3 +159,27 @@ test('非法邀请码、非好友都不能发群邀请', t => {
   assert.equal(h.a.inviteToGroup(h.ids[1].fp, { invite: 'QC2.bad' }).ok, false);
   assert.equal(h.a.inviteToGroup('X'.repeat(22), { invite: 'QC2.a.b.c' }).reason, 'not-friend');
 });
+
+test('好友拉群默认直接进入；关掉开关后只留卡片', t => {
+  const { LOBBY } = require('../peer-lobby');
+  const { makeInvite, newRoomKey, newSecret } = require('../peer-identity');
+  const h = setup(t);
+  const joined = [];
+  h.b.join = (invite) => { joined.push(invite); return { ok: true }; };
+  h.b.currentRoom = () => 'another-room';
+
+  h.a.inviteToGroup(h.ids[1].fp, { invite: LOBBY.invite, roomId: LOBBY.roomId, name: '直接进' });
+  assert.deepEqual(joined, [LOBBY.invite], '默认应直接进群');
+  assert.match(h.b.note, /已进入/);
+  assert.equal(h.b.status().groupInvites.length, 0, '直接进去后不应再留「加入」卡片');
+
+  /* 关掉后不再自动连接，只留加入卡片 */
+  h.b.setAutoJoinInvites(false);
+  h.b.autoJoinAt.clear();
+  const other = makeInvite({
+    roomKey: newRoomKey(), secret: newSecret(), coordinatorFp: h.ids[0].fp
+  });
+  h.a.inviteToGroup(h.ids[1].fp, { invite: other, roomId: 'another-room-2', name: '不自动' });
+  assert.equal(joined.length, 1, '关掉开关后不应自动进入');
+  assert.ok(h.b.status().groupInvites.some((q) => q.name === '不自动'));
+});

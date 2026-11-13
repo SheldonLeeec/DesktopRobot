@@ -428,7 +428,14 @@
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const oldTop = log.scrollTop;
     const online = !!(dmInfo && dmInfo.online);
-    const nick = (dmInfo && dmInfo.nick) || '好友';
+    /* 备注优先：私聊标题叫「小满」，消息里不能又变回「小星」 */
+    const peerRow = dmTarget() || {};
+    const nick = peerRow.display || peerRow.alias || (dmInfo && dmInfo.nick) || peerRow.nick || '好友';
+    const selfAva = {
+      fp: String((lastStatus && lastStatus.selfFp) || 'self'),
+      nick: (cfg && cfg.peerNick) || '我', av: selfProfile.av
+    };
+    const peerAva = { fp: dmFp, nick: nick, av: peerRow.av || null };
     dmIndex.clear();
     let html = '';
     for (const m of dmMsgs) {
@@ -454,8 +461,9 @@
         body = '<div class="bubble">' + esc(m.text) + '</div>';
       }
       html += '<div class="msg' + (m.self ? ' self' : '') + (m.emoji ? ' emoji' : '') + '"' + attrs + '>' +
-        '<div class="who">' + who + '</div>' + body + dmDeliveryHtml(m, online, peerOld) +
-        '</div>';
+        msgAvatar(m.self ? selfAva : peerAva) +
+        '<div class="msg-main"><div class="who">' + who + '</div>' + body +
+        dmDeliveryHtml(m, online, peerOld) + '</div></div>';
     }
     if (!html) {
       html = '<div class="msg sys"><div class="bubble">' +
@@ -1251,6 +1259,14 @@
     const hue = hueOf(seed);
     return '<span class="mava" style="--av-h:' + hue + '" aria-hidden="true">' +
       avatarInner(p, first) + '<span class="dot ' + dot + '"></span></span>';
+  }
+
+  /* 消息行头像：只画脸，不带在线点 —— 在线状态在成员列表和资料卡里看。 */
+  function msgAvatar(p) {
+    const nick = String((p && p.nick) || '朋友');
+    const first = firstGrapheme(nick) || '友';
+    return '<span class="msg-ava" style="--av-h:' + hueOf(String((p && p.fp) || nick)) +
+      '" aria-hidden="true">' + avatarInner(p, first) + '</span>';
   }
 
   /* 群行：单击只切浏览，双击才真的连。绿色小点是「已加入」，
@@ -2717,9 +2733,23 @@
        房间成员比好友列表更及时（改完名字会立刻重播 hello），
        两处都没有这个人（已经离开房间、也不是好友）才退回消息里的快照。 */
     const liveNick = new Map();
-    for (const f of friendRows) if (f && f.fp && f.nick) liveNick.set(String(f.fp), String(f.nick));
-    for (const p of (st && st.peers) || []) if (p && p.fp && p.nick) liveNick.set(String(p.fp), String(p.nick));
+    const liveAva = new Map();
+    for (const f of friendRows) {
+      if (f && f.fp && f.nick) liveNick.set(String(f.fp), String(f.nick));
+      if (f && f.fp && f.av) liveAva.set(String(f.fp), f.av);
+    }
+    for (const p of (st && st.peers) || []) {
+      if (p && p.fp && p.nick) liveNick.set(String(p.fp), String(p.nick));
+      if (p && p.fp && p.av) liveAva.set(String(p.fp), p.av);
+    }
     const nameOf = (m) => (m.self ? '我' : (liveNick.get(String(m.fp || '')) || m.nick || ''));
+    const selfAva = {
+      fp: String((st && st.selfFp) || 'self'),
+      nick: (cfg && cfg.peerNick) || '我', av: selfProfile.av
+    };
+    const avaOf = (m) => (m.self ? selfAva : {
+      fp: m.fp, nick: nameOf(m), av: liveAva.get(String(m.fp || ''))
+    });
     const nickKey = Array.from(liveNick).map(([fp, n]) => fp + ':' + n).join(',');
     const key = shown.length + '|' + shown.map((m) => (m.id || '') + (m.recalled ? 'R' : '')).join(',') +
       '|' + (last ? last.at + '|' + (last.text || '') + '|' + (last.img ? last.img.id : '') +
@@ -2748,7 +2778,8 @@
         (m.self ? ' data-self="1"' : '');
       if (m.voice) {
         html += '<div class="msg' + (m.self ? ' self' : '') + '"' + attrs + '>' +
-          '<div class="who">' + who + '</div>' + voiceBubbleHtml(m) + '</div>';
+          msgAvatar(avaOf(m)) +
+          '<div class="msg-main"><div class="who">' + who + '</div>' + voiceBubbleHtml(m) + '</div></div>';
         continue;
       }
       if (m.img) {
@@ -2758,15 +2789,17 @@
           ? ' style="aspect-ratio:' + Math.round(m.img.w) + '/' + Math.round(m.img.h) + '"'
           : '';
         html += '<div class="msg' + (m.self ? ' self' : '') + '"' + attrs + '>' +
-          '<div class="who">' + who + '</div>' +
+          msgAvatar(avaOf(m)) +
+          '<div class="msg-main"><div class="who">' + who + '</div>' +
           '<div class="bubble media"><img class="thumb" data-img="' + esc(m.img.id) + '" alt="照片"' + ar + '></div>' +
-          '</div>';
+          '</div></div>';
         continue;
       }
       const cls = 'msg' + (m.self ? ' self' : '') + (m.emoji ? ' emoji' : '');
       html += '<div class="' + cls + '"' + attrs + '>' +
-        '<div class="who">' + who + '</div>' +
-        '<div class="bubble">' + esc(m.text) + '</div></div>';
+        msgAvatar(avaOf(m)) +
+        '<div class="msg-main"><div class="who">' + who + '</div>' +
+        '<div class="bubble">' + esc(m.text) + '</div></div></div>';
     }
     if (!shown.length) {
       html = '<div class="msg sys"><div class="bubble">' +

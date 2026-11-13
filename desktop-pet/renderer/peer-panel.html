@@ -615,7 +615,21 @@
   .log > .msg { flex-shrink: 0; }
   .log > .msg:first-child { margin-top: auto; }
   /* 默认会被 .log 的 stretch 拉成一整条灰带；桌宠面板的消息应该贴着字走 */
-  .msg { position: relative; max-width: 84%; align-self: flex-start; display: flex; flex-direction: column; gap: 2px; }
+  /* 消息行 = 头像 + 内容。头像固定在左侧（自己右侧），
+     昵称、气泡、送达状态都收在 .msg-main 里，切房/重绘时不会跳。 */
+  .msg {
+    position: relative; max-width: 88%; align-self: flex-start;
+    display: flex; flex-direction: row; align-items: flex-start; gap: 8px;
+  }
+  .msg .msg-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .msg-ava {
+    width: 26px; height: 26px; flex: 0 0 26px; border-radius: 50%;
+    overflow: hidden; display: grid; place-items: center;
+    color: #fff; font-size: 11px; font-weight: 600; line-height: 1;
+    background: linear-gradient(160deg, hsl(var(--av-h, 220) 34% 58%), hsl(var(--av-h, 220) 32% 44%));
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18);
+  }
+  .msg-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .msg .who { font-size: 10.5px; color: #7f8a9c; padding: 0 2px; }
   .bubble {
     position: relative;
@@ -831,9 +845,10 @@
   .bgpop-ft { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 8px; }
   .bgpop-ft .tip { margin: 0; font-size: 10px; color: #7d8798; }
   .bgpop-ft .tip.warn { color: #f0a58c; }
-  .msg.self { align-self: flex-end; align-items: flex-end; }
+  .msg.self { align-self: flex-end; flex-direction: row-reverse; align-items: flex-start; }
+  .msg.self .msg-main { align-items: flex-end; }
   .msg.self .bubble { background: linear-gradient(180deg, #4a7bf0, #3c66cf); color: #fff; }
-  .msg.sys { align-self: center; max-width: 90%; }
+  .msg.sys { align-self: center; max-width: 90%; flex-direction: column; }
   .msg.sys .bubble { background: transparent; color: #748092; font-size: 11px; padding: 2px 0; }
   .msg.emoji .bubble { font-size: 26px; line-height: 1.2; padding: 4px 8px; background: transparent; }
 

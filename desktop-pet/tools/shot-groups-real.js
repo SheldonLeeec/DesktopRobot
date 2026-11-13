@@ -30,7 +30,10 @@ ipcMain.handle('peer:command', (_e, a, q) => {
         { fp: 'B'.repeat(22), nick: '豆豆', state: 'present', note: '', act: '', actn: '', av: { k: 'preset', i: 'rabbit', v: '' } },
         { fp: 'C'.repeat(22), nick: '老陈', state: 'suspect', note: '', act: '', actn: '', av: null }
       ],
-      chat: [], unread: 0, roomPersist: false
+      chat: [
+        { id: 'm1', at: Date.now() - 60000, fp: PEER, nick: '阿满', text: '晚上一起看电影？', sys: false },
+        { id: 'm2', at: Date.now() - 30000, fp: 'self', nick: '阿寻', text: '好呀，我把作业写完就来', self: true, sys: false }
+      ], unread: 0, roomPersist: false
     }
   };
   if (a === 'groups-list') return { ok: true, groups, active: state.roomId };
@@ -44,6 +47,13 @@ ipcMain.handle('peer:command', (_e, a, q) => {
     ]
   };
   if (a === 'dm-status') return { ok: true, unread: 0, byFp: {} };
+  if (a === 'dm-history') return {
+    ok: true, fp: q.fp, nick: '小星', online: true, persist: true,
+    msgs: [
+      { id: 'd1', at: Date.now() - 120000, text: '今晚一起看电影？', self: false },
+      { id: 'd2', at: Date.now() - 60000, text: '好呀，我买票', self: true }
+    ]
+  };
   if (a === 'avatar-list') return { ok: true, list: [] };
   if (a === 'avatar-self') return { ok: true, av: { k: 'preset', i: 'moon', v: '' }, data: '' };
   if (a === 'configFull') return { ok: true, cfg: { peerNick: '阿寻', peerBio: '写代码，偶尔跑步', peerTags: '代码|跑步|夜猫子', peerNote: '去吃饭，半小时回来', peerLastRoom: 'QC2.main' } };
@@ -102,6 +112,11 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('btnNewGroup').click()`);
   await wait(350);
   await shot('groups-real-newgroup');
+
+  await js(`document.getElementById('newGroupMask').hidden = true`);
+  await js(`document.querySelector('#sideFriends [data-dm-fp]').click()`);
+  await wait(500);
+  await shot('groups-real-dm');
 
   win.destroy();
   app.exit(0);
