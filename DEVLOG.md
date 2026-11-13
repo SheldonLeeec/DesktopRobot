@@ -66,7 +66,7 @@ node tools/devlog.js check              # 对比 git 提交，找有没有改了
 - **影响面**：`npm test` 726 → **868 全过**；新增 `study-session.edge`(23)、`game-rules.edge`(30)、
   `spark-calc.edge`(18)、`bond-calc.edge`(13)、`ledger-proto.edge`(19)、`peer-services.edge`(39)；
   `peer-layout-scenarios-ui.cjs` 覆盖两条活动条/8 人/叠层/600×480/12 好友/深色；
-  `main.js` 6230/6250，`peer-panel.js` 0 行。
+  `main.js` 6232/6250；`peer-panel.js` 只改 2 行（拖拽最小尺寸），没有新增功能代码。
 - **详见**：`docs/peer-test-matrix-2026-11-14.md`（分层策略、边界清单、12 个缺陷、未测项）
 
 
