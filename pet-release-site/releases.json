@@ -3,17 +3,17 @@
     "tag_name": "pet-v0.29.1",
     "draft": false,
     "prerelease": false,
-    "body": "一个人也能发言；开关点完立刻生效",
+    "body": "开关即时生效并有动画；浅色下拉配色；大厅免打扰",
     "assets": [
       {
         "name": "desktop-pet-0.29.1.zip",
         "browser_download_url": "desktop-pet-0.29.1.zip",
-        "size": 729827
+        "size": 730322
       },
       {
         "name": "desktop-pet-0.29.1.json",
         "browser_download_url": "desktop-pet-0.29.1.json",
-        "size": 18530
+        "size": 18551
       },
       {
         "name": "desktop-pet-0.29.1.sig",

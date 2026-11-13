@@ -55,6 +55,24 @@ node tools/devlog.js check              # 对比 git 提交，找有没有改了
 
 ## 桌宠 0.29.1 · 2026-11-13 · 已发布
 
+### 2026-11-13 · WorkBuddy · 0.29.1 开关动画与浅色下拉
+
+- **改了什么**：抽屉开关改成整行可点、只切 `class`（不再 `renderGroupInfo(true)` 重画）；
+  `.sw` 换成 40×22 + 0.22s 缓动、主题色，加 `!important` 压过主题的按钮底色；
+  `.set select option` 背景/文字改用主题变量；竖栏按钮强制透明，只保留 hover/选中底色。
+- **为什么**：点完要退出重进才看到；动画被重画打断成两帧；浅色主题下选项深底黑字看不清。
+- **验证**：真机 CDP 点整行切换成功并持久化（muted true/false），过渡 0.22s；截图见 docs/panel-info-switch.png。
+- **详见**：`docs/panel-info-switch.png`
+
+### 2026-11-13 · WorkBuddy · 0.29.1 开关动画与浅色下拉
+
+- **改了什么**：抽屉开关改成整行可点、只切 `class`（不再 `renderGroupInfo(true)` 重画）；
+  `.sw` 换成 40×22 + 0.22s 缓动、主题色，加 `!important` 压过主题的按钮底色；
+  `.set select option` 背景/文字改用主题变量；竖栏按钮强制透明，只保留 hover/选中底色。
+- **为什么**：点完要退出重进才看到；动画被重画打断成两帧；浅色主题下选项深底黑字看不清。
+- **验证**：真机 CDP 点整行切换成功并持久化（muted true/false），过渡 0.22s；截图见 docs/panel-info-switch.png。
+- **详见**：`docs/panel-info-switch.png`
+
 ### 2026-11-13 · WorkBuddy · 0.29.1 一个人也能发言
 
 - **改了什么**：房间里没有其他人时不再禁用输入框/发送/照片/语音/表情（互动卡片仍然禁用）；

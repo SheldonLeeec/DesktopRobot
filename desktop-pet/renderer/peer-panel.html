@@ -320,7 +320,10 @@
   }
   .rail button {
     width: 40px; height: 36px; border: 0; border-radius: 10px;
-    background: transparent; color: var(--qc-sub, #8b95a7);
+    /* 主题会给所有 button 刷一层白底，竖栏会变成一排白块；
+       这里强制透明，只有 hover / 选中才有底色。 */
+    background: transparent !important;
+    color: var(--qc-sub, #8b95a7);
     display: grid; place-items: center; cursor: pointer; position: relative;
     -webkit-app-region: no-drag;
   }
@@ -961,7 +964,14 @@
     -webkit-user-select: text; user-select: text;
   }
   .set textarea { resize: vertical; min-height: 46px; line-height: 1.5; }
-  .set select option { background: #1b2233; }
+  .set select option {
+    background: var(--qc-bg-1, #1b2233);
+    color: var(--qc-text, #e8ecf4);
+  }
+  .set select option:checked {
+    background: var(--qc-accent, #3f6fe0);
+    color: #fff;
+  }
 
   /* ---- 背景缩略图：会话浮层用 ---- */
   .bgs { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -998,17 +1008,26 @@
   .swtxt { flex: 1; min-width: 0; }
   .swtxt b { display: block; font-size: 12.5px; font-weight: 500; color: #dfe5ef; }
   .swtxt span { display: block; font-size: 10.5px; color: #758092; margin-top: 1px; }
+  /* 开关：和设置页同一套手感。主题会给所有 button 统一刷底色，
+     这里必须 !important，否则选中态根本看不出来。 */
   .sw {
-    width: 38px; height: 21px; border-radius: 999px; border: 0; cursor: pointer;
-    background: rgba(255, 255, 255, .14); position: relative; flex: 0 0 38px;
-    transition: background .16s;
+    width: 40px; height: 22px; border-radius: 999px; cursor: pointer; padding: 0;
+    position: relative; flex: 0 0 40px;
+    background: color-mix(in srgb, var(--qc-text, #fff) 14%, transparent) !important;
+    border: 1px solid var(--qc-line, rgba(255,255,255,.10)) !important;
+    transition: background .22s cubic-bezier(.4,0,.2,1), border-color .22s;
   }
   .sw::after {
-    content: ""; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px;
-    border-radius: 50%; background: #fff; transition: transform .16s;
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: color-mix(in srgb, var(--qc-text, #fff) 55%, transparent);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .22);
+    transition: transform .22s cubic-bezier(.4,0,.2,1), background .22s;
   }
-  .sw.on { background: #3f6fe0; }
-  .sw.on::after { transform: translateX(17px); }
+  .sw.on {
+    background: color-mix(in srgb, var(--qc-accent, #5b8dff) 78%, transparent) !important;
+    border-color: transparent !important;
+  }
+  .sw.on::after { transform: translateX(18px); background: #fff; }
   .savebar {
     flex: 0 0 auto; padding: 10px 16px;
     border-top: 1px solid rgba(255, 255, 255, .07);

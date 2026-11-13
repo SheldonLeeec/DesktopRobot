@@ -2064,6 +2064,14 @@
   }
 
   let giSig = '';
+  /* 只改一个开关的样子，保留过渡动画 */
+  function paintSwitch(id, on) {
+    const b = $(id);
+    if (!b) return;
+    b.classList.toggle('on', on === true);
+    b.setAttribute('aria-checked', on === true ? 'true' : 'false');
+  }
+
   function renderGroupInfo(force) {
     const g = currentGroup();
     if (!g) return;
@@ -2077,7 +2085,7 @@
     const pending = (g.invited || []).filter((x) =>
       x.fp !== selfFp && !peers.some((p) => String(p.fp) === x.fp));
     const sig = JSON.stringify([
-      g.roomId, g.alias, g.name, g.muted, g.roomNick, g.lobby, roomPersist,
+      g.roomId, g.alias, g.name, g.roomNick, g.lobby,
       selfFp, selfNick, selfProfile.av && selfProfile.av.k, selfProfile.av && selfProfile.av.v,
       peers.map((p) => [p.fp, p.nick, p.lost, p.av && p.av.k, p.av && p.av.v]),
       pending.map((x) => x.fp)
@@ -2123,10 +2131,10 @@
       '<button class="btn ghost" id="giCopy" type="button" style="height:26px;font-size:11px">复制</button>' +
       '</div>' +
       /* 大厅也能免打扰：公共频道更需要，之前把它排除在外，点了也没反应 */
-      '<div class="info-row static"><span class="k">消息免打扰</span>' +
+      '<div class="info-row static" data-toggle="mute"><span class="k">消息免打扰</span>' +
       '<button class="sw' + (g.muted ? ' on' : '') + '" id="giMute" role="switch" aria-checked="' + (g.muted ? 'true' : 'false') + '"></button>' +
       '</div>' +
-      '<div class="info-row static"><span class="k">保存聊天记录</span>' +
+      '<div class="info-row static" data-toggle="persist"><span class="k">保存聊天记录</span>' +
       '<button class="sw' + (roomPersist ? ' on' : '') + '" id="giPersist" role="switch" aria-checked="' + (roomPersist ? 'true' : 'false') + '"></button>' +
       '</div>' +
       (isLobby ? '' :
@@ -2152,24 +2160,26 @@
       toast(r && r.ok ? '邀请码已复制' : '复制失败', r && r.ok ? 'ok' : 'bad');
       return;
     }
-    if (e.target.closest('#giMute')) {
+    /* 整行都能点，不用精确戳中那个小圆点。
+       只改这个按钮的 class，不重画抽屉 —— 重画会把 CSS 过渡打断，
+       看起来就是「啪一下跳过去」的两帧动画。 */
+    if (e.target.closest('[data-toggle="mute"]')) {
       const g = currentGroup();
       if (!g) return;
       const r = await cmd('groups-mute', { roomId: g.roomId, on: !g.muted });
       if (!r || !r.ok) { toast((r && r.reason) || '免打扰没保存成功', 'bad'); return; }
       g.muted = r.muted === true;
+      paintSwitch('giMute', g.muted);
       groupSig = '';
       renderSideGroups();
-      renderGroupInfo(true);
       return;
     }
-    if (e.target.closest('#giPersist')) {
+    if (e.target.closest('[data-toggle="persist"]')) {
       const r = await cmd('chat-log-pref', { roomId: (currentGroup() || {}).roomId || '', on: !roomPersist });
-      if (r && r.ok) {
-        roomPersist = r.on === true;
-        renderGroupInfo(true);
-        toast(roomPersist ? '已开启：这个群的聊天会保存在本机' : '已关闭保存，旧记录还在');
-      } else toast('保存设置失败', 'bad');
+      if (!r || !r.ok) { toast((r && r.reason) || '保存设置失败', 'bad'); return; }
+      roomPersist = r.on === true;
+      paintSwitch('giPersist', roomPersist);
+      toast(roomPersist ? '已开启：这个群的聊天会保存在本机' : '已关闭保存，旧记录还在');
       return;
     }
     if (e.target.closest('#giLook')) {
