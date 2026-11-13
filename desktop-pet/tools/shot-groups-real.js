@@ -169,6 +169,9 @@ app.whenReady().then(async () => {
   await js(`document.querySelector('#sideFriends [data-dm-fp]').click()`);
   await wait(500);
   await shot('groups-real-dm');
+  await js(`document.getElementById('dmPlus').click()`);
+  await wait(260);
+  await shot('groups-real-dm-more');
 
   win.destroy();
   app.exit(0);
