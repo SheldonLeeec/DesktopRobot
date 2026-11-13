@@ -41,6 +41,17 @@ node_modules/
 # 发布签名私钥：只在本地保留，绝不提交
 desktop-pet/tools/*.local.json
 
+# 本地试样式用的预览页（*.local.html），不进仓库也不进安装包
+*.local.html
+*.local.json
+*.local.js
+*.local.txt
+
+# 根目录设计预览图：本地看效果用，不是仓库资产
+/_newskin-*.png
+/_newbg-*.png
+/chat-*-preview*.png
+
 # 系统
 .DS_Store
 Thumbs.db
