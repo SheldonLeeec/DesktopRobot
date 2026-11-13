@@ -3,12 +3,12 @@
     "tag_name": "pet-v0.29.1",
     "draft": false,
     "prerelease": false,
-    "body": "修双击进群；大厅 16 人、开机必进、单击回厅",
+    "body": "修免打扰/保存记录开关点不动；大厅可免打扰",
     "assets": [
       {
         "name": "desktop-pet-0.29.1.zip",
         "browser_download_url": "desktop-pet-0.29.1.zip",
-        "size": 729397
+        "size": 729732
       },
       {
         "name": "desktop-pet-0.29.1.json",

@@ -167,8 +167,17 @@ app.whenReady().then(async () => {
       '应记下「已邀请」');
     assert.equal(await jsx(`document.getElementById('inviteFriendsMask').hidden`), true);
     await jsx(`document.getElementById('giMute').click()`);
-    await wait(200);
+    await wait(250);
     assert.ok(calls.some((c) => c.a === 'groups-mute' && c.q.roomId === ROOM), '免打扰应可切换');
+    /* 点完必须当场变，不能等退出重进 */
+    assert.equal(await jsx(`document.getElementById('giMute').classList.contains('on')`), true,
+      '开关要立刻变成开');
+    await jsx(`document.getElementById('giPersist').click()`);
+    await wait(250);
+    assert.ok(calls.some((c) => c.a === 'chat-log-pref' && c.q.roomId === ROOM && c.q.on === true),
+      '保存记录应可切换');
+    assert.equal(await jsx(`document.getElementById('giPersist').classList.contains('on')`), true,
+      '保存记录开关要立刻变成开');
 
     /* 7. 我的名片：相机角标 + 12 个预设 + 标签 */
     await jsx(`document.getElementById('giBack').click()`);

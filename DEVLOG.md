@@ -55,6 +55,13 @@ node tools/devlog.js check              # 对比 git 提交，找有没有改了
 
 ## 桌宠 0.29.1 · 2026-11-13 · 已发布
 
+### 2026-11-13 · WorkBuddy · 0.29.1 修抽屉开关点不动
+
+- **改了什么**：`renderGroupInfo` 的重绘保护只对 INPUT/TEXTAREA 生效；免打扰/保存记录点完 `renderGroupInfo(true)`；
+  大厅允许 `setMuted` 并把状态存进群列表文件的 `lobby.muted`。
+- **为什么**：点开关后按钮获得焦点，被误判为「正在输入」而跳过重画，必须退出重进才看到变化。
+- **验证**：`peer-groups-ui` 增加「点完当场变 on」断言；大厅免打扰跨重启测试。
+
 ### 2026-11-13 · WorkBuddy · 0.29.1 修双击进群
 
 - **改了什么**：群行单击改为延时 230ms 执行浏览；双击取消定时器并 `groups-join`；大厅保持单击立即进入；

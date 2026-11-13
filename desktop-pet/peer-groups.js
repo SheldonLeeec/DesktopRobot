@@ -69,6 +69,8 @@ class PeerGroups {
     this.lobbyCount = 0;
     this.lobbyAt = 0;
     this.lobbyUnread = 0;
+    /* 大厅的免打扰要跨重启：它不是真实行，状态单独存在文件的 lobby 字段里。 */
+    this.lobbyMuted = false;
     this.timer = 0;
     this.load();
   }
@@ -90,7 +92,7 @@ class PeerGroups {
       lastCount: this.lobbyCount || 0,
       lastCountAt: this.lobbyAt || 0,
       maxPeople: Math.max(0, Number(this.lobby.maxPeople) || 0),
-      muted: false,
+      muted: this.lobbyMuted === true,
       roomNick: '',
       unread: this.lobbyUnread || 0,
       invited: []
@@ -107,6 +109,7 @@ class PeerGroups {
         if (!this.canEncrypt) return;
         body = JSON.parse(this.safe.decryptString(Buffer.from(String(raw.data || ''), 'base64')));
       }
+      this.lobbyMuted = !!(body && body.lobby && body.lobby.muted === true);
       const list = body && Array.isArray(body.groups) ? body.groups : [];
       for (const item of list.slice(0, MAX_GROUPS)) {
         const row = cleanRow(item);
@@ -133,7 +136,11 @@ class PeerGroups {
     try {
       /* 只落真实群：大厅是虚拟行，写进去下次启动会变成一条看不见的脏数据，
          还会占掉 20 个名额里的一个。 */
-      const body = JSON.stringify({ v: 1, groups: this.list().filter((r) => !r.lobby) });
+      const body = JSON.stringify({
+        v: 1,
+        groups: this.list().filter((r) => !r.lobby),
+        lobby: { muted: this.lobbyMuted === true }
+      });
       const payload = JSON.stringify({
         v: 1, enc: 1,
         data: this.safe.encryptString(body).toString('base64')
@@ -251,7 +258,12 @@ class PeerGroups {
   }
 
   setMuted(roomId, on) {
-    if (this.isLobby(roomId)) return { ok: false, reason: 'lobby-fixed' };
+    /* 大厅可以免打扰：它是公共频道，最需要这个开关。状态单独存，不写进群列表行。 */
+    if (this.isLobby(roomId)) {
+      this.lobbyMuted = on === true;
+      this.save(true);
+      return { ok: true, muted: this.lobbyMuted };
+    }
     const r = this.rows.get(String(roomId || ''));
     if (!r) return { ok: false, reason: 'not-found' };
     r.muted = !!on;

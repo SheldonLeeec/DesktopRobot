@@ -2082,8 +2082,13 @@
       pending.map((x) => x.fp)
     ]);
     if (!force && sig === giSig) return;
-    /* 正在输入群名/昵称时不要重画，否则光标和未提交的内容会被吞掉 */
-    if (!force && document.activeElement && $('giBody').contains(document.activeElement)) return;
+    /* 只在真的在输入框里打字时才跳过重画。
+       以前把「按钮有焦点」也算进来：点完开关，按钮拿到焦点 → 这次重画被跳过，
+       开关看起来没反应，退出重进才看到变化。 */
+    const ae = document.activeElement;
+    const typing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') &&
+      $('giBody').contains(ae));
+    if (!force && typing) return;
     giSig = sig;
     $('giBody').dataset.room = String(g.roomId || '');
     const members = '<div class="g-members">' +
@@ -2116,10 +2121,10 @@
       '<span class="v" style="font-family:ui-monospace,Consolas,monospace">' + esc(g.invite || '未保存') + '</span>' +
       '<button class="btn ghost" id="giCopy" type="button" style="height:26px;font-size:11px">复制</button>' +
       '</div>' +
-      (isLobby ? '' :
-        '<div class="info-row static"><span class="k">消息免打扰</span>' +
-        '<button class="sw' + (g.muted ? ' on' : '') + '" id="giMute" role="switch" aria-checked="' + (g.muted ? 'true' : 'false') + '"></button>' +
-        '</div>') +
+      /* 大厅也能免打扰：公共频道更需要，之前把它排除在外，点了也没反应 */
+      '<div class="info-row static"><span class="k">消息免打扰</span>' +
+      '<button class="sw' + (g.muted ? ' on' : '') + '" id="giMute" role="switch" aria-checked="' + (g.muted ? 'true' : 'false') + '"></button>' +
+      '</div>' +
       '<div class="info-row static"><span class="k">保存聊天记录</span>' +
       '<button class="sw' + (roomPersist ? ' on' : '') + '" id="giPersist" role="switch" aria-checked="' + (roomPersist ? 'true' : 'false') + '"></button>' +
       '</div>' +
@@ -2150,14 +2155,18 @@
       const g = currentGroup();
       if (!g) return;
       const r = await cmd('groups-mute', { roomId: g.roomId, on: !g.muted });
-      if (r && r.ok) { g.muted = r.muted; groupSig = ''; renderSideGroups(); renderGroupInfo(); }
+      if (!r || !r.ok) { toast((r && r.reason) || '免打扰没保存成功', 'bad'); return; }
+      g.muted = r.muted === true;
+      groupSig = '';
+      renderSideGroups();
+      renderGroupInfo(true);
       return;
     }
     if (e.target.closest('#giPersist')) {
       const r = await cmd('chat-log-pref', { roomId: (currentGroup() || {}).roomId || '', on: !roomPersist });
       if (r && r.ok) {
         roomPersist = r.on === true;
-        renderGroupInfo();
+        renderGroupInfo(true);
         toast(roomPersist ? '已开启：这个群的聊天会保存在本机' : '已关闭保存，旧记录还在');
       } else toast('保存设置失败', 'bad');
       return;

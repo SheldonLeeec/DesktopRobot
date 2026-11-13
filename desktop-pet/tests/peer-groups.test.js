@@ -131,7 +131,18 @@ test('大厅固定在最前，不写盘、不可删改', () => {
   assert.equal(reload.list().filter((x) => x.lobby).length, 1);
   assert.equal(g.remove(LOBBY.roomId).ok, false);
   assert.equal(g.rename(LOBBY.roomId, '改名').ok, false);
-  assert.equal(g.setMuted(LOBBY.roomId, true).ok, false);
+  /* 免打扰例外：大厅是公共频道，恰恰最需要这个开关 */
+  assert.equal(g.setMuted(LOBBY.roomId, true).ok, true);
+  assert.equal(g.get(LOBBY.roomId).muted, true);
+});
+
+test('大厅免打扰跨重启保留', () => {
+  const { LOBBY } = require('../peer-lobby');
+  const file = path.join(tmp(), 'g.json');
+  const g = new PeerGroups({ file, safe: SAFE, lobby: LOBBY });
+  g.setMuted(LOBBY.roomId, true);
+  const again = new PeerGroups({ file, safe: SAFE, lobby: LOBBY });
+  assert.equal(again.get(LOBBY.roomId).muted, true);
 });
 
 test('大厅人数和未读只活在内存', () => {
