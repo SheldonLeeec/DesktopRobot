@@ -183,3 +183,14 @@ test('好友拉群默认直接进入；关掉开关后只留卡片', t => {
   assert.equal(joined.length, 1, '关掉开关后不应自动进入');
   assert.ok(h.b.status().groupInvites.some((q) => q.name === '不自动'));
 });
+
+test('自动进群时把群名一起带过去', t => {
+  const { LOBBY } = require('../peer-lobby');
+  const h = setup(t);
+  const seen = [];
+  h.b.join = (invite, opts) => { seen.push({ invite, opts }); return { ok: true }; };
+  h.b.currentRoom = () => 'other-room';
+  h.a.inviteToGroup(h.ids[1].fp, { invite: LOBBY.invite, roomId: LOBBY.roomId, name: '周末爬山' });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].opts && seen[0].opts.name, '周末爬山');
+});

@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const SELF = 'S'.repeat(22);
 const PEER = 'P'.repeat(22);
 const FRIEND = 'F'.repeat(22);
+const FRIEND2 = 'G'.repeat(22);
 const ROOM = 'room-main01';
 const ROOM2 = 'room-side02';
 const calls = [];
@@ -21,7 +22,7 @@ const state = {
 
 const groups = [
   { roomId: 'lobby-room01', invite: 'QC2.lobby', name: '大厅', alias: '大厅', lobby: true, addedAt: 0, lastAt: 0, lastCount: 3, lastCountAt: Date.now(), muted: false, roomNick: '', unread: 0 },
-  { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0 },
+  { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0, invited: [{ fp: FRIEND, at: Date.now() }] },
   { roomId: ROOM2, invite: 'QC2.side', name: '群聊 side', alias: '夜猫子', addedAt: 2, lastAt: 2, lastCount: 4, lastCountAt: Date.now() - 7200000, muted: true, roomNick: '', unread: 3 },
   { roomId: 'room-third3', invite: 'QC2.third', name: '群聊 thir', alias: '', addedAt: 3, lastAt: 1, lastCount: 0, lastCountAt: 0, muted: false, roomNick: '', unread: 0 }
 ];
@@ -57,7 +58,10 @@ ipcMain.handle('peer:command', (_e, a, q) => {
     return {
       ok: true, requests: [], note: '', recos: [],
       groupInvites: [{ id: 'gi1', from: FRIEND, fromNick: '小满', name: '周末爬山', invite: 'QC2.' + 'K'.repeat(22) + '.' + 'S'.repeat(22) + '.' + 'F'.repeat(22), at: Date.now() }],
-      friends: [{ fp: FRIEND, nick: '小星', display: '小满', alias: '小满', state: 'accepted', online: true, bio: '跑完再写', tags: ['跑步', '代码'], av: { k: 'preset', i: 'cat', v: '' }, pinAt: 1, lastSeenAt: Date.now(), lastSeenText: '刚刚' }]
+      friends: [
+        { fp: FRIEND, nick: '小星', display: '小满', alias: '小满', state: 'accepted', online: true, bio: '跑完再写', tags: ['跑步', '代码'], av: { k: 'preset', i: 'cat', v: '' }, pinAt: 1, lastSeenAt: Date.now(), lastSeenText: '刚刚' },
+        { fp: FRIEND2, nick: '阿岩', display: '阿岩', alias: '', state: 'accepted', online: false, bio: '', tags: [], av: null, pinAt: 0, lastSeenAt: Date.now() - 3600000, lastSeenText: '1 小时前' }
+      ]
     };
   }
   if (a === 'dm-status') return { ok: true, unread: 0, byFp: {} };
@@ -130,6 +134,8 @@ app.whenReady().then(async () => {
       '切回已加入的群，成员列表要恢复');
 
     /* 6. 聊天信息抽屉 */
+    assert.equal(await jsx(`document.getElementById('groupCount').textContent`), '3',
+      '群聊数量只算真实群，不含大厅');
     await jsx(`document.getElementById('chatMore').click()`);
     await wait(250);
     assert.equal(await jsx(`document.getElementById('groupInfo').hidden`), false);
@@ -137,6 +143,27 @@ app.whenReady().then(async () => {
     for (const k of ['消息免打扰', '保存聊天记录', '我在本群的昵称', '群邀请码', '退出群聊']) {
       assert.ok(info.includes(k), '聊天信息应包含 ' + k);
     }
+    assert.ok(info.includes('待加入'), '发过邀请的好友应显示「待加入」');
+    assert.ok(info.includes('小满'), '待加入的应是那位好友');
+
+    /* 6.1 ＋ 直接邀请好友，不再只给邀请码 */
+    await jsx(`document.querySelector('#groupInfo [data-invite]').click()`);
+    await wait(250);
+    assert.equal(await jsx(`document.getElementById('inviteFriendsMask').hidden`), false,
+      '＋ 应打开邀请好友选择器');
+    assert.equal(await jsx(`document.getElementById('modal').hidden`), true, '不应再弹「复制邀请码」');
+    assert.equal(await jsx(`document.querySelectorAll('#ifFriends input').length`), 2, '应列出可邀请的好友');
+    /* 已经邀请过的不能再勾，避免重复发 */
+    assert.equal(await jsx(`document.querySelector('#ifFriends input[data-if-fp="${FRIEND}"]').disabled`), true,
+      '已邀请的人应禁用');
+    await jsx(`document.querySelector('#ifFriends input[data-if-fp="${FRIEND2}"]').click()`);
+    await jsx(`document.getElementById('ifSend').click()`);
+    await wait(400);
+    assert.ok(calls.some((c) => c.a === 'friends-invite-group' && c.q.fp === FRIEND2),
+      '应给勾选的好友发邀请');
+    assert.ok(calls.some((c) => c.a === 'groups-invite-mark' && c.q.roomId === ROOM),
+      '应记下「已邀请」');
+    assert.equal(await jsx(`document.getElementById('inviteFriendsMask').hidden`), true);
     await jsx(`document.getElementById('giMute').click()`);
     await wait(200);
     assert.ok(calls.some((c) => c.a === 'groups-mute' && c.q.roomId === ROOM), '免打扰应可切换');
@@ -184,14 +211,14 @@ app.whenReady().then(async () => {
     await jsx(`document.getElementById('btnNewGroup').click()`);
     await wait(250);
     assert.equal(await jsx(`document.getElementById('newGroupMask').hidden`), false, '＋ 应打开建群向导');
-    assert.equal(await jsx(`document.querySelectorAll('#ngFriends .ng-row').length`), 1, '应列出好友');
+    assert.equal(await jsx(`document.querySelectorAll('#ngFriends .ng-row').length`), 2, '应列出好友');
     await jsx(`document.querySelector('#ngFriends input').click()`);
     await jsx(`document.getElementById('ngName').value = '周末爬山'`);
     await jsx(`document.getElementById('ngCreate').click()`);
     await wait(900);
     assert.ok(calls.some((c) => c.a === 'createRoom'), '应创建房间');
     assert.ok(calls.some((c) => c.a === 'groups-rename' && c.q.alias === '周末爬山'), '应写入群名');
-    assert.ok(calls.some((c) => c.a === 'friends-invite-group' && c.q.fp === FRIEND),
+    assert.ok(calls.some((c) => c.a === 'friends-invite-group' && c.q.fp === FRIEND2),
       '应给勾选的好友发邀请');
     assert.equal(await jsx(`document.getElementById('newGroupMask').hidden`), true);
 

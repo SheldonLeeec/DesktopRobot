@@ -44,7 +44,15 @@ function cleanRow(r) {
     lastCountAt: Math.max(0, Number(r.lastCountAt) || 0),
     muted: r.muted === true,
     roomNick: cleanText(r.roomNick, MAX_NICK),
-    unread: Math.max(0, Math.min(999, Math.round(Number(r.unread) || 0)))
+    unread: Math.max(0, Math.min(999, Math.round(Number(r.unread) || 0))),
+    /* 发过邀请、还没连上的好友。只用于「聊天信息」里显示「待加入」，
+       不是成员表：对方没连上就是没连上，不能假装已经进群。 */
+    invited: Array.isArray(r.invited)
+      ? r.invited
+        .filter((x) => x && /^[\w-]{22}$/.test(String(x.fp || '')))
+        .slice(0, 20)
+        .map((x) => ({ fp: String(x.fp), at: Math.max(0, Number(x.at) || 0) }))
+      : []
   };
 }
 
@@ -83,7 +91,8 @@ class PeerGroups {
       lastCountAt: this.lobbyAt || 0,
       muted: false,
       roomNick: '',
-      unread: this.lobbyUnread || 0
+      unread: this.lobbyUnread || 0,
+      invited: []
     };
   }
 
@@ -121,7 +130,9 @@ class PeerGroups {
   flush() {
     if (!this.file || !this.canEncrypt) return;
     try {
-      const body = JSON.stringify({ v: 1, groups: this.list() });
+      /* 只落真实群：大厅是虚拟行，写进去下次启动会变成一条看不见的脏数据，
+         还会占掉 20 个名额里的一个。 */
+      const body = JSON.stringify({ v: 1, groups: this.list().filter((r) => !r.lobby) });
       const payload = JSON.stringify({
         v: 1, enc: 1,
         data: this.safe.encryptString(body).toString('base64')
@@ -178,7 +189,8 @@ class PeerGroups {
         lastCountAt: 0,
         muted: false,
         roomNick: '',
-        unread: 0
+        unread: 0,
+        invited: []
       };
       this.rows.set(roomId, row);
     } else {
@@ -188,6 +200,35 @@ class PeerGroups {
     }
     this.save(true);
     return { ok: true, row: Object.assign({}, row) };
+  }
+
+  /* 发过邀请就记下来：抽屉里先显示「待加入」，等对方真的连上再变成成员。
+     7 天后自动过期，避免半年前的邀请一直挂着。 */
+  markInvited(roomId, fps) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    const now = Date.now();
+    const list = (r.invited || []).filter((x) => now - (x.at || 0) < 7 * 86400000);
+    for (const fp of (Array.isArray(fps) ? fps : [fps])) {
+      const id = String(fp || '');
+      if (!/^[\w-]{22}$/.test(id)) continue;
+      if (list.some((x) => x.fp === id)) continue;
+      list.push({ fp: id, at: now });
+    }
+    r.invited = list.slice(-20);
+    this.save();
+    return { ok: true, invited: r.invited.length };
+  }
+
+  /* 对方真的进群了：把「待加入」标记去掉。 */
+  clearInvited(roomId, fps) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    const gone = new Set((Array.isArray(fps) ? fps : [fps]).map((x) => String(x || '')));
+    const before = (r.invited || []).length;
+    r.invited = (r.invited || []).filter((x) => !gone.has(x.fp));
+    if (r.invited.length !== before) this.save();
+    return { ok: true };
   }
 
   rename(roomId, alias) {

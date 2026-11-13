@@ -143,3 +143,32 @@ test('大厅人数和未读只活在内存', () => {
   g.markRead(LOBBY.roomId);
   assert.equal(g.list()[0].unread, 0);
 });
+
+test('已邀请的好友：落盘保留，重复标记不叠加', () => {
+  const file = path.join(tmp(), 'g.json');
+  const g = new PeerGroups({ file, safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  const fp = 'F'.repeat(22);
+  assert.equal(g.markInvited('room-abc123', [fp, fp]).ok, true);
+  assert.equal(g.get('room-abc123').invited.length, 1);
+  g.flushNow();
+  /* 重启后还在：否则「待加入」一关面板就消失 */
+  const again = new PeerGroups({ file, safe: SAFE });
+  again.load();
+  assert.equal(again.get('room-abc123').invited[0].fp, fp);
+  /* 对方真进群后清掉 */
+  again.clearInvited('room-abc123', [fp]);
+  assert.equal(again.get('room-abc123').invited.length, 0);
+});
+
+test('大厅不落盘，也不占群名额', () => {
+  const { LOBBY } = require('../peer-lobby');
+  const file = path.join(tmp(), 'g.json');
+  const g = new PeerGroups({ file, safe: SAFE, lobby: LOBBY });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  g.flushNow();
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const body = JSON.parse(SAFE.decryptString(Buffer.from(raw.data, 'base64')));
+  assert.equal(body.groups.some((r) => r.roomId === LOBBY.roomId), false, '大厅不该写进文件');
+  assert.equal(body.groups.length, 1);
+});

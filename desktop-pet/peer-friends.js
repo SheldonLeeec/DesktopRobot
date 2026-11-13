@@ -232,7 +232,9 @@ class Friends {
           if((!cur||cur!==rid)&&now-last>60000){
             this.autoJoinAt.set(invite,now);
             try{
-              const result=this.join(invite);
+              /* 带上群名：对方进群后列表里直接是「周末爬山」，
+                 而不是「群聊 a1b2」。 */
+              const result=this.join(invite,{name:name});
               this.note=result&&result.ok
                 ?('已进入「'+name+'」，不想待可以直接退出')
                 :('收到「'+name+'」邀请，但自动进入失败');

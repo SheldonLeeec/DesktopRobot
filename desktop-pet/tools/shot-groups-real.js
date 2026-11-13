@@ -15,7 +15,7 @@ const ROOM2 = 'room-side02';
 const state = { joined: true, roomId: ROOM };
 const groups = [
   { roomId: 'lobby-room01', invite: 'QC2.lobby', name: '大厅', alias: '大厅', lobby: true, addedAt: 0, lastAt: 0, lastCount: 5, lastCountAt: Date.now(), muted: false, roomNick: '', unread: 0 },
-  { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0 },
+  { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0, invited: [{ fp: FRIEND, at: Date.now() }] },
   { roomId: ROOM2, invite: 'QC2.side', name: '群聊 side', alias: '夜猫子', addedAt: 2, lastAt: 2, lastCount: 4, lastCountAt: Date.now() - 7200000, muted: true, roomNick: '', unread: 3 },
   { roomId: 'room-third3', invite: 'QC2.third', name: '群聊 thir', alias: '', addedAt: 3, lastAt: 1, lastCount: 0, lastCountAt: 0, muted: false, roomNick: '', unread: 0 }
 ];
@@ -96,6 +96,12 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('chatMore').click()`);
   await wait(400);
   await shot('groups-real-info');
+
+  await js(`document.querySelector('#groupInfo [data-invite]').click()`);
+  await wait(450);
+  await shot('groups-real-invite');
+  await js(`document.getElementById('ifClose').click()`);
+  await wait(250);
 
   await js(`document.getElementById('giBack').click()`);
   await wait(350);

@@ -1249,10 +1249,13 @@
 
   function avatarInner(p, first) {
     const fp = String((p && p.fp) || '');
+    /* 预设优先于本地缓存照片：从照片切回预设时，avatarMap 里可能还留着
+       旧照片的 dataURL，先看图就会一直显示旧头像。 */
+    const preset = p && p.av && p.av.k === 'preset' ? AVATAR_ICONS[p.av.i] : '';
+    if (preset) return '<i>' + preset + '</i>';
     const img = avatarMap.get(fp);
     if (img) return '<img src="' + img + '" alt="">';
-    const preset = p && p.av && p.av.k === 'preset' ? AVATAR_ICONS[p.av.i] : '';
-    return '<i>' + (preset || esc(first)) + '</i>';
+    return '<i>' + esc(first) + '</i>';
   }
 
   /* 昵称首字 + 稳定色相：同一个人每次重绘颜色不变。
@@ -1283,7 +1286,8 @@
   function renderSideGroups() {
     const el = $('sideGroups');
     if (!el) return;
-    $('groupCount').textContent = String(groupRows.length);
+    /* 大厅是公共入口，不算「我的群聊」。否则一个群都没建也显示 1。 */
+    $('groupCount').textContent = String(groupRows.filter((g) => !g.lobby).length);
     const sig = JSON.stringify([
       groupRows.map((g) => [g.roomId, g.alias, g.name, g.lastCount, g.muted, g.unread, g.lastAt]),
       groupActive, groupBrowsing
@@ -1504,6 +1508,9 @@
     const chatOpen = !$('tab-chat').hidden && $('tab-dm').hidden && !browsing;
     $('chatMore').hidden = !chatOpen;
     renderChatHead();
+    /* 抽屉开着时也要跟着房间状态刷新：好友刚被拉进来、或者有人退出，
+       不重画的话会一直停在打开那一刻的成员表。 */
+    if (!$('groupInfo').hidden) renderGroupInfo();
     touchGroup();
     loadGroups().catch(() => {});
     if (browsing) loadBrowse(groupBrowsing);
@@ -1581,6 +1588,8 @@
     const selfOwner = !!(st && st.ownerFp && selfFp && st.ownerFp === selfFp);
     /* 活动/留言变化也要重画：成员行第二行就是「他现在在干嘛」 */
     const key = JSON.stringify([nick, selfFp, selfOwner,
+      selfProfile.av && selfProfile.av.k, selfProfile.av && selfProfile.av.v,
+      selfProfile.data ? 1 : 0,
       peers.map((p) => [p.fp, p.nick, p.lost, p.state, p.act, p.actn, p.note, p.owner,
         p.av && p.av.k, p.av && p.av.v, avatarMap.has(p.fp) ? 1 : 0])]);
     if (key === lastMembersKey) { paintSelection(); return; }
@@ -1589,7 +1598,7 @@
     if (selectedFp && !peers.some((p) => p.fp === selectedFp)) selectedFp = '';
 
     let html = '<div class="mrow" data-me="1" title="这是你">' +
-      avatarHtml({ fp: selfFp || 'self', nick: nick }, 'on') +
+      avatarHtml({ fp: selfFp || 'self', nick: nick, av: selfProfile.av }, 'on') +
       '<div class="mbody"><div class="mname"><span class="mnick me">' + esc(nick) + '</span>' +
       '<span class="mrole me">你</span>' +
       (selfOwner ? '<span class="mrole">房主</span>' : '') +
@@ -2041,17 +2050,33 @@
       toast('先双击一个群加入，才能看聊天信息', 'bad');
       return;
     }
-    renderGroupInfo();
+    giSig = '';
+    renderGroupInfo(true);
     $('groupInfo').hidden = false;
     requestAnimationFrame(() => $('groupInfo').classList.add('on'));
   }
 
+  /* 关抽屉前把没提交的群名补存一次：用户习惯是改完直接点右上角 ×，
+     不一定会先点空白处触发 change。 */
+  async function flushGroupName() {
+    const inp = $('giName');
+    if (!inp) return;
+    const g = currentGroup();
+    if (!g || g.lobby) return;
+    const v = String(inp.value || '').trim();
+    if (v === String(g.alias || '')) return;
+    const r = await cmd('groups-rename', { roomId: g.roomId, alias: v });
+    if (r && r.ok) { await loadGroups(); groupSig = ''; renderSideGroups(); }
+  }
+
   function closeGroupInfo() {
+    flushGroupName().catch(() => {});
     $('groupInfo').classList.remove('on');
     setTimeout(() => { if (!$('groupInfo').classList.contains('on')) $('groupInfo').hidden = true; }, 190);
   }
 
-  function renderGroupInfo() {
+  let giSig = '';
+  function renderGroupInfo(force) {
     const g = currentGroup();
     if (!g) return;
     const peers = (lastStatus && lastStatus.peers) || [];
@@ -2059,19 +2084,41 @@
     const selfNick = g.roomNick || (cfg && cfg.peerNick) || '我';
     const name = groupName(g);
     const isLobby = !!g.lobby;
+    /* 发过邀请、还没连上的好友。等对方真的进房后 peers 里就有了，
+       这里自动让位，不会出现同一个人两行。 */
+    const pending = (g.invited || []).filter((x) =>
+      x.fp !== selfFp && !peers.some((p) => String(p.fp) === x.fp));
+    const sig = JSON.stringify([
+      g.roomId, g.alias, g.name, g.muted, g.roomNick, g.lobby, roomPersist,
+      selfFp, selfNick, selfProfile.av && selfProfile.av.k, selfProfile.av && selfProfile.av.v,
+      peers.map((p) => [p.fp, p.nick, p.lost, p.av && p.av.k, p.av && p.av.v]),
+      pending.map((x) => x.fp)
+    ]);
+    if (!force && sig === giSig) return;
+    /* 正在输入群名/昵称时不要重画，否则光标和未提交的内容会被吞掉 */
+    if (!force && document.activeElement && $('giBody').contains(document.activeElement)) return;
+    giSig = sig;
     const members = '<div class="g-members">' +
       '<div class="gm" data-card-fp="' + esc(selfFp) + '" title="这是你">' +
       avatarHtml({ fp: selfFp || 'self', nick: selfNick, av: selfProfile.av }, 'on') +
       '<span>' + esc(selfNick) + '</span></div>' +
       peers.map((p) => '<div class="gm" data-card-fp="' + esc(p.fp) + '" title="' + esc(p.nick || '') + '">' +
         avatarHtml(p, p.lost ? 'lost' : 'on') + '<span>' + esc(p.nick || '') + '</span></div>').join('') +
-      '<div class="gm add" data-invite="1" title="邀请朋友">＋</div>' +
+      pending.map((x) => {
+        const f = friendRows.find((q) => q.fp === x.fp) || {};
+        const nick = f.display || f.nick || '好友';
+        return '<div class="gm pending" title="已发出邀请，等对方加入">' +
+          avatarHtml({ fp: x.fp, nick: nick, av: f.av }, 'away') +
+          '<span>' + esc(nick) + '</span><i class="gm-tag">待加入</i></div>';
+      }).join('') +
+      '<div class="gm add" data-invite="1" title="邀请好友进群">＋</div>' +
       '</div>';
 
     $('giBody').innerHTML =
       '<div class="g-hero"><div class="g-big">' + esc(isLobby ? '厅' : (firstGrapheme(name) || '群')) + '</div>' +
       '<div><b>' + esc(name) + '</b><small>' + (peers.length + 1) + ' 位成员 · ' +
-      (isLobby ? '公共频道，所有人可进' : '你已加入') + '</small></div></div>' +
+      (isLobby ? '公共频道，所有人可进' : '你已加入') +
+      (pending.length ? ' · ' + pending.length + ' 人待加入' : '') + '</small></div></div>' +
       members +
       (isLobby ? '' :
         '<div class="info-row static"><span class="k">群聊名称</span>' +
@@ -2101,7 +2148,7 @@
 
   $('giBack').addEventListener('click', closeGroupInfo);
   $('giBody').addEventListener('click', async (e) => {
-    if (e.target.closest('[data-invite]')) { closeGroupInfo(); openInvite(); return; }
+    if (e.target.closest('[data-invite]')) { closeGroupInfo(); openInviteFriends(); return; }
     const gm = e.target.closest('[data-card-fp]');
     if (gm) { openCard(gm.dataset.cardFp); return; }
     if (e.target.closest('#giCopy')) {
@@ -2165,21 +2212,33 @@
       poll();
     }
   });
+  /* 回车即保存：输入框没有保存按钮，不给个快捷键会以为改完就生效了 */
+  $('giBody').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.target.id === 'giName' || e.target.id === 'giNick')) {
+      e.preventDefault();
+      e.target.blur();
+    }
+  });
   $('giBody').addEventListener('change', async (e) => {
     const t = e.target;
     if (t.id === 'giName') {
       const v = String(t.value || '').trim();
-      const r = await cmd('groups-rename', { roomId: (currentGroup() || {}).roomId || '', alias: v });
-      if (r && r.ok) { toast('群名已改', 'ok'); await loadGroups(); renderGroupInfo(); }
+      const g = currentGroup() || {};
+      const r = await cmd('groups-rename', { roomId: g.roomId || '', alias: v });
+      if (!r || !r.ok) { toast((r && r.reason) || '群名没保存成功', 'bad'); return; }
+      toast('群名已改', 'ok');
+      await loadGroups();
+      giSig = '';
+      renderGroupInfo(true);
       return;
     }
     if (t.id === 'giNick') {
       const v = String(t.value || '').trim();
-      const r = await cmd('groups-nick', { roomId: (currentGroup() || {}).roomId || '', nick: v });
-      if (r && r.ok) {
-        toast(v ? '本群昵称已改，重进这个群后生效' : '已改回用全局昵称，重进这个群后生效', 'ok');
-        await loadGroups();
-      }
+      const g = currentGroup() || {};
+      const r = await cmd('groups-nick', { roomId: g.roomId || '', nick: v });
+      if (!r || !r.ok) { toast((r && r.reason) || '昵称没保存成功', 'bad'); return; }
+      toast(v ? '本群昵称已改，重进这个群后生效' : '已改回用全局昵称，重进这个群后生效', 'ok');
+      await loadGroups();
       return;
     }
   });
@@ -2265,6 +2324,7 @@
         });
         if (ir && ir.ok) sent++;
       }
+      if (sent) await cmd('groups-invite-mark', { roomId: r.roomId, fps: picked });
       closeNewGroup();
       await loadGroups();
       toast('已创建「' + def + '」，邀请已发给 ' + sent + ' 位好友', 'ok');
@@ -2281,6 +2341,72 @@
     $('ngCount').textContent = String(document.querySelectorAll('#ngFriends input:checked').length);
   });
   $('newGroupMask').addEventListener('click', (e) => { if (e.target === $('newGroupMask')) closeNewGroup(); });
+
+  /* 聊天信息里的 ＋：从好友里挑人。和建群向导共用 .ng-row 样式，
+     但这里不建群，只发邀请。 */
+  function openInviteFriends() {
+    const g = currentGroup();
+    if (!g) { toast('先进入一个群，再邀请好友', 'bad'); return; }
+    const inRoom = new Set((((lastStatus && lastStatus.peers) || [])).map((p) => String(p.fp)));
+    const invited = new Set(((g.invited || [])).map((x) => String(x.fp)));
+    const rows = friendRows.filter((f) => f.state === 'accepted' && !inRoom.has(String(f.fp)));
+    if (!rows.length) { toast('好友都已经在这个群里了', 'bad'); return; }
+    $('ifFriends').innerHTML = rows.map((f) => {
+      const nick = f.display || f.nick || '好友';
+      const sub = invited.has(String(f.fp))
+        ? '已邀请，等待加入'
+        : (f.online ? '在线' : ('离线' + (f.lastSeenText ? ' · ' + f.lastSeenText + '在线' : '')));
+      return '<label class="ng-row">' +
+        '<input type="checkbox" data-if-fp="' + esc(f.fp) + '"' + (invited.has(String(f.fp)) ? ' disabled' : '') + '>' +
+        avatarHtml({ fp: f.fp, nick: nick, av: f.av }, f.online ? 'on' : '') +
+        '<span class="ng-body"><span class="ng-name">' + esc(nick) + '</span>' +
+        '<span class="ng-sub">' + esc(sub) + '</span></span></label>';
+    }).join('');
+    $('ifCount').textContent = '0';
+    $('ifSub').textContent = '邀请会直接发到他们的好友通道，对方会自动进群';
+    $('inviteFriendsMask').hidden = false;
+  }
+
+  function closeInviteFriends() {
+    $('inviteFriendsMask').hidden = true;
+    $('ifFriends').innerHTML = '';
+  }
+
+  async function sendInviteFriends() {
+    const g = currentGroup();
+    if (!g) return;
+    const picked = Array.from(document.querySelectorAll('#ifFriends input:checked'))
+      .map((x) => x.dataset.ifFp);
+    if (!picked.length) { toast('至少勾一位好友', 'bad'); return; }
+    $('ifSend').disabled = true;
+    try {
+      let sent = 0;
+      for (const fp of picked) {
+        const r = await cmd('friends-invite-group', {
+          fp: fp, invite: g.invite || (cfg && cfg.peerLastRoom) || '',
+          roomId: g.roomId, name: groupName(g)
+        });
+        if (r && r.ok) sent++;
+      }
+      if (sent) await cmd('groups-invite-mark', { roomId: g.roomId, fps: picked });
+      closeInviteFriends();
+      await loadGroups();
+      giSig = '';
+      if (!$('groupInfo').hidden) renderGroupInfo(true);
+      toast(sent ? ('邀请已发给 ' + sent + ' 位好友，等他们进来') : '邀请没发出去，检查一下好友连接', sent ? 'ok' : 'bad');
+    } finally {
+      $('ifSend').disabled = false;
+    }
+  }
+
+  $('ifClose').addEventListener('click', closeInviteFriends);
+  $('ifSend').addEventListener('click', sendInviteFriends);
+  $('ifFriends').addEventListener('change', () => {
+    $('ifCount').textContent = String(document.querySelectorAll('#ifFriends input:checked').length);
+  });
+  $('inviteFriendsMask').addEventListener('click', (e) => {
+    if (e.target === $('inviteFriendsMask')) closeInviteFriends();
+  });
 
   $('railMe').addEventListener('click', openMyCard);
 
@@ -2420,6 +2546,32 @@
     }
   });
 
+  /* 头像改完要立刻反映到「我」出现过的三个地方：竖栏、成员列表、聊天消息。
+     只改名片的话，用户会以为没生效。 */
+  function refreshSelfAvatar() {
+    const selfFp = String((lastStatus && lastStatus.selfFp) || '');
+    if (selfFp && !selfProfile.data) avatarMap.delete(selfFp);
+    if (selfFp && selfProfile.data) avatarMap.set(selfFp, selfProfile.data);
+    paintRailAvatar();
+    if (lastStatus) {
+      lastMembersKey = '';
+      renderMembers(lastStatus);
+      renderChat(lastStatus);
+    }
+  }
+
+  async function pickMyAvatar() {
+    const r = await cmd('avatar-pick');
+    if (!r || !r.ok) {
+      if (r && r.reason !== 'canceled') toast((r && r.reason) || '换头像失败', 'bad');
+      return;
+    }
+    selfProfile = { av: r.av || null, data: r.data || '' };
+    refreshSelfAvatar();
+    openMyCard();
+    toast('头像已换', 'ok');
+  }
+
   function openMyCard() {
     const nick = (cfg && cfg.peerNick) || '';
     const bio = (cfg && cfg.peerBio) || '';
@@ -2451,22 +2603,18 @@
 
   $('cardPop').addEventListener('click', async (e) => {
     if (e.target.closest('#cardClose')) { closeCard(); return; }
-    if (e.target.closest('#myAvaPick')) {
-      const r = await cmd('avatar-pick');
-      if (!r || !r.ok) { if (r && r.reason !== 'canceled') toast((r && r.reason) || '换头像失败', 'bad'); return; }
-      selfProfile = { av: r.av || null, data: r.data || '' };
-      if (lastStatus && lastStatus.selfFp && r.data) avatarMap.set(String(lastStatus.selfFp), r.data);
-      openMyCard();
-      toast('头像已换', 'ok');
+    if (e.target.closest('#myAvaPick') || e.target.closest('#myAva')) {
+      await pickMyAvatar();
       return;
     }
     const preset = e.target.closest('[data-preset]');
     if (preset) {
       const r = await cmd('avatar-preset', { id: preset.dataset.preset });
-      if (r && r.ok) {
-        selfProfile = { av: r.av || null, data: '' };
-        openMyCard();
-      }
+      if (!r || !r.ok) { toast((r && r.reason) || '换头像失败', 'bad'); return; }
+      selfProfile = { av: r.av || null, data: '' };
+      refreshSelfAvatar();
+      openMyCard();
+      toast('头像已换', 'ok');
       return;
     }
     const tag = e.target.closest('[data-tag]');

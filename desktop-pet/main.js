@@ -1091,6 +1091,24 @@ function getRoomChat() {
   return roomChat;
 }
 
+/* 群操作前先确保这一行存在。
+   老版本没写群列表、或者用户从邀请码直接进来时，rename/touch 会
+   报 not-found 然后被面板静默吞掉——表现就是「改了群名没反应」。 */
+function ensureGroup(roomId) {
+  const g = getGroups();
+  const id = String(roomId || '');
+  if (!/^[-\w]{6,64}$/.test(id)) return g;
+  if (g.get(id)) return g;
+  let invite = '';
+  const cfg = loadConfig();
+  if (cfg.peerLastRoom) {
+    const p = parseInvite(cfg.peerLastRoom);
+    if (p.ok && p.roomId === id) invite = cfg.peerLastRoom;
+  }
+  g.upsert({ roomId: id, invite: invite });
+  return g;
+}
+
 /* 群列表：邀请码在里面，必须加密；加密不可用时只在内存里活这一次会话。 */
 function getGroups() {
   if (!peerGroups) {
@@ -1421,7 +1439,15 @@ function joinRoom(text, opts) {
     ownerFp: p.coordinatorFp || '',
     lobby: isLobby
   };
-  try { getGroups().upsert({ roomId: room.roomId, invite: room.invite, name: '群聊 ' + room.roomId.slice(0, 4) }); } catch (e) {}
+  try {
+    getGroups().upsert({
+      roomId: room.roomId,
+      invite: room.invite,
+      /* 从邀请/群列表进来时带上群名：没有它会先显示「群聊 xxxx」，
+         用户在抽屉里改的名字也会被这条默认名盖掉。 */
+      name: (opts && opts.name) || ('群聊 ' + room.roomId.slice(0, 4))
+    });
+  } catch (e) {}
   peerSend(peerConnectArgs(cfg, room));
   return { ok: true, invite: room.invite, roomId: room.roomId, roomEpoch: room.roomEpoch };
 }
@@ -2611,17 +2637,20 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     const q = arg || {};
     try {
       if (a === 'groups-list') return { ok: true, groups: g.list(), active: activeRoomId() };
-      if (a === 'groups-rename') return g.rename(q.roomId, q.alias);
-      if (a === 'groups-nick') return g.setNick(q.roomId, q.nick);
-      if (a === 'groups-mute') return g.setMuted(q.roomId, q.on === true);
-      if (a === 'groups-touch') return g.touch(q.roomId, q.count, q.unread);
-      if (a === 'groups-unread') return g.setUnread(q.roomId, q.n);
-      if (a === 'groups-read') return g.markRead(q.roomId);
+      /* 写操作统一先补行：任何一条路径漏了 upsert，也不能让改名字静默失败。 */
+      if (a === 'groups-rename') return ensureGroup(q.roomId).rename(q.roomId, q.alias);
+      if (a === 'groups-nick') return ensureGroup(q.roomId).setNick(q.roomId, q.nick);
+      if (a === 'groups-mute') return ensureGroup(q.roomId).setMuted(q.roomId, q.on === true);
+      if (a === 'groups-touch') return ensureGroup(q.roomId).touch(q.roomId, q.count, q.unread);
+      if (a === 'groups-unread') return ensureGroup(q.roomId).setUnread(q.roomId, q.n);
+      if (a === 'groups-read') return ensureGroup(q.roomId).markRead(q.roomId);
       if (a === 'groups-remove') return g.remove(q.roomId);
+      if (a === 'groups-invite-mark') return ensureGroup(q.roomId).markInvited(q.roomId, q.fps || []);
+      if (a === 'groups-invite-clear') return g.clearInvited(q.roomId, q.fps || []);
       if (a === 'groups-join') {
         const row = g.get(q.roomId);
         if (!row || !row.invite) return { ok: false, reason: '这个群的邀请码没留在本机，请让朋友重新发一次' };
-        return joinRoom(row.invite);
+        return joinRoom(row.invite, { name: row.alias || row.name });
       }
       return { ok: false, reason: 'unknown-action' };
     } catch (e) {
@@ -2665,11 +2694,23 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
         const parent = (peerPanelWin && !peerPanelWin.isDestroyed())
           ? peerPanelWin
           : (win && !win.isDestroyed() ? win : null);
-        const r = await dialog.showOpenDialog(parent, {
-          title: '选择头像照片',
-          properties: ['openFile'],
-          filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }]
-        });
+        /* 面板是 alwaysOnTop 的无边框窗口：直接弹模态框，对话框会被压在
+           面板下面，用户看到的就是「点了相机没反应」。先临时取消置顶，
+           选完再恢复。 */
+        const panelParent = !!(peerPanelWin && parent === peerPanelWin);
+        if (panelParent) { try { peerPanelWin.setAlwaysOnTop(false); } catch (e) {} }
+        let r;
+        try {
+          r = await dialog.showOpenDialog(parent, {
+            title: '选择头像照片',
+            properties: ['openFile'],
+            filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }]
+          });
+        } finally {
+          if (panelParent && !peerPanelWin.isDestroyed()) {
+            try { peerPanelWin.setAlwaysOnTop(true); peerPanelWin.focus(); } catch (e) {}
+          }
+        }
         if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, reason: 'canceled' };
         const img = nativeImage.createFromPath(r.filePaths[0]);
         if (img.isEmpty()) return { ok: false, reason: '这张图片读不出来，换一张试试' };
@@ -5863,3 +5904,5 @@ if (!gotLock) {
     try { bridge.stop(); } catch (e) {}
   });
 }
+
+// marker-test
