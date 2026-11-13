@@ -20,6 +20,14 @@
     peerNick:       { type: 'string', max: 24,  def: '' },
     /* 桌面木牌上的留言。空字符串 = 不立牌子。 */
     peerNote:       { type: 'string', max: 24,  def: '' },
+    /* 名片上的个性签名与标签。标签用 | 分隔（标签内不允许 |），
+       最多 5 个、每个 8 字；这里只做总长兜底，细规则在 peer-proto。 */
+    peerBio:        { type: 'string', max: 80,  def: '' },
+    peerTags:       { type: 'string', max: 120, def: '' },
+    /* 预设头像 id；空串 = 用昵称首字兜底。照片头像不入配置，
+       文件在 userData/peer-avatar/<fp>.jpg，版本由内容哈希算。 */
+    peerAvatar:     { type: 'enum', values: ['', 'cat', 'fox', 'bear', 'rabbit', 'panda',
+                      'penguin', 'frog', 'owl', 'chick', 'whale', 'clover', 'moon'], def: '' },
     peerLastRoom:   { type: 'string', max: 512, def: '', secret: true },
     peerAutoJoin:   { type: 'bool',   def: true },
     /* 「下次开机自动进上次的房间」的意图。和 peerAutoJoin 是两件事：

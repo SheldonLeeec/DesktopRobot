@@ -1,0 +1,139 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Friends } = require('../peer-friends');
+const { PeerTable, sanitizeAvatar, sanitizeTags, AVATAR_PRESETS, MAX_BYTES, TYPES, VERSION, validateEnvelope } = require('../peer-proto');
+const { fingerprintOf } = require('../peer-identity');
+
+function identity() {
+  const k = crypto.generateKeyPairSync('ed25519');
+  const pub = k.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64url');
+  return { pub, fp: fingerprintOf(pub), persistent: true, sign: (s) => crypto.sign(null, Buffer.from(s), k.privateKey).toString('base64url') };
+}
+const safe = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() };
+function setup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-profile-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ids = [identity(), identity()];
+  const sent = [];
+  const services = [];
+  for (let i = 0; i < 2; i++) {
+    services.push(new Friends({
+      identity: ids[i], safe, file: path.join(dir, i + '.json'), version: '0.28.0',
+      notify: () => {},
+      transport: (cmd) => {
+        sent.push({ i, cmd });
+        /* 桩要按 to 投递：给 C 加好友时不能把 offer 又塞给 B。 */
+        const to = cmd.action === 'friend-offer' ? String(cmd.to || '')
+          : cmd.action === 'friends-send' ? String(cmd.fp || '') : '';
+        if (!to || to !== ids[1 - i].fp) return;
+        if (cmd.action === 'friend-offer') services[1 - i].offer(ids[i].fp, cmd.secret);
+        if (cmd.action === 'friends-send') services[1 - i].receive(ids[i].fp, cmd.message);
+      }
+    }));
+  }
+  services[0].met({ ...ids[1], nick: 'B' });
+  services[1].met({ ...ids[0], nick: 'A' });
+  services[0].add(ids[1].fp);
+  services[1].decideFriend(ids[0].fp, true);
+  services[0].pulse(ids[1].fp);
+  services[1].pulse(ids[0].fp);
+  return { a: services[0], b: services[1], ids, sent, dir };
+}
+
+test('标签：去井号、去重、最多 5 个、每个 8 字', () => {
+  assert.deepEqual(sanitizeTags(['#跑步', '跑步', '代码', '早睡失败', '天文', '夜猫子', '多出来的']),
+    ['跑步', '代码', '早睡失败', '天文', '夜猫子']);
+  assert.equal(sanitizeTags('not-array').length, 0);
+  assert.equal(sanitizeTags(['一二三四五六七八九十'])[0], '一二三四五六七八');
+});
+
+test('头像消息 ava：能过校验，超长 / 非图片被拒', () => {
+  const ok = {
+    v: VERSION, type: 'ava', roomEpoch: 'e', sessionId: 's', seq: 1,
+    payload: { v: 'abc12345', d: 'data:image/jpeg;base64,' + 'A'.repeat(200) }
+  };
+  assert.equal(validateEnvelope(ok).ok, true);
+  const tooBig = {
+    v: VERSION, type: 'ava', roomEpoch: 'e', sessionId: 's', seq: 2,
+    payload: { v: 'abc12345', d: 'A'.repeat(8000) }
+  };
+  assert.equal(validateEnvelope(tooBig).ok, false);
+});
+
+test('头像：只认 12 个预设和带版本的 photo', () => {
+  assert.deepEqual(sanitizeAvatar({ k: 'preset', i: 'cat' }), { k: 'preset', i: 'cat', v: '' });
+  assert.equal(sanitizeAvatar({ k: 'preset', i: 'dragon' }), null);
+  assert.deepEqual(sanitizeAvatar({ k: 'photo', v: 'abcdef123456' }), { k: 'photo', i: '', v: 'abcdef123456' });
+  assert.deepEqual(sanitizeAvatar({ k: 'photo', v: '../x' }), { k: 'photo', i: '', v: '' });
+  assert.equal(AVATAR_PRESETS.length, 12);
+  assert.ok(TYPES.has('ava'));
+  assert.equal(MAX_BYTES.ava, 8200);
+});
+
+test('成员表接收 hello 里的签名/标签/头像', () => {
+  const t = new PeerTable({ max: 4 });
+  t.add('p1', 1);
+  t.apply('p1', {
+    type: 'hello', sessionId: 's',
+    payload: { fp: 'f', nick: '阿寻', bio: '写代码，偶尔跑步', tags: ['#跑步', '代码'], av: { k: 'preset', i: 'fox' } }
+  }, 2);
+  const s = t.snapshot('p1');
+  assert.equal(s.bio, '写代码，偶尔跑步');
+  assert.deepEqual(s.tags, ['跑步', '代码']);
+  assert.deepEqual(s.av, { k: 'preset', i: 'fox', v: '' });
+});
+
+test('备注与置顶只改本地，status 给出 display 和 pinAt', t => {
+  const h = setup(t);
+  const fp = h.ids[1].fp;
+  assert.equal(h.a.setAlias(fp, '小满').ok, true);
+  assert.equal(h.a.setPin(fp, true).ok, true);
+  const row = h.a.status().friends.find((f) => f.fp === fp);
+  assert.equal(row.alias, '小满');
+  assert.equal(row.display, '小满');
+  assert.equal(row.nick, 'B');
+  assert.ok(row.pinAt > 0);
+  h.a.setAlias(fp, '');
+  assert.equal(h.a.status().friends.find((f) => f.fp === fp).display, 'B');
+});
+
+test('推荐名片：发出去的信里带卡片，收方存进 recos 但不当成好友', t => {
+  const h = setup(t);
+  const bFp = h.ids[1].fp;
+  /* 再加一个好友 C，让 A 有推荐对象 */
+  const c = identity();
+  h.a.met({ ...c, nick: 'C' });
+  h.a.add(c.fp);
+  const r = h.a.recommend(bFp, c.fp);
+  assert.equal(r.ok, true);
+  const reco = h.sent.find((x) => x.cmd.action === 'friends-send' && x.cmd.message.type === 'reco');
+  assert.ok(reco);
+  const list = h.a.status().recos;
+  assert.equal(list.length, 0, '推荐人自己不该把它当成收到的推荐');
+  /* 直接让 B 收一张 A 发的推荐，验证字段落表 */
+  const msg = {
+    from: h.ids[0].fp, to: bFp, at: Date.now(), id: crypto.randomBytes(16).toString('base64url'),
+    type: 'reco', data: { card: { fp: c.fp, pub: c.pub, nick: 'C', bio: '天文', tags: ['观星'] } }
+  };
+  msg.sig = h.ids[0].sign(JSON.stringify([msg.from, msg.to, msg.at, msg.id, msg.type, msg.data]));
+  assert.equal(h.b.receive(h.ids[0].fp, msg), true);
+  const got = h.b.status().recos;
+  assert.equal(got.length, 1);
+  assert.equal(got[0].card.nick, 'C');
+  assert.deepEqual(got[0].card.tags, ['观星']);
+  assert.equal(h.b.status().friends.some((f) => f.fp === c.fp), false);
+});
+
+test('签名/标签随 presence 同步给好友', t => {
+  const h = setup(t);
+  h.a.setProfile({ bio: '夜猫子', tags: ['代码', '咖啡'], avatar: { k: 'preset', i: 'owl' } });
+  const row = h.b.status().friends.find((f) => f.fp === h.ids[0].fp);
+  assert.equal(row.bio, '夜猫子');
+  assert.deepEqual(row.tags, ['代码', '咖啡']);
+  assert.equal(row.av.i, 'owl');
+});

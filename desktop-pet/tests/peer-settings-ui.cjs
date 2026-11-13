@@ -37,7 +37,7 @@ app.whenReady().then(async () => {
     await wait(700);
 
     const js = (code) => w.webContents.executeJavaScript(code);
-    const tab = (name) => js(`document.querySelector('.tabs button[data-tab="${name}"]').click()`);
+    const tab = (name) => js(`document.querySelector('.rail button[data-tab="${name}"]').click()`);
     const swOn = () => js(`document.getElementById('swHideReceipts').classList.contains('on')`);
 
     await tab('set');

@@ -20,7 +20,7 @@
      否则会被当成未知类型丢掉 —— 这是故意的，宁可丢也不能放行。 */
   const TYPES = new Set([
     'hello', 'state', 'appearance', 'action', 'chat', 'recall', 'img', 'voice',
-    'duo', 'effect', 'prank', 'friend', 'ack', 'ping', 'pong', 'bye'
+    'duo', 'effect', 'prank', 'friend', 'ack', 'ping', 'pong', 'bye', 'ava'
   ]);
 
   const MAX_BYTES = {
@@ -34,19 +34,22 @@
        整条信封约 10.6KB。trystero 在 16KB 附近会改走文件提案，
        访客层只接了 onMessage，越过那条线就会静默丢包。 */
     voice: 11600,
-    duo: 1024, effect: 1024, prank: 1024, friend: 1024, ack: 1024, ping: 128, pong: 128, bye: 128
+    duo: 1024, effect: 1024, prank: 1024, friend: 1024, ack: 1024, ping: 128, pong: 128, bye: 128,
+    /* 头像：96×96 JPEG 约 3-6KB，base64 后 4-8KB。上限压到 8200，
+       再大就说明不是我们裁过的图，直接拒。 */
+    ava: 8200
   };
 
   /* scan() 的字符串上限默认 512。图片分片和聊天正文各放宽一档：
      按类型放宽，而不是整体放宽 —— 别让聊天消息也能塞进 12KB 文本。 */
-  const MAX_STRING = { img: 12288, chat: 2600, voice: 10240 };
+  const MAX_STRING = { img: 12288, chat: 2600, voice: 10240, ava: 7000 };
 
   /* 令牌桶消耗：聊天和动作最贵，心跳免费。
      图片按「片」记 1 —— 它实际走 peer-net 里单独的一只大桶（capacity 220）：
      一张 300KB 的照片就是 30-80 片，混在聊天这只 40 容量的桶里会被整片丢掉。 */
   const COST = {
     state: 1, appearance: 2, action: 4, chat: 8, recall: 2, img: 1, voice: 1, duo: 6,
-    effect: 8, prank: 8, friend: 8, ack: 1, ping: 0, pong: 0, bye: 1, hello: 4
+    effect: 8, prank: 8, friend: 8, ack: 1, ping: 0, pong: 0, bye: 1, hello: 4, ava: 3
   };
 
   const PEER_STATE = {
@@ -94,6 +97,42 @@
       .trim();
     const g = graphemes(t);
     return g.length > limit ? g.slice(0, limit).join('') : t;
+  }
+
+  /* ---------------- 头像与标签 ----------------
+   * 头像有三种来源：预设 id、照片（本地缓存按版本取）、首字兜底。
+   * 协议里只传「是哪一种 / 预设 id / 照片版本」；照片本体走 ava 消息，
+   * 不塞进 hello —— 老版本 hello 上限 8192，塞图会让它直接丢弃整条握手。
+   */
+  const AVATAR_PRESETS = ['cat', 'fox', 'bear', 'rabbit', 'panda', 'penguin',
+    'frog', 'owl', 'chick', 'whale', 'clover', 'moon'];
+
+  function sanitizeAvatar(v) {
+    if (!v || typeof v !== 'object') return null;
+    const k = v.k === 'photo' ? 'photo' : (v.k === 'preset' ? 'preset' : '');
+    if (!k) return null;
+    if (k === 'preset') {
+      const i = str(v.i, 16);
+      return AVATAR_PRESETS.indexOf(i) >= 0 ? { k: 'preset', i: i, v: '' } : null;
+    }
+    const ver = /^[0-9a-f]{8,16}$/.test(String(v.v || '')) ? String(v.v) : '';
+    return { k: 'photo', i: '', v: ver };
+  }
+
+  /* 标签：最多 5 个、每个 8 字、去重、去掉井号和标点开头的空串。
+     存成数组而不是逗号串 —— 标签里允许出现逗号（「跑步, 夜跑」是两件事还是
+     一个词，只有用户知道），用分隔符会把它拆坏。 */
+  function sanitizeTags(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const raw of list) {
+      const t = sanitizeText(String(raw == null ? '' : raw).replace(/^#+/, ''), 8);
+      if (!t) continue;
+      if (out.indexOf(t) >= 0) continue;
+      out.push(t);
+      if (out.length >= 5) break;
+    }
+    return out;
   }
 
   /* 聊天正文和昵称不一样：要保留换行。
@@ -329,6 +368,7 @@
         nx: 0.5, ny: 0.9, st: 'idle', md: '', mv: 0, away: 0,
         note: '', act: '', actn: '',
         ver: '',
+        bio: '', tags: [], av: null,
         sessionId: '', state: PEER_STATE.AUTH,
         firstSeen: now || 0, lastSeen: now || 0, lastAt: 0
       });
@@ -366,6 +406,11 @@
           p.note = sanitizeText(q.note, 24);
           p.act = str(q.act, 16);
           p.actn = sanitizeText(q.actn, 24);
+          /* 签名 / 标签 / 头像：老版本没有这三个字段，读到的就是空值，
+             面板自动退回「首字 + 只有昵称」的旧样子。 */
+          p.bio = sanitizeText(q.bio, 40);
+          p.tags = sanitizeTags(q.tags);
+          p.av = sanitizeAvatar(q.av);
           if (p.state === PEER_STATE.AUTH) p.state = PEER_STATE.ARRIVING;
           break;
 
@@ -393,6 +438,11 @@
           if (q.skin != null) p.skin = str(q.skin, 16) || p.skin;
           if (q.wear != null) p.wear = sanitizeWear(q.wear);
           if (q.petScale != null) p.petScale = clampNum(q.petScale, 0.5, 1.5, p.petScale);
+          /* 换签名 / 标签 / 头像不必重发整条 hello：外观消息本来就在广播
+             「我变了」，把这几个字段挂在这里，老版本忽略即可。 */
+          if (q.bio != null) p.bio = sanitizeText(q.bio, 40);
+          if (q.tags != null) p.tags = sanitizeTags(q.tags);
+          if (q.av != null) p.av = sanitizeAvatar(q.av);
           break;
 
         case 'bye':
@@ -447,6 +497,7 @@
         wear: Object.assign({}, p.wear), petScale: p.petScale, area: p.area, caps: p.caps.slice(),
         nx: p.nx, ny: p.ny, st: p.st, md: p.md, mv: p.mv, away: p.away,
         note: p.note, act: p.act, actn: p.actn, ver: p.ver,
+        bio: p.bio, tags: p.tags.slice(), av: p.av ? Object.assign({}, p.av) : null,
         state: p.state, lastSeen: p.lastSeen
       };
     }
@@ -554,6 +605,7 @@
     packPeaks, unpackPeaks, PK_ALPHABET,
     parseRelayUrls, parseTurnServers, MAX_RELAYS, MAX_TURNS,
     isPlainObject, clamp, clampNum, str, graphemes, sanitizeText, sanitizeChatText,
+    AVATAR_PRESETS, sanitizeAvatar, sanitizeTags,
     validateEnvelope, SeqWindow, EventDeduper, RateLimiter, PeerTable,
     sanitizeWear, normalizeAnchor, denormalizePoint, parseVersion, compareVersion
   };

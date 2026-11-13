@@ -51,6 +51,13 @@
     ownerFp: '',
     selfFp: '',         // 本机指纹：成员列表要标出「你」和「你也是房主」
     maxPeople: 4,
+    /* 名片：签名 / 标签 / 头像。头像只带「类型 + 预设 id + 照片版本」，
+       照片本体走 ava 消息；老版本 hello 上限 8192，塞图会被整条丢弃。 */
+    bio: '',
+    tags: [],
+    avatar: null,
+    avatarData: '',     // 自己照片头像的 dataURL（发 ava 用）
+    avatars: new Map(), // fp -> dataURL（同房成员的照片缓存）
     net: null,
     table: null,
     seq: new Map(),
@@ -301,16 +308,31 @@
       /* 木牌与活动随 hello 带一次：后进房的人立刻能看到，
          不用等 3 秒心跳。老版本不认识这两个字段，会直接忽略。 */
       note: S.note,
+      /* 名片：签名和标签都很短，直接随 hello 走；头像只报「我是哪种」，
+         照片本体在验签通过后单独发 ava。 */
+      bio: S.bio,
+      tags: S.tags,
       act: S.activity.k,
       actn: S.activity.n,
       /* 'ack' 是能力声明：对方据此判断该不该等我回执，
          老版本收到不认识的字符串会直接忽略，不影响兼容。 */
       caps: ['chat', 'duo', 'pat', 'ack', 'img', 'voice', 'recall', 'note', 'act', 'ding']
     });
+    /* 没有头像就不要放 av: undefined —— validateEnvelope 会把 undefined
+       当成非法值，整条 hello 被丢，表现就是「进房了但谁也看不见」。 */
+    if (S.avatar) payload.av = S.avatar;
     /* 记住 hello 时带的外观，之后只有「真的变了」才补发 appearance */
     const look = lookState();
     if (look) S.lastLookKey = look.key;
     send('hello', payload, opts && opts.peerId ? { peerId: opts.peerId } : undefined);
+  }
+
+  /* 照片头像：hello 只报「我是 photo + 版本号」，图在验签通过后补一次。
+     不塞 hello 是为了兼容旧版 —— 旧版 hello 上限 8192，超了整条握手会被丢。 */
+  function pushAvatar(opts) {
+    if (!S.on || !S.avatar || S.avatar.k !== 'photo' || !S.avatarData) return false;
+    return send('ava', { v: S.avatar.v || '', d: S.avatarData },
+      opts && opts.peerId ? { peerId: opts.peerId } : undefined);
   }
 
   /* ---------------- 入站 ---------------- */
@@ -435,6 +457,10 @@
             mv: p.mv,
             away: p.away,
             note: p.note || '',
+            bio: p.bio || '',
+            tags: Array.isArray(p.tags) ? p.tags : [],
+            av: p.av || null,
+            avReady: p.av ? (p.av.k !== 'photo' || S.avatars.has(p.fp)) : false,
             act: p.act || '',
             actn: p.actn || '',
             ver: p.ver || '',
@@ -1023,6 +1049,8 @@
         }
         /* 重复 hello 只刷新成员表，绝不再刷一条「加入了房间」 */
         flushFrame();
+        /* 对方后进房时错过了我进房那次广播；验签通过后单独补一张。 */
+        if (first) setTimeout(() => { if (live()) pushAvatar({ peerId: peerId }); }, 120);
       })
       .catch(() => { if (live()) onLeave(peerId); });
   }
@@ -1134,6 +1162,20 @@
       case 'voice':
         onVoiceChunk(env, fp, snap);
         break;
+
+      case 'ava': {
+        /* 照片头像：只有在 hello 里声明过 photo 的人才收，且必须是
+           我们裁过尺寸的 dataURL（防止有人拿它当大文件通道）。 */
+        const av = snap.av;
+        if (!av || av.k !== 'photo') break;
+        const d = String(env.payload.d || '');
+        if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 7600) break;
+        if (av.v && env.payload.v && String(env.payload.v) !== av.v) break;
+        S.avatars.set(fp, d);
+        try { api.peerCommand('avatar-cache-put', { fp: fp, data: d }).catch(() => {}); } catch (e) {}
+        flushFrame();
+        break;
+      }
 
       case 'action':
         S.events.push({ k: 'action', fp: fp, id: String(env.payload.id || 'hello').slice(0, 24) });
@@ -1322,6 +1364,12 @@
     S.allowDing = cfg.allowDing !== false;
     S.shareActivity = cfg.shareActivity !== false;
     S.note = P.sanitizeText(cfg.note || '', 24);
+    S.bio = P.sanitizeText(cfg.bio || '', 40);
+    S.tags = P.sanitizeTags(cfg.tags);
+    S.avatar = P.sanitizeAvatar(cfg.avatar);
+    S.avatarData = String(cfg.avatarData || '');
+    if (S.avatarData && !/^data:image\/(jpeg|png);base64,/.test(S.avatarData)) S.avatarData = '';
+    S.avatars.clear();
     if (!S.shareActivity) S.activity = { k: '', n: '' };
     S.sessionId = String(cfg.sessionId || eid());
     S.sessionStart = performance.now();
@@ -1377,6 +1425,12 @@
     milestone('transport-ok ms=' + sinceConnect());
 
     S.on = true;
+    /* 我这边是照片头像：进房后广播一次。先到的人不用等我下一次 hello，
+       也不会因为「他先进房、我后进」而永远只看到首字。 */
+    {
+      const gen = S.netGen;
+      setTimeout(() => { if (S.on && S.netGen === gen) pushAvatar(); }, 3500);
+    }
     if (S.stateTimer) clearInterval(S.stateTimer);
     S.stateTimer = setInterval(pumpState, 100);
     /* 换装不是每帧都变，400ms 轮一次足够，也天然合并连续改动 */
@@ -1521,6 +1575,25 @@
       S.nick = next;
       if (changed && S.on) { try { sendHello(); } catch (e) {} }
       return { ok: true, changed: changed };
+    }
+    /* 改了签名 / 标签 / 头像：这三样都不是「外观」但走的还是同一条广播。
+       头像照片额外补一条 ava，只在真的换了图时发。 */
+    if (action === 'profile') {
+      const bio = P.sanitizeText(cmd.bio || '', 40);
+      const tags = P.sanitizeTags(cmd.tags);
+      const avatar = P.sanitizeAvatar(cmd.avatar);
+      const data = String(cmd.avatarData || '');
+      const avChanged = JSON.stringify(avatar) !== JSON.stringify(S.avatar);
+      S.bio = bio;
+      S.tags = tags;
+      S.avatar = avatar;
+      if (data) S.avatarData = /^data:image\/(jpeg|png);base64,/.test(data) ? data : '';
+      if (!avatar || avatar.k !== 'photo') S.avatarData = '';
+      if (S.on) {
+        try { sendHello(); } catch (e) {}
+        if (avChanged) setTimeout(() => { try { pushAvatar(); } catch (e) {} }, 250);
+      }
+      return { ok: true };
     }
     if (action === 'status') {
       return {

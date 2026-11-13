@@ -87,8 +87,8 @@ app.whenReady().then(async () => {
     const text = (sel) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return el ? el.textContent : ''; })()`);
 
     /* 1. 页签存在，点进去能看到「未开启」和下一步 */
-    assert.equal(await js(`!!document.querySelector('.tabs button[data-tab="mail"]')`), true, '要有信箱页签');
-    await js(`document.querySelector('.tabs button[data-tab="mail"]').click()`);
+    assert.equal(await js(`!!document.querySelector('.rail button[data-tab="mail"]')`), true, '要有信箱页签');
+    await js(`document.querySelector('.rail button[data-tab="mail"]').click()`);
     await wait(300);
     assert.equal(await js(`document.getElementById('tab-mail').hidden`), false, '信箱页要能打开');
     assert.equal(await text('#mailId'), '未开启');
@@ -98,7 +98,7 @@ app.whenReady().then(async () => {
 
     /* 2. 打开后：短 ID 按 4-4-4-1 显示，收件箱两条 */
     state = 'ready';
-    await js(`document.querySelector('.tabs button[data-tab="mail"]').click()`);
+    await js(`document.querySelector('.rail button[data-tab="mail"]').click()`);
     await wait(2900);
     assert.equal(await text('#mailId'), '28T5-CY4T-QKFF-X');
     assert.match(await text('#mailSub'), /已连接 2\/2 个中继/);
@@ -161,8 +161,8 @@ app.whenReady().then(async () => {
 
     /* 7. 关掉信箱：回到「未开启」，不再显示残留申请 */
     state = 'off';
-    await js(`document.querySelector('.tabs button[data-tab="chat"]').click()`);
-    await js(`document.querySelector('.tabs button[data-tab="mail"]').click()`);
+    await js(`document.querySelector('.rail button[data-tab="chat"]').click()`);
+    await js(`document.querySelector('.rail button[data-tab="mail"]').click()`);
     await wait(2900);
     assert.equal(await text('#mailId'), '未开启');
     assert.equal(await text('#mailCount'), '0');

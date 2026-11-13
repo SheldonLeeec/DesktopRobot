@@ -33,6 +33,12 @@ class Friends {
     /* 本机昵称：跟着 presence 一起走。以前只靠进房间那一次 hello，
        改完名字好友列表一直停在旧名，直到删了重加。 */
     this.nick=sanitizeText(o.nick||'',24);
+    /* 名片：签名 / 标签 / 头像版本。随 presence 发出去，好友不用同房也能看到。 */
+    this.bio=sanitizeText(o.bio||'',40);
+    this.tags=Array.isArray(o.tags)?o.tags.slice(0,5).map(t=>sanitizeText(t,8)).filter(Boolean):[];
+    this.avatar=o.avatar&&typeof o.avatar==='object'?o.avatar:null;
+    /* 别人推荐过来的名片：只存内存，重启就没了（推荐本来就是一次性的）。 */
+    this.recos=new Map();
     /* 「最后在线」落盘节流：心跳 15 秒一次，不能每次都加密写盘 */
     this.lastPersist=0;
     try {
@@ -182,6 +188,13 @@ class Friends {
         r.nick=nick;
         if(r.state==='accepted'){try{this.save();}catch(_){}}
       }
+      /* 好友的签名 / 标签 / 头像：不在同一间房也能同步，资料卡才有东西可看。 */
+      if(typeof m.data.bio==='string'){
+        const bio=sanitizeText(m.data.bio,40);
+        if(bio!==r.bio){r.bio=bio;if(r.state==='accepted'){try{this.save();}catch(_){} }}
+      }
+      if(Array.isArray(m.data.tags))r.tags=m.data.tags.slice(0,5).map(t=>sanitizeText(t,8)).filter(Boolean);
+      if(m.data.av&&typeof m.data.av==='object')r.av=m.data.av;
     }
     /* 私聊走的就是这条通道：正文、语音分片、送达回执都在这里转给 Dm。
        放在好友关系校验之后：没通过好友验证的人发不进私聊。 */
@@ -193,6 +206,23 @@ class Friends {
     if(m.type==='presence'&&typeof this.onPulse==='function')this.onPulse(fp);
     if((m.type==='accepted'||(m.type==='presence'&&m.data.accepted))&&r.state==='outgoing'){r.state='accepted';this.save();this.note=r.nick+' 已同意好友申请';}
     if(m.type==='declined'||m.type==='removed'){this.rows.delete(fp);this.outgoing.delete(fp);for(const [id,q]of this.requests)if(q.fp===fp)this.requests.delete(id);this.save();this.sync();this.note=r.nick+(m.type==='removed'?' 已解除好友关系':' 拒绝了好友申请');return true;}
+    /* 推荐名片：只认推荐人的签名（这条消息本身），卡片里的 pub 由 recommend
+       方从自己的好友表里拷来，接收方不拿它当身份凭据，只用来展示。 */
+    if(m.type==='reco'&&r.state==='accepted'){
+      const c=m.data&&m.data.card;
+      if(c&&/^[\w-]{22}$/.test(String(c.fp||''))&&c.fp!==this.identity.fp){
+        this.recos.set(String(c.fp),{by:fp,byNick:r.nick,at:Date.now(),card:{
+          fp:String(c.fp),pub:String(c.pub||''),nick:sanitizeText(c.nick||'朋友',24),
+          alias:sanitizeText(c.alias||'',12),bio:sanitizeText(c.bio||'',40),
+          tags:Array.isArray(c.tags)?c.tags.slice(0,5).map(t=>sanitizeText(t,8)).filter(Boolean):[],
+          av:c.av&&typeof c.av==='object'?c.av:null
+        }});
+        if(this.recos.size>20)this.recos.delete(this.recos.keys().next().value);
+        this.note=r.nick+' 推荐了一位朋友给你';
+        this.notify(this.note);
+      }
+      return true;
+    }
     if(m.type==='join'&&r.state==='accepted'){
       if([...this.requests.values()].some(q=>q.fp===fp&&q.expires>Date.now()))return true;
       if(this.requests.size>=40)return false;
@@ -218,7 +248,15 @@ class Friends {
     }
     return true;
   }
-  pulse(fp) {const r=this.rows.get(fp);if(r)this.send(fp,'presence',{accepted:r.state==='accepted',ver:this.version,nick:this.nick});}
+  pulse(fp) {
+    const r=this.rows.get(fp);
+    if(!r)return;
+    const data={accepted:r.state==='accepted',ver:this.version,nick:this.nick,bio:this.bio,tags:this.tags};
+    /* 没头像就不带这个字段：undefined 在签名串里会被省略，
+       但显式写进去容易让两边算出的 canonical 不一致。 */
+    if(this.avatar)data.av=this.avatar;
+    this.send(fp,'presence',data);
+  }
   /* 面板里改完昵称：立刻给所有好友发一次心跳，不等 15 秒的下一拍。
      房间里的成员由渲染层重发 hello 覆盖（见 peer-net 的 nick 分支）。 */
   setNick(nick) {
@@ -227,6 +265,40 @@ class Friends {
     this.nick=next;
     for(const [fp,r] of this.rows) if(r.state==='accepted') this.pulse(fp);
     return true;
+  }
+  /* 签名 / 标签 / 头像变了：只给已确认的好友补一拍。 */
+  setProfile(o) {
+    const q=o||{};
+    this.bio=sanitizeText(q.bio||'',40);
+    this.tags=Array.isArray(q.tags)?q.tags.slice(0,5).map(t=>sanitizeText(t,8)).filter(Boolean):[];
+    this.avatar=q.avatar&&typeof q.avatar==='object'?q.avatar:null;
+    for(const [fp,r] of this.rows) if(r.state==='accepted') this.pulse(fp);
+  }
+  /* 备注 / 置顶是本地数据，不签名也不发给对方。 */
+  setAlias(fp, alias) {
+    const r=this.rows.get(String(fp||''));if(!r)return {ok:false,reason:'not-friend'};
+    r.alias=sanitizeText(alias||'',12);
+    this.save();
+    return {ok:true,alias:r.alias};
+  }
+  setPin(fp, on) {
+    const r=this.rows.get(String(fp||''));if(!r)return {ok:false,reason:'not-friend'};
+    r.pinAt=on===false?0:Date.now();
+    this.save();
+    return {ok:true,pinAt:r.pinAt};
+  }
+  /* 推荐给朋友：把名片快照发过去。收到的人只能当「推荐人转述」看，
+     真正建立关系仍要同房或走信箱，不能凭这张卡直接加。 */
+  recommend(fp, toFp) {
+    const r=this.rows.get(String(fp||''));
+    const to=String(toFp||'');
+    if(!r||!this.rows.has(to))return {ok:false,reason:'not-friend'};
+    if(to===r.fp)return {ok:false,reason:'self'};
+    this.send(to,'reco',{card:{
+      fp:r.fp,pub:r.pub,nick:r.nick,alias:r.alias||'',
+      bio:r.bio||'',tags:Array.isArray(r.tags)?r.tags:[],av:r.av||null
+    }});
+    return {ok:true};
   }
   /* 对方版本：没收到过带 ver 的 presence 就是空串（0.27.3 及以前）。
      私聊用它判断能不能发照片/显示已读，不要对着旧版死等回执。 */
@@ -286,12 +358,19 @@ class Friends {
       const seen=Math.max(Number(r.lastSeen)||0,Number(r.lastAt)||0);
       return {
         fp:r.fp,nick:r.nick,state:r.state,
+        /* 备注是「你这边看到的名字」；alias 为空就用真昵称。
+           显示名统一走 display，别让每个页面各写一遍。 */
+        alias:r.alias||'',display:r.alias||r.nick,
+        pinAt:Number(r.pinAt)||0,
+        bio:r.bio||'',tags:Array.isArray(r.tags)?r.tags:[],
+        av:r.av||null,
         online:now-r.lastSeen<45000,
         lastSeenAt:seen,
         lastSeenText:seen?agoText(now-seen):'',
         pending:this.outgoing.has(r.fp),ver:r.ver||''
       };
-    }),requests:[...this.requests.values()],note:this.note};
+    }),requests:[...this.requests.values()],note:this.note,
+      recos:[...this.recos.values()]};
   }
 }
 module.exports={Friends,canonical,agoText};

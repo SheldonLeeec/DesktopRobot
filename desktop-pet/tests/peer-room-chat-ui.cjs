@@ -52,7 +52,7 @@ app.whenReady().then(async () => {
     const jsx = (c) => w.webContents.executeJavaScript(c);
     const openLog = async () => {
       await jsx(`document.getElementById('chatMore').click()`);
-      await wait(140);
+      await wait(160);
       await jsx(`document.querySelector('#convMenu [data-act="pane"][data-to="log"]').click()`);
       await wait(140);
     };
@@ -61,28 +61,24 @@ app.whenReady().then(async () => {
     assert.equal(await w.webContents.executeJavaScript(`document.getElementById('dmMore').hidden`), true);
 
     await jsx(`document.getElementById('chatMore').click()`);
-    await wait(140);
-    assert.equal(await w.webContents.executeJavaScript(`document.getElementById('convMenu').hidden`), false);
+    await wait(200);
+    assert.equal(await w.webContents.executeJavaScript(`document.getElementById('groupInfo').hidden`), false,
+      '⋯ 应打开聊天信息抽屉');
     assert.equal(await w.webContents.executeJavaScript(`document.getElementById('tab-chat').hidden`), false, '点三个点不应把聊天页切走');
-    assert.ok((await w.webContents.executeJavaScript(`document.getElementById('convMenu').textContent`)).includes('聊天记录'),
-      '三个点的第一级是目录');
-    await jsx(`document.querySelector('#convMenu [data-act="pane"][data-to="log"]').click()`);
-    await wait(140);
-    assert.ok((await w.webContents.executeJavaScript(`document.getElementById('convMenu').textContent`)).includes('保存聊天记录'));
-    await w.webContents.executeJavaScript(`document.querySelector('#convMenu [data-act="persist"]').click()`);
-    await wait(150);
+    assert.ok((await w.webContents.executeJavaScript(`document.getElementById('groupInfo').textContent`)).includes('保存聊天记录'),
+      '聊天信息里应有保存开关');
+    await w.webContents.executeJavaScript(`document.getElementById('giPersist').click()`);
+    await wait(220);
     assert.ok(calls.some((c) => c.a === 'chat-log-pref' && c.q.roomId === ROOM && c.q.on === true), '应打开当前房间持久化');
 
-    await openLog();
-    await w.webContents.executeJavaScript(`document.querySelector('#convMenu [data-act="clear"]').click()`);
+    await w.webContents.executeJavaScript(`document.getElementById('giClear').click()`);
     await wait(120);
     assert.equal(await w.webContents.executeJavaScript(`document.getElementById('confirmModal').hidden`), false);
     await w.webContents.executeJavaScript(`document.getElementById('confirmCancel').click()`);
     await wait(100);
     assert.equal(calls.some((c) => c.a === 'chat-log-clear'), false, '取消不应清空');
 
-    await openLog();
-    await w.webContents.executeJavaScript(`document.querySelector('#convMenu [data-act="clear"]').click()`);
+    await w.webContents.executeJavaScript(`document.getElementById('giClear').click()`);
     await wait(120);
     await w.webContents.executeJavaScript(`document.getElementById('confirmOk').click()`);
     await wait(150);
@@ -93,8 +89,9 @@ app.whenReady().then(async () => {
     state.roomPersist = false;
     prefOn = false;
     await wait(1200);
-    await openLog();
-    await w.webContents.executeJavaScript(`document.querySelector('#convMenu [data-act="persist"]').click()`);
+    await jsx(`document.getElementById('chatMore').click()`);
+    await wait(200);
+    await jsx(`document.getElementById('giPersist').click()`);
     await wait(220);
     assert.ok(calls.some((c) => c.a === 'chat-log-pref' && c.q.roomId === '' && c.q.on === true),
       '房间号缺失时也要把开关发出去，让主进程用上次的房间补');

@@ -119,6 +119,22 @@
     font-style: normal; font-size: 11px; font-weight: 600;
     color: #fff !important; line-height: 1;
   }
+  .mava img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+  /* 好友行用真头像：24px 比成员行小一号，带同一个状态点 */
+  .fmini .mava { flex: 0 0 24px; width: 24px; height: 24px; }
+  .fmini .mava i { font-size: 10px; }
+
+  /* 浏览未加入的群：只放本地记录，输入框不出现 */
+  .browse-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .browse-tip {
+    padding: 8px 14px; font-size: 11.5px; color: #8b95a7;
+    border-bottom: 1px solid rgba(255, 255, 255, .05);
+  }
+  .browse-tip b { color: #b9c2d2; }
+  .browse-log { flex: 1; overflow-y: auto; padding: 10px 14px; }
+  .browse-log .bmsg { font-size: 12px; color: #b9c2d2; margin-bottom: 7px; line-height: 1.5; }
+  .browse-log .bmsg b { color: #dfe5ef; font-weight: 600; margin-right: 5px; }
+  .browse-log .bempty { color: #6d7788; font-size: 12px; text-align: center; padding: 30px 0; }
   .mava .dot {
     position: absolute; right: -1px; bottom: -1px;
     width: 8px; height: 8px; flex: none;
@@ -247,6 +263,18 @@
   }
   #sideFriends .fmini-badge { color: #fff !important; }
   .fmini-empty { padding: 4px 8px 6px; color: var(--qc-sub, #6d7789); font-size: 11.5px; line-height: 1.55; }
+  .fmini-pin {
+    flex: 0 0 auto; font-size: 9px; color: #8b95a7; border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 4px; padding: 0 3px; line-height: 13px;
+  }
+  .dm-ava {
+    width: 26px; height: 26px; flex: 0 0 26px; border: 0; padding: 0;
+    border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+    cursor: pointer; color: #fff; font-size: 11px; font-weight: 600;
+    background: linear-gradient(160deg, hsl(var(--av-h, 220) 34% 58%), hsl(var(--av-h, 220) 32% 44%));
+  }
+  .dm-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .dm-id b { cursor: pointer; }
 
   /* 私聊页头：返回 + 对方名字 + 在线状态 */
   .dm-hd {
@@ -278,31 +306,236 @@
   .btn.wide { width: 100%; }
   .btn[disabled] { opacity: .45; cursor: not-allowed; }
 
-  .pane { min-height: 0; flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .tabs {
-    display: flex; gap: 2px; padding: 8px 10px 0;
-    border-bottom: 1px solid rgba(255, 255, 255, .07);
+  .pane { position: relative; min-height: 0; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+  /* ---------------- 左侧竖栏 ----------------
+     导航只占 56px 一列，侧栏和内容区从同一条水平线开始。
+     选中只用一个信号：药丸底色 + 图标变色，没有下划线。 */
+  .rail {
+    width: 56px; flex: 0 0 56px;
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 8px 0 6px;
+    border-right: 1px solid rgba(255, 255, 255, .07);
+    background: var(--qc-soft, rgba(255,255,255,.018));
   }
-  .tabs button {
-    border: 0; background: transparent; color: #8b95a7;
-    height: 30px; padding: 0 10px; border-radius: 8px 8px 0 0;
-    font-size: 12.5px; cursor: pointer; position: relative;
-    /* 多一个页签后，flex 默认会把每个按钮压窄，
-       中文就变成一字一行。宁可整体滚动，也不竖排。 */
-    flex: 0 0 auto; white-space: nowrap;
+  .rail button {
+    width: 40px; height: 36px; border: 0; border-radius: 10px;
+    background: transparent; color: var(--qc-sub, #8b95a7);
+    display: grid; place-items: center; cursor: pointer; position: relative;
+    -webkit-app-region: no-drag;
   }
-  .tabs button:hover { color: #dfe5ef; }
-  .tabs button.on { color: #fff; background: rgba(255, 255, 255, .05); }
-  .tabs button.on::after {
-    content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px;
-    height: 2px; border-radius: 2px; background: #5b8dff;
+  .rail button:hover { background: var(--qc-line, rgba(255,255,255,.06)); color: var(--qc-text, #dfe5ef); }
+  .rail button.on {
+    background: color-mix(in srgb, #5b8dff 17%, transparent);
+    color: var(--qc-accent, #a9c2ff);
   }
-  .tab-more {
-    margin-left: auto; border: 0; background: transparent; color: #8b95a7;
-    width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
-    font-size: 17px; line-height: 1;
+  .rail button svg {
+    width: 19px; height: 19px; fill: none; stroke: currentColor;
+    stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
   }
-  .tab-more:hover { color: #dfe5ef; background: rgba(255, 255, 255, .06); }
+  .rail .rail-me { width: 40px; height: 40px; margin-bottom: 6px; }
+  .rail .rail-set { margin-top: auto; }
+  .rail-ava {
+    width: 28px; height: 28px; border-radius: 50%; overflow: hidden;
+    display: grid; place-items: center;
+    background: linear-gradient(160deg, #5b8dff, #7a63c8);
+    color: #fff; font-size: 12px; font-weight: 600; line-height: 1;
+  }
+  .rail-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .rail-badge {
+    position: absolute; top: 0; right: 0; min-width: 15px; height: 15px;
+    padding: 0 4px; border-radius: 8px; background: #e25563; color: #fff;
+    font-size: 10px; line-height: 15px; text-align: center;
+    box-shadow: 0 0 0 2px #151b27;
+  }
+  .rail-badge.dot {
+    min-width: 8px; width: 8px; height: 8px; padding: 0; border-radius: 50%;
+    background: #8b95a7; top: 4px; right: 6px;
+  }
+
+  /* ---------------- 聊天头 ---------------- */
+  .chat-hd {
+    flex: 0 0 auto; display: flex; align-items: center; gap: 9px;
+    padding: 9px 12px 8px;
+    border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.06));
+    -webkit-app-region: drag;
+  }
+  .chat-hd .icon { -webkit-app-region: no-drag; margin-left: auto; }
+  .ch-ava {
+    width: 30px; height: 30px; border-radius: 9px; flex: 0 0 30px;
+    display: grid; place-items: center; overflow: hidden;
+    background: linear-gradient(160deg, #4d6fb8, #6b5aa8);
+    color: #fff; font-size: 13px; font-weight: 600; line-height: 1;
+  }
+  .ch-ava img { width: 100%; height: 100%; object-fit: cover; }
+  .ch-id { min-width: 0; display: flex; flex-direction: column; }
+  .ch-id b { font-size: 13px; font-weight: 600; color: var(--qc-text, #eef2f9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ch-id small { font-size: 10.5px; color: var(--qc-sub, #7d8798); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ---------------- 侧栏：群列表 ---------------- */
+  .groups-mini { padding: 2px 8px 4px; }
+  .group-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 8px; border-radius: 8px; cursor: default;
+    position: relative;
+  }
+  .group-row:hover { background: rgba(255, 255, 255, .05); }
+  .group-row.viewing { background: rgba(91, 141, 255, .10); }
+  .group-row.live .group-ava::after {
+    content: ""; position: absolute; right: -1px; bottom: -1px;
+    width: 7px; height: 7px; border-radius: 50%; background: #56d68b;
+    box-shadow: 0 0 0 2px #151b27;
+  }
+  .group-ava {
+    position: relative; flex: 0 0 26px; width: 26px; height: 26px;
+    border-radius: 8px; display: grid; place-items: center; overflow: hidden;
+    background: linear-gradient(160deg, hsl(var(--gh, 220) 30% 52%), hsl(var(--gh, 220) 28% 40%));
+    color: #fff; font-size: 12px !important; font-weight: 600;
+    line-height: 1 !important; padding: 0;
+  }
+  .group-ava img { width: 100%; height: 100%; object-fit: cover; }
+  .group-body { min-width: 0; flex: 1; }
+  .group-name { font-size: 12.5px; color: var(--qc-text, #dfe5ef); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .group-sub { font-size: 10.5px; color: var(--qc-sub, #748092); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .group-unread {
+    flex: 0 0 auto; min-width: 16px; height: 16px; padding: 0 4px;
+    border-radius: 8px; background: #e25563; color: #fff;
+    font-size: 10px; line-height: 16px; text-align: center;
+  }
+  .group-unread.muted { min-width: 8px; width: 8px; height: 8px; padding: 0; border-radius: 50%; background: #6d7788; }
+  .gnew {
+    margin-left: auto; border: 0; background: transparent; color: var(--qc-sub, #8b95a7);
+    width: 20px; height: 20px; border-radius: 6px; cursor: pointer; font-size: 15px; line-height: 1;
+  }
+  .gnew:hover { background: rgba(255, 255, 255, .08); color: var(--qc-text, #dfe5ef); }
+
+  /* 成员行悬停：铃铛旁出现一个「＋」，不用先进好友页 */
+  .mrow .add-friend {
+    flex: 0 0 auto; border: 0; background: rgba(91, 141, 255, .16); color: var(--qc-accent, #a9c2ff);
+    width: 20px; height: 20px; border-radius: 6px; cursor: pointer;
+    font-size: 13px; line-height: 1; display: none; place-items: center;
+  }
+  .mrow:hover .add-friend { display: grid; }
+  .mrow .add-friend:hover { background: rgba(91, 141, 255, .3); }
+
+  /* ---------------- 抽屉 / 弹层 ---------------- */
+  .drawer {
+    position: absolute; inset: 0; z-index: 30;
+    display: flex; flex-direction: column;
+    background: var(--qc-bg-1, #141822); border-left: 1px solid var(--qc-line, rgba(255,255,255,.06));
+    transform: translateX(102%); transition: transform .18s ease;
+  }
+  .drawer.on { transform: none; }
+  .drawer-hd {
+    flex: 0 0 44px; display: flex; align-items: center; gap: 8px;
+    padding: 0 10px 0 14px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.06));
+  }
+  .drawer-hd b { font-size: 13px; font-weight: 600; }
+  .drawer-body { flex: 1; overflow-y: auto; padding: 12px 14px 18px; }
+  .drawer-body::-webkit-scrollbar { width: 6px; }
+  .drawer-body::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(255, 255, 255, .14); }
+
+  .g-hero { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; }
+  .g-hero .g-big {
+    width: 48px; height: 48px; border-radius: 12px; flex: 0 0 48px;
+    display: grid; place-items: center; color: #fff; font-size: 19px; font-weight: 600;
+    line-height: 1; background: linear-gradient(160deg, #4d6fb8, #6b5aa8);
+  }
+  .g-hero b { display: block; font-size: 14px; }
+  .g-hero small { color: var(--qc-sub, #7d8798); font-size: 11px; }
+
+  .g-members { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 4px 0 14px; }
+  .g-members .gm { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; min-width: 0; }
+  .g-members .gm span { font-size: 9.5px; color: var(--qc-sub, #8b95a7); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .g-members .gm.add {
+    width: 38px; height: 38px; border-radius: 50%; border: 1px dashed var(--qc-line, rgba(255,255,255,.22));
+    display: grid; place-items: center; color: var(--qc-sub, #8b95a7); font-size: 18px; align-self: start;
+  }
+
+  .info-row {
+    display: flex; align-items: center; gap: 10px; min-height: 42px;
+    padding: 0 2px; border-bottom: 1px solid rgba(255, 255, 255, .05);
+    cursor: pointer; font-size: 12.5px;
+  }
+  .info-row .k { color: var(--qc-text, #b9c2d2); }
+  .info-row .v {
+    margin-left: auto; max-width: 58%; color: var(--qc-sub, #7d8798); font-size: 11.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .info-row .chev { color: #5f6a7d; flex: 0 0 auto; }
+  .info-row.static { cursor: default; }
+  .info-row .sw { flex: 0 0 auto; margin-left: auto; }
+  .gi-input {
+    margin-left: auto; width: 150px; height: 28px; font-size: 12px;
+    text-align: right; border: 0; background: transparent; color: #9aa4b6;
+    padding: 0;
+  }
+  .gi-input:focus {
+    text-align: left; padding: 0 7px; border-radius: 6px;
+    background: var(--qc-line, rgba(255,255,255,.06)); color: #e8ecf4;
+  }
+
+  /* 名片 / 资料卡 */
+  .pop-mask {
+    position: absolute; inset: 0; z-index: 40; background: rgba(0, 0, 0, .45);
+    display: grid; place-items: center; padding: 18px;
+  }
+  .card-pop {
+    width: 300px; max-width: 100%; max-height: 100%; overflow-y: auto;
+    border-radius: 16px; border: 1px solid var(--qc-line, rgba(255,255,255,.10));
+    background: var(--qc-bg-1, #1a1f2b); box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+    padding: 14px 16px 16px; position: relative;
+  }
+  .card-pop .close { position: absolute; right: 8px; top: 8px; }
+  .card-pop .ava-wrap { display: flex; justify-content: center; margin: 6px 0 8px; position: relative; }
+  .card-pop .ava-68 {
+    width: 68px; height: 68px; border-radius: 50%; overflow: hidden;
+    display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 26px; line-height: 1;
+    background: linear-gradient(160deg, hsl(var(--av-h, 220) 36% 56%), hsl(var(--av-h, 220) 34% 42%));
+  }
+  .card-pop .ava-68 img { width: 100%; height: 100%; object-fit: cover; }
+  .card-pop .cam {
+    position: absolute; left: 50%; margin-left: 22px; bottom: 0;
+    width: 24px; height: 24px; border-radius: 50%; border: 2px solid #1a1f2b;
+    background: #5b8dff; color: #fff; font-size: 11px; cursor: pointer;
+  }
+  .card-pop h3 { margin: 0; text-align: center; font-size: 16px; }
+  .card-pop .sub { text-align: center; color: var(--qc-sub, #8b95a7); font-size: 11px; margin-top: 2px; }
+  .card-pop .bio {
+    margin: 10px 0 0; font-size: 12px; color: var(--qc-text, #c3cbdb); line-height: 1.6;
+    text-align: center; white-space: pre-wrap; word-break: break-word;
+  }
+  .card-pop .tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 9px; }
+  .card-pop .tag {
+    font-size: 10.5px; color: var(--qc-text, #a9c2ff); background: var(--qc-soft, rgba(91, 141, 255, .13));
+    border: 1px solid var(--qc-line, transparent);
+    border-radius: 999px; padding: 2px 8px;
+  }
+  .card-pop .meta { text-align: center; font-size: 10.5px; color: var(--qc-dim, #6d7788); margin-top: 8px; }
+  .card-pop .acts { display: flex; gap: 8px; margin-top: 14px; }
+  .card-pop .acts .btn { flex: 1; height: 34px; }
+  .card-pop .tag-edit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .card-pop .tag-edit .tag { cursor: pointer; border: 1px solid transparent; }
+  .card-pop .tag-edit .tag.on {
+    border-color: var(--qc-accent, #5b8dff) !important;
+    background: var(--qc-accent, #5b8dff) !important;
+    color: #fff !important;
+  }
+  .card-pop .tag-edit .tag.custom { border-style: dashed; }
+  .card-pop .field { margin-top: 10px; }
+  .card-pop .field label { display: block; font-size: 11px; color: var(--qc-sub, #8b95a7); margin-bottom: 3px; }
+  .card-pop .field input { width: 100%; height: 30px; }
+  .card-pop .presets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; margin-top: 6px; }
+  .card-pop .preset {
+    width: 38px; height: 38px; border-radius: 50%; border: 1px solid transparent;
+    display: grid; place-items: center; font-size: 20px; cursor: pointer;
+    background: var(--qc-line, rgba(255,255,255,.06));
+  }
+  .card-pop .preset.on {
+    border: 2px solid var(--qc-accent, #5b8dff) !important;
+    background: color-mix(in srgb, var(--qc-accent, #5b8dff) 18%, transparent) !important;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--qc-accent, #5b8dff) 25%, transparent);
+  }
 
   .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .body[hidden] { display: none; }
@@ -766,9 +999,6 @@
   .hd{background:linear-gradient(110deg,#283759,#1b253d);border-bottom:1px solid #a9bfff25;}
   .ttl{letter-spacing:.5px;color:#edf3ff;}
   .side{background:#111a2b99;}
-  .tabs{gap:6px;padding:10px 14px;background:#15203766;}
-  .tabs button{border-radius:10px;transition:background .18s,color .18s;}
-  .tabs button.on{background:linear-gradient(120deg,#4268bc,#6857aa);color:#fff;box-shadow:0 3px 12px #080e2433;}
   .play-intro{padding:16px;margin-bottom:18px;border:1px solid #acbdff26;border-radius:14px;background:linear-gradient(120deg,#546da22b,#8264a31c);}
   .play-intro b{font-size:17px;color:#ecf2ff;}.play-intro p{font-size:12px;color:#b6c5df;line-height:1.7;margin:7px 0 0;}
   .card{border-radius:14px;min-height:86px;background:linear-gradient(140deg,#34466a44,#22304b55);border:1px solid #adc7ff24;transition:transform .18s,border-color .18s,background .18s;}
@@ -780,7 +1010,7 @@
   .sec{border:1px solid #9bb4e322;border-radius:12px;padding:14px;background:#1f2d4522;}
   .btn.primary{background:linear-gradient(120deg,#4779df,#7564d6);box-shadow:0 4px 12px #172c6733;}
   button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #b9ceff;outline-offset:3px;}
-  @media(prefers-reduced-motion:reduce){.card,.tabs button{transition:none}.card:not(:disabled):hover{transform:none}}
+  @media(prefers-reduced-motion:reduce){.card{transition:none}.card:not(:disabled):hover{transform:none}}
 
   .friends-page { overflow:auto; padding:18px; min-height:0; }
   .friends-page h2 { margin:0 0 8px; font-size:20px; }
@@ -1312,12 +1542,37 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
   </header>
 
   <div class="main">
+    <!-- 左侧竖栏：导航只占一列，侧栏和内容区从同一条水平线开始。
+         以前四个文字页签横在右栏顶部，看起来像贴歪了的第二层标题。 -->
+    <nav class="rail" aria-label="主导航">
+      <button class="rail-me" id="railMe" type="button" title="我的名片" aria-label="我的名片">
+        <span class="rail-ava" id="railAva">我</span>
+      </button>
+      <button data-tab="chat" class="on" type="button" title="聊天" aria-label="聊天">
+        <svg viewBox="0 0 24 24"><path d="M4 5.5h16v10H9.5L5 19V15.5H4z"/></svg>
+        <span class="rail-badge" id="chatBadge" hidden></span>
+      </button>
+      <button data-tab="friends" type="button" title="好友" aria-label="好友">
+        <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.4c2.6-.3 4.6 1.3 5 4.1"/></svg>
+        <span class="rail-badge" id="friendBadge" hidden></span>
+      </button>
+      <button data-tab="mail" type="button" title="信箱" aria-label="信箱">
+        <svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4.5 7l7.5 6 7.5-6"/></svg>
+        <span class="rail-badge" id="mailBadge" hidden></span>
+      </button>
+      <button data-tab="play" type="button" title="互动" aria-label="互动">
+        <svg viewBox="0 0 24 24"><path d="M12 3.5l2.1 4.4 4.8.6-3.5 3.3.9 4.7-4.3-2.3-4.3 2.3.9-4.7L5.1 8.5l4.8-.6z"/></svg>
+      </button>
+      <button data-tab="set" class="rail-set" type="button" title="设置" aria-label="设置">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18"/></svg>
+      </button>
+    </nav>
     <aside class="side">
       <!-- 整条侧栏共用一个滚动区：房间卡 + 好友 + 成员。
            以前好友和成员各自滚，窗口一矮就出现两条滚动条，
            成员列表还会被挤到只剩一行。底部按钮固定在滚动区外面。 -->
       <div class="side-scroll">
-      <!-- 留言放最上面：先回答「我现在什么状态」，再回答「我在哪间房」。
+      <!-- 留言放最上面：先回答「我现在什么状态」，再回答「我认识谁、在哪」。
            它和成员列表不是一类东西，夹在好友和成员之间会把两段读成一段。 -->
       <div class="my-note" id="myNote" role="button" tabindex="0" title="立一块木牌，让朋友知道你去干嘛了">
         <span class="mn-ico">🪧</span>
@@ -1326,32 +1581,29 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
           <span class="mn-text empty" id="myNoteText">还没立牌子</span>
         </span>
       </div>
-      <!-- 侧栏第一层是「房间」：先回答「我在哪、还有谁、还能进几个人」，
-           再回答「有哪些好友」。Discord 的服务器头、QQ 的群资料都是这个顺序。 -->
-      <div class="room-card" id="roomCard" aria-live="polite"></div>
-      <!-- 入房申请是房间级事件，必须出现在房间区域，不能埋在好友页签里 -->
-      <div class="room-req" id="roomReqs" hidden></div>
-      <!-- 好友在上面，成员在下面：点好友直接进私聊，点成员只是选中互动对象 -->
+      <!-- 好友是「人」，群是「场景」：人排在场景前面。 -->
       <div class="side-hd">好友 <b id="friendCount">0</b></div>
       <div class="friends-mini" id="sideFriends"></div>
-      <div class="side-hd">房间成员 <b id="memberCount">0</b></div>
+      <div class="side-hd">群聊 <b id="groupCount">0</b>
+        <button class="gnew" id="btnNewGroup" type="button" title="新建群聊" aria-label="新建群聊">＋</button>
+      </div>
+      <!-- 单击只浏览本地记录，双击才连上；未加入的群不显示成员身份。 -->
+      <div class="groups-mini" id="sideGroups"></div>
+      <!-- 入房申请是「当前这个群」的事，放在群列表和成员之间。 -->
+      <div class="room-req" id="roomReqs" hidden></div>
+      <div class="side-hd" id="memberHd">群成员 <b id="memberCount">0</b></div>
       <div class="members" id="members"></div>
       </div><!-- /side-scroll -->
       <div class="side-ft">
         <button class="btn primary wide" id="btnInvite">邀请朋友</button>
-        <button class="btn ghost wide" id="btnLeave">离开房间</button>
+        <button class="btn ghost wide" id="btnLeave">退出群聊</button>
       </div>
+      <!-- 旧房间卡的渲染目标还留着：存档里的房间号/人数由群聊行接管，
+           这里只做隐藏容器，避免老代码找不到节点。 -->
+      <div class="room-card" id="roomCard" hidden aria-hidden="true"></div>
     </aside>
 
     <section class="pane">
-      <nav class="tabs">
-        <button data-tab="chat" class="on">聊天 <span class="tab-badge" id="chatBadge" hidden></span></button>
-        <button data-tab="friends">好友 <span id="friendBadge"></span></button>
-        <button data-tab="mail">信箱 <span id="mailBadge"></span></button>
-        <button data-tab="play">互动</button>
-        <button data-tab="set">设置</button>
-        <button class="tab-more" id="chatMore" type="button" title="聊天设置" hidden>⋯</button>
-      </nav>
 
       <!-- 信箱：短 ID + 收件箱。默认关闭时只说明怎么开，不画假控件。 -->
       <div class="body" id="tab-mail" hidden>
@@ -1391,6 +1643,21 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
 
       <!-- 聊天 -->
       <div class="body" id="tab-chat">
+        <!-- 群聊头：先回答「这是哪个群、几个人在线」，再进消息。
+             以前没有这一层，群名只在侧栏卡片上，聊天时反而看不到。 -->
+        <div class="chat-hd" id="chatHd">
+          <div class="ch-ava" id="chatAva" aria-hidden="true">群</div>
+          <div class="ch-id">
+            <b id="chatName">还没有进群</b>
+            <small id="chatSub">单击群聊查看记录，双击加入</small>
+          </div>
+          <button class="icon" id="chatMore" type="button" title="聊天信息" hidden>⋯</button>
+        </div>
+        <!-- 单击未加入的群：只看本地记录，不发消息、不显示成员身份 -->
+        <div class="browse-pane" id="browsePane" hidden>
+          <div class="browse-tip" id="browseTip"></div>
+          <div class="browse-log" id="browseLog"></div>
+        </div>
         <div class="onboard" id="onboard">
           <h2>和朋友一起养</h2>
           <p>同一个房间的桌宠会走到你的桌面上，可以聊天、摸头、击掌。<br>加入同一房间后才能互相看见；关闭此面板不会退出房间。</p>
@@ -1427,8 +1694,9 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
       <div class="body" id="tab-dm" hidden>
         <div class="dm-hd">
           <button class="icon" id="dmBack" type="button" title="返回房间聊天（Esc）">‹</button>
+          <button class="dm-ava" id="dmAva" type="button" title="看 TA 的资料卡" aria-label="看资料卡"></button>
           <div class="dm-id">
-            <b id="dmName">好友</b>
+            <b id="dmName" role="button" tabindex="0" title="看 TA 的资料卡">好友</b>
             <small id="dmSub">私聊</small>
           </div>
           <button class="btn ghost" id="dmJoin" type="button" hidden>申请进 TA 的房间</button>
@@ -1614,6 +1882,21 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
           <span class="msg" id="saveMsg"></span>
           <button class="btn primary" id="btnSave">保存</button>
         </div>
+      </div>
+
+      <!-- 聊天信息：从标题栏下方盖住右栏，保留左上角返回。
+           微信的群资料就是这个层级；不是弹窗，也不挤占侧栏。 -->
+      <div class="drawer" id="groupInfo" hidden aria-hidden="true">
+        <div class="drawer-hd">
+          <button class="icon" id="giBack" type="button" title="返回聊天">‹</button>
+          <b id="giTitle">聊天信息</b>
+        </div>
+        <div class="drawer-body" id="giBody"></div>
+      </div>
+
+      <!-- 名片 / 资料卡：自己的是可编辑名片，别人的是只读资料卡 -->
+      <div class="pop-mask" id="cardMask" hidden>
+        <div class="card-pop" id="cardPop" role="dialog" aria-modal="true"></div>
       </div>
     </section>
   </div>

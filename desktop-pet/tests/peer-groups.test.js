@@ -1,0 +1,116 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { PeerGroups, MAX_GROUPS } = require('../peer-groups');
+
+function tmp() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'qc-groups-'));
+}
+const SAFE = {
+  isEncryptionAvailable: () => true,
+  encryptString: (s) => Buffer.from('enc:' + s, 'utf8'),
+  decryptString: (b) => b.toString('utf8').slice(4)
+};
+const INVITE = 'QC2.' + 'A'.repeat(40);
+
+test('upsert 新建群并列出', () => {
+  const dir = tmp();
+  const g = new PeerGroups({ file: path.join(dir, 'g.json'), safe: SAFE });
+  const r = g.upsert({ roomId: 'room-abc123', invite: INVITE, name: '我的群' });
+  assert.equal(r.ok, true);
+  assert.equal(r.row.name, '我的群');
+  assert.equal(g.list().length, 1);
+  assert.equal(g.get('room-abc123').invite, INVITE);
+});
+
+test('落盘后新实例能读回', () => {
+  const file = path.join(tmp(), 'g.json');
+  const a = new PeerGroups({ file, safe: SAFE });
+  a.upsert({ roomId: 'room-abc123', invite: INVITE, name: '群一' });
+  a.rename('room-abc123', '夜猫子');
+  a.setMuted('room-abc123', true);
+  const b = new PeerGroups({ file, safe: SAFE });
+  const row = b.get('room-abc123');
+  assert.equal(row.alias, '夜猫子');
+  assert.equal(row.muted, true);
+});
+
+test('邀请码不以明文写进磁盘', () => {
+  const file = path.join(tmp(), 'g.json');
+  const g = new PeerGroups({ file, safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE, name: '群一' });
+  const raw = fs.readFileSync(file, 'utf8');
+  assert.equal(raw.includes('QC2.'), false);
+  assert.equal(JSON.parse(raw).enc, 1);
+});
+
+test('再次 upsert 不覆盖用户改过的群名', () => {
+  const g = new PeerGroups({ file: path.join(tmp(), 'g.json'), safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  g.rename('room-abc123', '加班群');
+  g.upsert({ roomId: 'room-abc123', invite: INVITE, name: '别的名字' });
+  assert.equal(g.get('room-abc123').alias, '加班群');
+});
+
+test('群名和昵称按字素截断，去掉控制字符', () => {
+  const g = new PeerGroups({ file: path.join(tmp(), 'g.json'), safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  g.rename('room-abc123', '一二三四五六七八九十一二三四五六七');
+  assert.equal(Array.from(g.get('room-abc123').alias).length, 16);
+  g.setNick('room-abc123', '阿\u0001寻');
+  assert.equal(g.get('room-abc123').roomNick, '阿寻');
+});
+
+test('最多 20 个群，超出淘汰最久没去的', () => {
+  const g = new PeerGroups({ file: path.join(tmp(), 'g.json'), safe: SAFE });
+  for (let i = 0; i < MAX_GROUPS; i++) {
+    g.upsert({ roomId: 'room-' + String(i).padStart(6, '0'), invite: INVITE });
+  }
+  assert.equal(g.list().length, MAX_GROUPS);
+  const first = g.list().sort((a, b) => a.lastAt - b.lastAt)[0];
+  g.upsert({ roomId: 'room-new999', invite: INVITE });
+  assert.equal(g.list().length, MAX_GROUPS);
+  assert.equal(g.get(first.roomId), null);
+  assert.ok(g.get('room-new999'));
+});
+
+test('人数快照、未读与已读', () => {
+  const g = new PeerGroups({ file: path.join(tmp(), 'g.json'), safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  g.touch('room-abc123', 5);
+  assert.equal(g.get('room-abc123').lastCount, 5);
+  g.setUnread('room-abc123', 3);
+  assert.equal(g.get('room-abc123').unread, 3);
+  g.markRead('room-abc123');
+  assert.equal(g.get('room-abc123').unread, 0);
+});
+
+test('删除群', () => {
+  const g = new PeerGroups({ file: path.join(tmp(), 'g.json'), safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  assert.equal(g.remove('room-abc123').ok, true);
+  assert.equal(g.list().length, 0);
+  assert.equal(g.remove('room-abc123').ok, false);
+});
+
+test('拒绝非法 roomId，坏文件不抛', () => {
+  const dir = tmp();
+  const file = path.join(dir, 'g.json');
+  fs.writeFileSync(file, '{不是 json');
+  const g = new PeerGroups({ file, safe: SAFE });
+  assert.deepEqual(g.list(), []);
+  assert.equal(g.upsert({ roomId: 'x', invite: INVITE }).ok, false);
+  assert.equal(g.rename('nope', 'x').ok, false);
+});
+
+test('加密不可用时不写盘，但内存里仍可用', () => {
+  const file = path.join(tmp(), 'g.json');
+  const off = { isEncryptionAvailable: () => false, encryptString: () => Buffer.from(''), decryptString: () => '' };
+  const g = new PeerGroups({ file, safe: off });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  assert.equal(g.list().length, 1);
+  assert.equal(fs.existsSync(file), false);
+});

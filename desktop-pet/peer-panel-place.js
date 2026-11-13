@@ -102,8 +102,8 @@
   function normalizePlacement(raw) {
     const o = (raw && typeof raw === 'object') ? raw : {};
     const out = {
-      width: Math.round(num(o.width, 560)),
-      height: Math.round(num(o.height, 660)),
+      width: Math.round(num(o.width, 620)),
+      height: Math.round(num(o.height, 700)),
       displayId: null,
       x: null,
       y: null
@@ -123,8 +123,8 @@
   function placementFromBounds(bounds, display) {
     const b = bounds || {};
     return {
-      width: Math.round(num(b.width, 560)),
-      height: Math.round(num(b.height, 660)),
+      width: Math.round(num(b.width, 620)),
+      height: Math.round(num(b.height, 700)),
       x: Math.round(num(b.x, 0)),
       y: Math.round(num(b.y, 0)),
       displayId: display && Number.isFinite(Number(display.id)) ? Number(display.id) : 0
@@ -140,8 +140,8 @@
     const a = area || { x: 0, y: 0, width: 1280, height: 800 };
     const maxW = Math.max(460, a.width - 16);
     const maxH = Math.max(420, a.height - 16);
-    const width = Math.round(Math.min(1100, maxW, Math.max(460, num(saved && saved.width, 560))));
-    const height = Math.round(Math.min(1000, maxH, Math.max(420, num(saved && saved.height, 660))));
+    const width = Math.round(Math.min(1100, maxW, Math.max(460, num(saved && saved.width, 620))));
+    const height = Math.round(Math.min(1000, maxH, Math.max(420, num(saved && saved.height, 700))));
 
     const loX = a.x + 8;
     const hiX = a.x + a.width - width - 8;

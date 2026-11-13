@@ -58,8 +58,8 @@ test('老配置文件只有宽高：补默认值，按第一次打开处理', ()
 test('配置文件损坏 / 空值：回到默认尺寸，不抛异常', () => {
   for (const bad of [null, undefined, {}, { width: 'x', height: null }, [], 'hi']) {
     const p = normalizePlacement(bad);
-    assert.equal(p.width, 560);
-    assert.equal(p.height, 660);
+    assert.equal(p.width, 620);
+    assert.equal(p.height, 700);
     assert.equal(p.x, null);
   }
 });

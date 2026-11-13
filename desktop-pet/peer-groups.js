@@ -1,0 +1,230 @@
+'use strict';
+/* ============================================================
+ * 群列表（多群聊的本地索引）
+ * ------------------------------------------------------------
+ * 当前客户端同一时间只连一个房间（Trystero 单连接）。这里存的是
+ * 「我去过哪些群」：邀请码、本地群名、上次看到的人数、免打扰、
+ * 我在这个群的昵称、上次离开时的未读。
+ *
+ * 关键约束：
+ *   - 邀请码里带房间密码，整份文件必须走 safeStorage 加密；
+ *     加密不可用时不落盘（宁可这次会话丢列表，也不能明文写钥匙）。
+ *   - 群名是本地备注，不广播、不签名；对方看不到你给它起的名字。
+ *   - 最多 20 个，和 RoomChat 的上限保持一致。
+ * ============================================================ */
+const fs = require('fs');
+const path = require('path');
+
+const MAX_GROUPS = 20;
+const ROOM_RE = /^[-\w]{6,64}$/;
+const MAX_INVITE = 512;
+const MAX_NAME = 16;
+const MAX_NICK = 24;
+
+function cleanText(s, max) {
+  return Array.from(String(s == null ? '' : s)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()).slice(0, max).join('');
+}
+
+function cleanRow(r) {
+  if (!r || typeof r !== 'object') return null;
+  const roomId = String(r.roomId || '');
+  if (!ROOM_RE.test(roomId)) return null;
+  const invite = String(r.invite || '').slice(0, MAX_INVITE);
+  return {
+    roomId: roomId,
+    invite: invite,
+    name: cleanText(r.name, MAX_NAME) || ('群聊 ' + roomId.slice(0, 4)),
+    alias: cleanText(r.alias, MAX_NAME),
+    addedAt: Math.max(0, Number(r.addedAt) || 0),
+    lastAt: Math.max(0, Number(r.lastAt) || 0),
+    lastCount: Math.max(0, Math.min(99, Math.round(Number(r.lastCount) || 0))),
+    lastCountAt: Math.max(0, Number(r.lastCountAt) || 0),
+    muted: r.muted === true,
+    roomNick: cleanText(r.roomNick, MAX_NICK),
+    unread: Math.max(0, Math.min(999, Math.round(Number(r.unread) || 0)))
+  };
+}
+
+class PeerGroups {
+  constructor(o) {
+    const opts = o || {};
+    this.file = opts.file || '';
+    this.safe = (opts.safe && typeof opts.safe.isEncryptionAvailable === 'function') ? opts.safe : null;
+    this.canEncrypt = !!(this.safe && this.safe.isEncryptionAvailable());
+    this.onError = typeof opts.onError === 'function' ? opts.onError : () => {};
+    this.rows = new Map();
+    this.timer = 0;
+    this.load();
+  }
+
+  load() {
+    if (!this.file) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      if (!raw || typeof raw !== 'object') return;
+      let body = raw;
+      if (raw.enc) {
+        if (!this.canEncrypt) return;
+        body = JSON.parse(this.safe.decryptString(Buffer.from(String(raw.data || ''), 'base64')));
+      }
+      const list = body && Array.isArray(body.groups) ? body.groups : [];
+      for (const item of list.slice(0, MAX_GROUPS)) {
+        const row = cleanRow(item);
+        if (row) this.rows.set(row.roomId, row);
+      }
+    } catch (e) {}
+  }
+
+  save(force) {
+    if (!this.file) return;
+    if (!this.canEncrypt) return;
+    if (!force) {
+      if (this.timer) return;
+      this.timer = setTimeout(() => { this.timer = 0; this.flush(); }, 500);
+      if (this.timer.unref) this.timer.unref();
+      return;
+    }
+    if (this.timer) { clearTimeout(this.timer); this.timer = 0; }
+    this.flush();
+  }
+
+  flush() {
+    if (!this.file || !this.canEncrypt) return;
+    try {
+      const body = JSON.stringify({ v: 1, groups: this.list() });
+      const payload = JSON.stringify({
+        v: 1, enc: 1,
+        data: this.safe.encryptString(body).toString('base64')
+      });
+      const tmp = this.file + '.tmp';
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      fs.writeFileSync(tmp, payload);
+      fs.renameSync(tmp, this.file);
+    } catch (e) {
+      try { this.onError('groups-save'); } catch (err) {}
+    }
+  }
+
+  list() {
+    return Array.from(this.rows.values())
+      .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))
+      .map((r) => Object.assign({}, r));
+  }
+
+  get(roomId) {
+    const r = this.rows.get(String(roomId || ''));
+    return r ? Object.assign({}, r) : null;
+  }
+
+  /* 建房/进房都走这里。已存在时不覆盖用户改过的群名和别名。 */
+  upsert(o) {
+    const q = o || {};
+    const roomId = String(q.roomId || '');
+    if (!ROOM_RE.test(roomId)) return { ok: false, reason: 'bad-room' };
+    const now = Date.now();
+    let row = this.rows.get(roomId);
+    if (!row) {
+      if (this.rows.size >= MAX_GROUPS) {
+        /* 淘汰最久没去的；当前这间刚进来，一定有 lastAt。 */
+        const oldest = Array.from(this.rows.values()).sort((a, b) => (a.lastAt || 0) - (b.lastAt || 0))[0];
+        if (oldest) this.rows.delete(oldest.roomId);
+      }
+      row = {
+        roomId: roomId,
+        invite: String(q.invite || '').slice(0, MAX_INVITE),
+        name: cleanText(q.name, MAX_NAME) || ('群聊 ' + roomId.slice(0, 4)),
+        alias: '',
+        addedAt: now,
+        lastAt: now,
+        lastCount: 0,
+        lastCountAt: 0,
+        muted: false,
+        roomNick: '',
+        unread: 0
+      };
+      this.rows.set(roomId, row);
+    } else {
+      if (q.invite) row.invite = String(q.invite).slice(0, MAX_INVITE);
+      if (q.name && !row.alias && row.name.startsWith('群聊 ')) row.name = cleanText(q.name, MAX_NAME);
+      row.lastAt = now;
+    }
+    this.save(true);
+    return { ok: true, row: Object.assign({}, row) };
+  }
+
+  rename(roomId, alias) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    r.alias = cleanText(alias, MAX_NAME);
+    this.save(true);
+    return { ok: true, alias: r.alias };
+  }
+
+  setNick(roomId, nick) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    r.roomNick = cleanText(nick, MAX_NICK);
+    this.save(true);
+    return { ok: true, roomNick: r.roomNick };
+  }
+
+  setMuted(roomId, on) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    r.muted = !!on;
+    this.save(true);
+    return { ok: true, muted: r.muted };
+  }
+
+  /* 只在人数变化或超过 30 秒时才写盘：成员进出可能连续触发。
+     未读一起带过来：免打扰的群靠它显示灰点，不能等下次切回来才知道。 */
+  touch(roomId, count, unread) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    const now = Date.now();
+    const n = Math.max(0, Math.min(99, Math.round(Number(count) || 0)));
+    r.lastAt = now;
+    if (unread != null) {
+      const u = Math.max(0, Math.min(999, Math.round(Number(unread) || 0)));
+      if (u !== r.unread) { r.unread = u; this.save(); }
+    }
+    if (n !== r.lastCount || now - (r.lastCountAt || 0) > 30000) {
+      r.lastCount = n;
+      r.lastCountAt = now;
+      this.save();
+    }
+    return { ok: true };
+  }
+
+  setUnread(roomId, n) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    const v = Math.max(0, Math.min(999, Math.round(Number(n) || 0)));
+    if (v === r.unread) return { ok: true };
+    r.unread = v;
+    this.save();
+    return { ok: true };
+  }
+
+  markRead(roomId) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    if (r.unread === 0) return { ok: true };
+    r.unread = 0;
+    this.save(true);
+    return { ok: true };
+  }
+
+  remove(roomId) {
+    const had = this.rows.delete(String(roomId || ''));
+    if (had) this.save(true);
+    return { ok: had };
+  }
+
+  flushNow() { this.save(true); }
+}
+
+module.exports = { PeerGroups, cleanText, MAX_GROUPS, MAX_INVITE };

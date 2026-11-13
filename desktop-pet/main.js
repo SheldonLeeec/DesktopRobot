@@ -30,6 +30,8 @@ const { PetUpdater } = require('./peer-update');
 const voiceStore = require('./peer-voice');
 const { Dm } = require('./peer-dm');
 const { RoomChat } = require('./peer-room-chat');
+const { PeerGroups } = require('./peer-groups');
+const { AvatarStore } = require('./peer-avatar');
 const { state: peerVersionState, menuTitle: peerMenuTitle } = require('./peer-version');
 const autoStart = require('./autostart');
 const {
@@ -37,6 +39,7 @@ const {
   deriveRoomId, deriveEpoch, newRoomKey, newSecret
 } = require('./peer-identity');
 const { DEFAULT_PEER_CONFIG, validatePatch, pickPeerFields, publicSnapshot, shouldAutoJoin } = require('./peer-schema');
+const { AVATAR_PRESETS } = require('./peer-proto');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -1023,6 +1026,8 @@ function peerSend(cmd) {
 let friends = null;
 let dm = null;
 let roomChat = null;
+let peerGroups = null;
+let avatars = null;
 
 /* 私聊实例跟着好友实例一起建：好友通道一上线就能收私聊，
    不用等面板先发一条命令，把回调装晚了会漏掉刚上线的第一条。 */
@@ -1076,16 +1081,69 @@ function getRoomChat() {
   return roomChat;
 }
 
+/* 群列表：邀请码在里面，必须加密；加密不可用时只在内存里活这一次会话。 */
+function getGroups() {
+  if (!peerGroups) {
+    peerGroups = new PeerGroups({
+      file: path.join(app.getPath('userData'), 'peer-groups-v1.json'),
+      safe: safeStorage,
+      onError: () => {}
+    });
+  }
+  return peerGroups;
+}
+
+function getAvatars() {
+  if (!avatars) {
+    avatars = new AvatarStore({
+      dir: path.join(app.getPath('userData'), 'peer-avatar'),
+      onError: () => {}
+    });
+  }
+  return avatars;
+}
+
+/* 我现在的头像：有本地照片就用照片（版本 = 内容哈希），
+   否则用配置里的预设；两者都没有就返回 null，面板走首字兜底。
+   选预设时会删照片、选照片时会把预设清空，所以「有没有文件」就是权威来源。 */
+function selfAvatarInfo(cfg) {
+  const fp = peerIdentity ? peerIdentity.fp : '';
+  const store = getAvatars();
+  if (fp && store.has(fp)) {
+    return { av: { k: 'photo', i: '', v: store.version(fp) }, data: store.dataUrl(fp) };
+  }
+  const preset = String((cfg && cfg.peerAvatar) || '');
+  if (preset) return { av: { k: 'preset', i: preset, v: '' }, data: '' };
+  return { av: null, data: '' };
+}
+
+function profileTags(cfg) {
+  return String((cfg && cfg.peerTags) || '').split('|')
+    .map((t) => t.trim()).filter(Boolean).slice(0, 5);
+}
+
+/* 只认我们自己的图片 dataURL：base64 里不允许出现换行/空白，
+   防止有人用超长字符串绕过长度检查。 */
+function dataUrlBuffer(s) {
+  const m = /^data:image\/(?:jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(String(s || ''));
+  if (!m) return null;
+  try { return Buffer.from(m[1], 'base64'); } catch (e) { return null; }
+}
+
 function getFriends() {
   if (!friends && peerIdentity) {
     const { Friends } = require('./peer-friends');
+    const cfg0 = loadConfig();
     friends = new Friends({ identity: peerIdentity, safe: safeStorage,
       /* 版本随 presence 报给好友：对方据此判断该不该发照片、能不能等已读。
          不传就永远是空串，等于把所有人都当旧版。 */
       version: app.getVersion(),
       /* 昵称同理：改完名字要让好友列表和房间成员都跟着变，
          而不是等下次加好友才刷。 */
-      nick: loadConfig().peerNick || '',
+      nick: cfg0.peerNick || '',
+      bio: cfg0.peerBio || '',
+      tags: profileTags(cfg0),
+      avatar: selfAvatarInfo(cfg0).av,
       file: path.join(app.getPath('userData'), 'friends-v1.json'), transport: cmd => {
         if (cmd.action === 'friends-sync') { const cfg=loadConfig(); cmd.relayUrls=cfg.peerRelayUrls; cmd.turn=cfg.peerTurn; }
         return peerSend(cmd);
@@ -1220,6 +1278,12 @@ ipcMain.handle('peer:mail', async (e, action, arg) => {
 });
 
 function peerConnectArgs(cfg, room) {
+  const ava = selfAvatarInfo(cfg);
+  /* 我在本群的昵称：群资料里单独设过就用它，否则用全局昵称。
+     只影响 hello/state 里的 nick，不改配置里的总昵称。 */
+  const roomRow = room && room.roomId ? getGroups().get(room.roomId) : null;
+  const nick = (roomRow && roomRow.roomNick) ||
+    cfg.peerNick || ('小蓝-' + String(peerIdentity ? peerIdentity.fp : '').slice(0, 2));
   return {
     action: 'connect',
     roomId: room.roomId,
@@ -1232,7 +1296,7 @@ function peerConnectArgs(cfg, room) {
     /* 开了持久化的房间在连接时把旧记录带过去；没开就是空数组。
        渲染层直接 seed 到 chatLog，不再逐条触发写盘。 */
     history: getRoomChat().history(room.roomId),
-    nick: cfg.peerNick || ('小蓝-' + String(peerIdentity ? peerIdentity.fp : '').slice(0, 2)),
+    nick: nick,
     /* 本机版本号：随 hello 发出去，朋友右键我时能看到。
        打包后 app.getVersion() 读的是 package.json，和更新站点的版本同源。 */
     ver: app.getVersion(),
@@ -1243,6 +1307,11 @@ function peerConnectArgs(cfg, room) {
     /* 进房时把「我的木牌」和两个隐私开关一起带上：
        第一次 state 还没发出去的时候，对面就已经能看到牌子和活动。 */
     note: cfg.peerNote || '',
+    bio: cfg.peerBio || '',
+    tags: profileTags(cfg),
+    avatar: ava.av,
+    /* 照片本体随连接参数带一次（约 4-6KB）；预设头像这里是空串。 */
+    avatarData: ava.data,
     allowDing: cfg.peerAllowDing !== false,
     shareActivity: cfg.peerShareActivity !== false
   };
@@ -1305,6 +1374,7 @@ function createRoom() {
   /* 手动建房后，页面重载也应该回到这间，而不是开机时那间 */
   if (bootJoin) { bootJoin.fired = true; bootJoin.invite = room.invite; }
   try { clipboard.writeText(room.invite); } catch (e) {}
+  try { getGroups().upsert({ roomId: room.roomId, invite: room.invite, name: '我的群' }); } catch (e) {}
   peerSend(peerConnectArgs(cfg, room));
   return { ok: true, invite: room.invite, roomId: room.roomId, roomEpoch: room.roomEpoch };
 }
@@ -1329,6 +1399,7 @@ function joinRoom(text) {
     roomEpoch: deriveEpoch(p.roomKey),
     ownerFp: p.coordinatorFp || ''
   };
+  try { getGroups().upsert({ roomId: room.roomId, invite: room.invite, name: '群聊 ' + room.roomId.slice(0, 4) }); } catch (e) {}
   peerSend(peerConnectArgs(cfg, room));
   return { ok: true, invite: room.invite, roomId: room.roomId, roomEpoch: room.roomEpoch };
 }
@@ -2502,8 +2573,113 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       if (a === 'friends-join') return f.requestJoin(q.fp);
       if (a === 'friends-answer') return f.decideJoin(q.id,q.accept===true);
       if (a === 'friends-remove') return f.remove(q.fp);
+      if (a === 'friends-alias') return f.setAlias(q.fp, q.alias);
+      if (a === 'friends-pin') return f.setPin(q.fp, q.on !== false);
+      if (a === 'friends-reco') return f.recommend(q.fp, q.to);
       return {ok:false,reason:'unknown-action'};
     } catch(e) {return {ok:false,reason:String(e.message||'好友操作失败').slice(0,100)};}
+  }
+
+  /* 群列表：多群聊的本地索引。只读写本机，不联网。 */
+  if (a.startsWith('groups-')) {
+    if (!fromPanel && !fromMain && !fromSettings) return { ok: false, reason: 'bad-sender' };
+    const g = getGroups();
+    const q = arg || {};
+    try {
+      if (a === 'groups-list') return { ok: true, groups: g.list(), active: activeRoomId() };
+      if (a === 'groups-rename') return g.rename(q.roomId, q.alias);
+      if (a === 'groups-nick') return g.setNick(q.roomId, q.nick);
+      if (a === 'groups-mute') return g.setMuted(q.roomId, q.on === true);
+      if (a === 'groups-touch') return g.touch(q.roomId, q.count, q.unread);
+      if (a === 'groups-unread') return g.setUnread(q.roomId, q.n);
+      if (a === 'groups-read') return g.markRead(q.roomId);
+      if (a === 'groups-remove') return g.remove(q.roomId);
+      if (a === 'groups-join') {
+        const row = g.get(q.roomId);
+        if (!row || !row.invite) return { ok: false, reason: '这个群的邀请码没留在本机，请让朋友重新发一次' };
+        return joinRoom(row.invite);
+      }
+      return { ok: false, reason: 'unknown-action' };
+    } catch (e) {
+      return { ok: false, reason: String(e.message || '群列表操作失败').slice(0, 100) };
+    }
+  }
+
+  /* 头像：预设 / 照片。照片只存本机，同房成员按 fp 缓存。 */
+  if (a.startsWith('avatar-')) {
+    if (!fromPanel && !fromMain) return { ok: false, reason: 'bad-sender' };
+    if (!peerIdentity) return { ok: false, reason: '仍在初始化，请稍后重试' };
+    const store = getAvatars();
+    const q = arg || {};
+    const fp = peerIdentity.fp;
+    try {
+      if (a === 'avatar-list') return { ok: true, list: store.list() };
+      if (a === 'avatar-get') return { ok: true, data: store.dataUrl(String(q.fp || '')) };
+      if (a === 'avatar-cache-put') {
+        const buf = dataUrlBuffer(q.data);
+        if (!buf) return { ok: false, reason: 'bad-data' };
+        return store.put(String(q.fp || ''), buf);
+      }
+      if (a === 'avatar-self') {
+        const info = selfAvatarInfo(loadConfig());
+        return { ok: true, av: info.av, data: info.data };
+      }
+      if (a === 'avatar-preset') {
+        const id = String(q.id || '');
+        if (id && AVATAR_PRESETS.indexOf(id) < 0) return { ok: false, reason: 'bad-preset' };
+        /* 预设和照片是互斥的：选了预设就删照片，否则下次连接又会读到旧照片。 */
+        store.remove(fp);
+        const cfg = loadConfig();
+        cfg.peerAvatar = id;
+        saveConfig(cfg);
+        const av = id ? { k: 'preset', i: id, v: '' } : null;
+        try { if (friends) friends.setProfile({ bio: cfg.peerBio, tags: profileTags(cfg), avatar: av }); } catch (e) {}
+        peerSend({ action: 'profile', bio: cfg.peerBio || '', tags: profileTags(cfg), avatar: av, avatarData: '' });
+        return { ok: true, av: av, data: '' };
+      }
+      if (a === 'avatar-pick') {
+        const parent = (peerPanelWin && !peerPanelWin.isDestroyed())
+          ? peerPanelWin
+          : (win && !win.isDestroyed() ? win : null);
+        const r = await dialog.showOpenDialog(parent, {
+          title: '选择头像照片',
+          properties: ['openFile'],
+          filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }]
+        });
+        if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, reason: 'canceled' };
+        const img = nativeImage.createFromPath(r.filePaths[0]);
+        if (img.isEmpty()) return { ok: false, reason: '这张图片读不出来，换一张试试' };
+        const size = img.getSize();
+        if (!size.width || !size.height) return { ok: false, reason: '这张图片读不出来，换一张试试' };
+        /* 居中裁正方形再缩到 80×80：头像框是圆的，非正方形会被压扁。
+           80 而不是 96，是因为协议一条 ava 最多 8.2KB；96×96 q82 在细节多的
+           照片上 base64 会超过 7KB，整条消息被 validateEnvelope 丢掉。 */
+        const side = Math.min(size.width, size.height);
+        const cropped = img.crop({
+          x: Math.floor((size.width - side) / 2),
+          y: Math.floor((size.height - side) / 2),
+          width: side,
+          height: side
+        });
+        const small = cropped.resize({ width: 80, height: 80, quality: 'best' });
+        const buf = small.toJPEG(72);
+        if (!buf || !buf.length) return { ok: false, reason: '头像处理失败，换一张试试' };
+        if (buf.length > 5 * 1024) return { ok: false, reason: '这张照片太复杂，换一张试试' };
+        const put = store.put(fp, buf);
+        if (!put.ok) return put;
+        const cfg = loadConfig();
+        cfg.peerAvatar = '';
+        saveConfig(cfg);
+        const av = { k: 'photo', i: '', v: put.v };
+        const data = store.dataUrl(fp);
+        try { if (friends) friends.setProfile({ bio: cfg.peerBio, tags: profileTags(cfg), avatar: av }); } catch (e) {}
+        peerSend({ action: 'profile', bio: cfg.peerBio || '', tags: profileTags(cfg), avatar: av, avatarData: data });
+        return { ok: true, av: av, data: data };
+      }
+      return { ok: false, reason: 'unknown-action' };
+    } catch (e) {
+      return { ok: false, reason: String(e.message || '头像操作失败').slice(0, 100) };
+    }
   }
 
   /* 私聊：走好友通道，不进房间。只允许面板 / 主窗调用 ——
@@ -2575,7 +2751,8 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     if (!id) id = activeRoomId();
     const store = getRoomChat();
     if (a === 'chat-log-load') {
-      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      /* 面板要能在「单击未加入的群」时读本地记录：只读，不给写权限。 */
+      if (!fromMain && !fromPanel) return { ok: false, reason: 'bad-sender' };
       return { ok: true, msgs: store.history(id), persist: store.prefOf(id) };
     }
     if (a === 'chat-log-put') {
@@ -2687,6 +2864,19 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       peerSend({ action: 'nick', nick: String(cfg.peerNick || '') });
     }
     if ('peerNote' in vr.value) send({ type: 'note', text: cfg.peerNote || '' });
+    /* 签名 / 标签 / 头像：好友走 presence，同房的人走 profile 广播。 */
+    if ('peerBio' in vr.value || 'peerTags' in vr.value || 'peerAvatar' in vr.value) {
+      if ('peerAvatar' in vr.value && String(cfg.peerAvatar || '') && peerIdentity) {
+        /* 选了预设就删照片，别让「文件优先」的规则把预设又盖回去 */
+        try { getAvatars().remove(peerIdentity.fp); } catch (e) {}
+      }
+      const ava = selfAvatarInfo(cfg);
+      try { if (friends) friends.setProfile({ bio: cfg.peerBio, tags: profileTags(cfg), avatar: ava.av }); } catch (e) {}
+      peerSend({
+        action: 'profile', bio: cfg.peerBio || '', tags: profileTags(cfg),
+        avatar: ava.av, avatarData: ava.data
+      });
+    }
     return { ok: true, cfg: publicSnapshot(cfg) };
   }
   /* 托盘菜单里点「立个牌子」：落盘 + 通知本机和房间 */
@@ -5623,6 +5813,7 @@ if (!gotLock) {
   app.on('will-quit', () => {
     try { stage?.restore('quit'); } catch (e) {}
     try { roomChat?.flush(); } catch (e) {}
+    try { peerGroups?.flushNow(); } catch (e) {}
     /* 「最后在线」平时一分钟才落一次盘，刚好在两次之间退出会丢最近一分钟。
        退出前强制补写一次，好友那边看到的时间才不会停在更早。 */
     try { if (friends) { friends.lastPersist = 0; friends.touch(Date.now()); } } catch (e) {}
