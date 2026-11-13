@@ -107,6 +107,24 @@
   const AVATAR_PRESETS = ['cat', 'fox', 'bear', 'rabbit', 'panda', 'penguin',
     'frog', 'owl', 'chick', 'whale', 'clover', 'moon'];
 
+  /* 名片：微信那种「个人名片」消息。
+     带 pub 是为了让收到的人能直接加好友；不带也能看，只是加不了。
+     这里只做「能安全显示」的清洗，不校验 pub 与 fp 的对应关系 ——
+     真正加好友时会走签名校验，名片本身只是一张展示卡。 */
+  function sanitizeCard(c) {
+    if (!isPlainObject(c)) return null;
+    const fp = String(c.fp || '');
+    if (!/^[\w-]{22}$/.test(fp)) return null;
+    return {
+      fp: fp,
+      nick: sanitizeText(c.nick, 24) || '朋友',
+      bio: sanitizeText(c.bio, 40),
+      tags: sanitizeTags(c.tags),
+      av: sanitizeAvatar(c.av),
+      pub: /^[\w-]{43}$/.test(String(c.pub || '')) ? String(c.pub) : ''
+    };
+  }
+
   function sanitizeAvatar(v) {
     if (!v || typeof v !== 'object') return null;
     const k = v.k === 'photo' ? 'photo' : (v.k === 'preset' ? 'preset' : '');
@@ -605,7 +623,7 @@
     packPeaks, unpackPeaks, PK_ALPHABET,
     parseRelayUrls, parseTurnServers, MAX_RELAYS, MAX_TURNS,
     isPlainObject, clamp, clampNum, str, graphemes, sanitizeText, sanitizeChatText,
-    AVATAR_PRESETS, sanitizeAvatar, sanitizeTags,
+    AVATAR_PRESETS, sanitizeAvatar, sanitizeTags, sanitizeCard,
     validateEnvelope, SeqWindow, EventDeduper, RateLimiter, PeerTable,
     sanitizeWear, normalizeAnchor, denormalizePoint, parseVersion, compareVersion
   };

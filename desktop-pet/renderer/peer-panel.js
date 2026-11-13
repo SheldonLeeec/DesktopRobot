@@ -445,6 +445,8 @@
           : '';
         body = '<div class="bubble media"><img class="thumb" data-img="' + esc(m.img.id) +
           '" alt="照片"' + ar + '></div>';
+      } else if (m.card) {
+        body = cardBubbleHtml(m.card);
       } else {
         body = '<div class="bubble">' + esc(m.text) + '</div>';
       }
@@ -1262,11 +1264,35 @@
   }
 
   /* 消息行头像：只画脸，不带在线点 —— 在线状态在成员列表和资料卡里看。 */
+  /* 收到过的名片（含不认识的人）：点卡片时用来兜底，
+     不然「不是好友、也不在同一间房」的人点开就是一句「资料没同步」。 */
+  const foreignCards = new Map();
+
+  function cardBubbleHtml(card) {
+    const nick = String((card && card.nick) || '朋友');
+    const fp = String((card && card.fp) || '');
+    if (!fp) return '';
+    /* 收到就记下来：点开时即使对方不在房间也能看到这张卡 */
+    if (!foreignCards.has(fp)) foreignCards.set(fp, card);
+    const bio = String((card && card.bio) || '');
+    return '<div class="bubble cardmsg" data-card-open="' + esc(fp) + '" role="button" tabindex="0"' +
+      ' title="查看资料卡">' +
+      '<span class="cm-ava" style="--av-h:' + hueOf(fp) + '">' +
+      avatarInner({ fp: fp, nick: nick, av: card && card.av }, firstGrapheme(nick)) + '</span>' +
+      '<span class="cm-main"><b>' + esc(nick) + '</b>' +
+      '<small>' + esc(bio || '点开看资料') + '</small></span>' +
+      '<i class="cm-mark">名片</i></div>';
+  }
+
   function msgAvatar(p) {
     const nick = String((p && p.nick) || '朋友');
     const first = firstGrapheme(nick) || '友';
-    return '<span class="msg-ava" style="--av-h:' + hueOf(String((p && p.fp) || nick)) +
-      '" aria-hidden="true">' + avatarInner(p, first) + '</span>';
+    const fp = String((p && p.fp) || '');
+    /* 头像本身是可点区域：点一下开资料卡。
+       以前只画脸不绑定，聊天里想加个人还得回成员列表去找。 */
+    return '<span class="msg-ava' + (fp ? ' can-card' : '') + '"' +
+      (fp ? ' data-card-fp="' + esc(fp) + '" role="button" tabindex="0" title="看资料卡"' : ' aria-hidden="true"') +
+      ' style="--av-h:' + hueOf(fp || nick) + '">' + avatarInner(p, first) + '</span>';
   }
 
   /* 群行：单击只切浏览，双击才真的连。绿色小点是「已加入」，
@@ -1906,14 +1932,19 @@
     chatToast('已删除（只在你的聊天里隐藏）');
   }
 
-  $('log').addEventListener('click', (e) => {
+  /* 消息里的头像：点开资料卡。图片优先（点头像里的照片不会误触）。 */
+  function onMsgAvatarClick(e) {
     const im = e.target.closest('img[data-img]');
-    if (im) { openLightbox(im.dataset.img); return; }
-  });
-  $('dmLog').addEventListener('click', (e) => {
-    const im = e.target.closest('img[data-img]');
-    if (im) { openLightbox(im.dataset.img); return; }
-  });
+    if (im) { openLightbox(im.dataset.img); return true; }
+    const cm = e.target.closest('[data-card-open]');
+    if (cm && cm.dataset.cardOpen) { openCard(cm.dataset.cardOpen); return true; }
+    const ava = e.target.closest('.msg-ava[data-card-fp]');
+    if (ava && ava.dataset.cardFp) { openCard(ava.dataset.cardFp); return true; }
+    return false;
+  }
+
+  $('log').addEventListener('click', (e) => { onMsgAvatarClick(e); });
+  $('dmLog').addEventListener('click', (e) => { onMsgAvatarClick(e); });
 
   /* ---------------- 消息右键菜单 ----------------
    * 微信那套：右键消息 →「撤回 / 删除」。撤回只对自己的、2 分钟内的；
@@ -2597,6 +2628,80 @@
   }
 
   $('ifClose').addEventListener('click', closeInviteFriends);
+
+  /* ---------------- 发名片 ----------------
+   * 微信那套：在会话里点「名片」，选一位好友，把他的名片作为一条消息发出去。
+   * 自己这边也能看到那张卡（本地回显），点开就是资料卡。 */
+  let cardPickTo = 'room';
+
+  function cardOf(fp) {
+    const f = friendRows.find((x) => x.fp === fp) || {};
+    return {
+      fp: fp,
+      nick: f.display || f.alias || f.nick || '好友',
+      bio: f.bio || '',
+      tags: Array.isArray(f.tags) ? f.tags.slice(0, 5) : [],
+      av: f.av || null,
+      pub: f.pub || ''
+    };
+  }
+
+  function openCardPick(to) {
+    cardPickTo = to === 'dm' ? 'dm' : 'room';
+    if (cardPickTo === 'dm' && !dmFp) { toast('先打开一个私聊', 'bad'); return; }
+    const rows = friendRows.filter((f) => f.state === 'accepted');
+    if (!rows.length) { toast('先加好友，才能发名片', 'bad'); return; }
+    $('cpFriends').innerHTML = rows.map((f) => {
+      const nick = f.display || f.alias || f.nick || '好友';
+      const sub = f.online ? '在线' : (f.lastSeenText ? f.lastSeenText + '在线' : '离线');
+      return '<div class="ng-row cm-row" data-cp-fp="' + esc(f.fp) + '">' +
+        avatarHtml({ fp: f.fp, nick: nick, av: f.av }, f.online ? 'on' : '') +
+        '<span class="ng-body"><span class="ng-name">' + esc(nick) + '</span>' +
+        '<span class="ng-sub">' + esc(sub) + '</span></span></div>';
+    }).join('');
+    $('cpSub').textContent = cardPickTo === 'dm'
+      ? '选一位好友，把他的名片发到当前私聊'
+      : '选一位好友，把他的名片发到当前群聊';
+    $('cardPickMask').hidden = false;
+  }
+
+  function closeCardPick() {
+    $('cardPickMask').hidden = true;
+    $('cpFriends').innerHTML = '';
+  }
+
+  async function sendCardOf(fp) {
+    const card = cardOf(fp);
+    if (!card.fp) return;
+    /* 正文写「[名片] 昵称」：老版本收到只显示这一行，不会变成空消息 */
+    const text = '[名片] ' + card.nick;
+    if (cardPickTo === 'dm') {
+      if (!dmFp) return;
+      const r = await cmd('dm-send', { fp: dmFp, text: text, card: card });
+      if (!r || !r.ok) { toast((r && r.reason) || '名片没发出去', 'bad'); return; }
+      closeCardPick();
+      refreshDm();
+      setTimeout(refreshDm, 400);
+      toast('名片已发出', 'ok');
+      return;
+    }
+    const r = await cmd('say', { text: text, card: card });
+    if (!r || !r.ok) { toast((r && r.reason) || '名片没发出去', 'bad'); return; }
+    closeCardPick();
+    setTimeout(poll, 250);
+    toast('名片已发出', 'ok');
+  }
+
+  $('btnCard').addEventListener('click', () => openCardPick('room'));
+  $('dmCard').addEventListener('click', () => openCardPick('dm'));
+  $('cpClose').addEventListener('click', closeCardPick);
+  $('cardPickMask').addEventListener('click', (e) => {
+    if (e.target === $('cardPickMask')) closeCardPick();
+  });
+  $('cpFriends').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-cp-fp]');
+    if (row) sendCardOf(row.dataset.cpFp);
+  });
   $('ifSend').addEventListener('click', sendInviteFriends);
   $('ifFriends').addEventListener('change', () => {
     $('ifCount').textContent = String(document.querySelectorAll('#ifFriends input:checked').length);
@@ -2639,7 +2744,17 @@
       return {
         fp: f.fp, nick: f.display || f.alias || f.nick, realNick: f.nick,
         alias: f.alias || '', bio: f.bio || '', tags: f.tags || [], av: f.av || null,
-        online: !!f.online, friend: f.state === 'accepted', pinned: !!f.pinAt
+        online: !!f.online, friend: f.state === 'accepted', pinned: !!f.pinAt,
+        pub: f.pub || ''
+      };
+    }
+    /* 名片里见过、但既不是好友也不在房间里：用名片本身的信息开一张只读卡，
+       底下给「添加好友」。不然转发来的名片点开只有一句「资料没同步」。 */
+    const fc = foreignCards.get(String(fp || ''));
+    if (fc) {
+      return {
+        fp: fc.fp, nick: fc.nick, bio: fc.bio || '', tags: fc.tags || [],
+        av: fc.av || null, online: false, friend: false, foreign: true, pub: fc.pub || ''
       };
     }
     return null;
@@ -2657,7 +2772,9 @@
       '<div class="ava-wrap"><div class="ava-68" style="--av-h:' + hueOf(fp) + '">' +
       avatarInner(p, firstGrapheme(p.nick || '友')) + '</div></div>' +
       '<h3>' + esc(p.alias || p.nick || '朋友') + '</h3>' +
-      '<div class="sub">' + (p.alias ? esc('昵称：' + (p.realNick || p.nick)) : (p.online ? '在线' : '离线')) + '</div>' +
+      '<div class="sub">' + (p.alias
+        ? esc('昵称：' + (p.realNick || p.nick))
+        : (p.foreign ? '好友分享的名片' : (p.online ? '在线' : '离线'))) + '</div>' +
       (p.bio ? '<p class="bio">' + esc(p.bio) + '</p>' : '') +
       (p.tags && p.tags.length ? '<div class="tags">' + p.tags.map((t) => '<span class="tag">#' + esc(t) + '</span>').join('') + '</div>' : '') +
       (common.length ? '<div class="meta">你们都喜欢 ' + common.map((t) => '#' + esc(t)).join(' ') + '</div>' : '') +
@@ -2690,7 +2807,9 @@
     }
     if (e.target.closest('#cardDm')) { closeCard(); openDm(cardFp); return; }
     if (e.target.closest('#cardAdd')) {
-      const r = await cmd('friends-add', { fp: cardFp });
+      const fc = foreignCards.get(String(cardFp || '')) || {};
+      /* 名片带了公钥：不必同房也能发申请；没带就退回老规矩 */
+      const r = await cmd('friends-add', { fp: cardFp, pub: fc.pub || '', nick: fc.nick || '' });
       toast(r && r.ok ? '好友申请已发出' : ((r && r.reason) || '申请失败'), r && r.ok ? 'ok' : 'bad');
       closeCard();
       return;
@@ -3163,10 +3282,13 @@
         continue;
       }
       const cls = 'msg' + (m.self ? ' self' : '') + (m.emoji ? ' emoji' : '');
+      /* 名片消息：正文只是兜底，能画卡就画卡 */
+      const bodyHtml = m.card
+        ? cardBubbleHtml(m.card)
+        : '<div class="bubble">' + esc(m.text) + '</div>';
       html += '<div class="' + cls + '"' + attrs + '>' +
         msgAvatar(avaOf(m)) +
-        '<div class="msg-main"><div class="who">' + who + '</div>' +
-        '<div class="bubble">' + esc(m.text) + '</div></div></div>';
+        '<div class="msg-main"><div class="who">' + who + '</div>' + bodyHtml + '</div></div>';
     }
     if (!shown.length) {
       html = '<div class="msg sys"><div class="bubble">' +

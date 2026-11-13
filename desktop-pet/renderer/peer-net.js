@@ -399,6 +399,8 @@
       emoji: !!entry.emoji,
       self: !!entry.self,
       sys: !!entry.sys,
+      /* 名片消息：正文只是兜底，真正的展示靠这张卡 */
+      card: entry.card || null,
       img: entry.img ? {
         id: String(entry.img.id || '').slice(0, 64),
         w: Number(entry.img.w) || 0,
@@ -1114,6 +1116,7 @@
         /* mid 是这条消息的稳定 id：撤回时两边都靠它对上号。
            老版本没有 mid，就退回信封的 eventId（它本来就是这条消息的 id）。 */
         const mid = String(env.payload.mid || env.eventId || '').slice(0, 64);
+        const inCard = P.sanitizeCard(env.payload.card);
         S.events.push({
           k: 'chat',
           fp: fp,
@@ -1121,6 +1124,7 @@
           nick: String(env.payload.nick || snap.nick || '有人').slice(0, 24),
           text: P.sanitizeChatText(env.payload.text, 1200),
           emoji: !!env.payload.emoji,
+          card: inCard,
           ms: P.clampNum(env.payload.ms, 1200, 8000, 4200)
         });
         pushChat({
@@ -1128,7 +1132,8 @@
           fp: fp,
           nick: String(env.payload.nick || snap.nick || '有人'),
           text: P.sanitizeChatText(env.payload.text, 1200),
-          emoji: !!env.payload.emoji
+          emoji: !!env.payload.emoji,
+          card: inCard
         }, true);
         break;
       }
@@ -1724,15 +1729,19 @@
 
     if (action === 'say') {
       const text = P.sanitizeChatText(cmd.text, 1200);
-      if (!text) return { ok: false, reason: 'empty' };
+      const card = P.sanitizeCard(cmd.card);
+      if (!text && !card) return { ok: false, reason: 'empty' };
       /* 消息 id 由发送方生成：撤回时发送方和接收方都要靠它对上号。 */
       const mid = eid();
-      const ok = send('chat', { text: text, emoji: !!cmd.emoji, mid: mid },
-        { to: cmd.to || '', eventId: mid });
+      const payload = { text: text, emoji: !!cmd.emoji, mid: mid };
+      /* 名片消息：正文兜底成「[名片] 昵称」，
+         老版本收到只显示这行字，不会变成一条空消息。 */
+      if (card) payload.card = card;
+      const ok = send('chat', payload, { to: cmd.to || '', eventId: mid });
       if (ok) {
         pushChat({
           id: mid, fp: 'self', nick: S.nick || '我', text: text,
-          emoji: !!cmd.emoji, self: true
+          emoji: !!cmd.emoji, self: true, card: card
         });
         /* 发的是表情：自己这边也播同一个动作。
            以前只有对面会反应，发的人只看到一句气泡，像对着墙说话。 */
@@ -1747,7 +1756,7 @@
         }
         /* 本机桌宠也要冒一次泡：面板里打字，屏幕上那只才像在「说」这句话。
            对面由对方的访客层负责，两边各冒自己那一下。 */
-        try { api.sayLocal(text, 4200); } catch (e) {}
+        try { api.sayLocal(card ? ('发了张名片：' + card.nick) : text, 4200); } catch (e) {}
         /* 自己发的消息不会走 onMessage，得主动推一帧，
            否则面板要等对面下一次发状态才能看见自己刚说的话 */
         flushFrame();

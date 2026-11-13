@@ -32,7 +32,11 @@ ipcMain.handle('peer:command', (_e, a, q) => {
       ],
       chat: [
         { id: 'm1', at: Date.now() - 60000, fp: PEER, nick: '阿满', text: '晚上一起看电影？', sys: false },
-        { id: 'm2', at: Date.now() - 30000, fp: 'self', nick: '阿寻', text: '好呀，我把作业写完就来', self: true, sys: false }
+        { id: 'm2', at: Date.now() - 30000, fp: 'self', nick: '阿寻', text: '好呀，我把作业写完就来', self: true, sys: false },
+        /* 名片消息：截图里要能看到那张卡 */
+        { id: 'm3', at: Date.now() - 12000, fp: PEER, nick: '阿满', text: '[名片] 小星', self: false,
+          card: { fp: FRIEND, nick: '小星', bio: '跑完再写代码', tags: ['跑步', '代码'],
+            av: { k: 'preset', i: 'cat', v: '' }, pub: '' } }
       ], unread: 0, roomPersist: false
     }
   };
@@ -116,6 +120,11 @@ app.whenReady().then(async () => {
 
   await js(`document.getElementById('cardMask').hidden = true`);
   /* ＋ 先弹「新建 / 加入」选择 */
+  await js(`document.getElementById('btnCard').click()`);
+  await wait(400);
+  await shot('groups-real-cardpick');
+  await js(`document.getElementById('cardPickMask').hidden = true`);
+
   await js(`document.getElementById('btnNewGroup').click()`);
   await wait(350);
   await shot('groups-real-pick');

@@ -120,6 +120,20 @@ class Friends {
     this.sync();this.transport({action:'friend-offer',to:fp,secret:r.secret});
     this.note='好友申请已提交，等待对方同意';return {ok:true};
   }
+  /* 名片加好友：名片里带了公钥，不必同房见过。
+     仍然要走一次 offer，对方同意才算好友 —— 名片只是「引荐」，不是「直接成为好友」。
+     公钥必须和指纹对得上，否则拒绝：防止有人拿别人的名片改个指纹来冒充。 */
+  addByPub(fp, pub, nick) {
+    const id=String(fp||'');
+    const key=String(pub||'');
+    if(!/^[\w-]{22}$/.test(id)||!/^[\w-]{43}$/.test(key))return {ok:false,reason:'这张名片不完整'};
+    if(fingerprintOf(key)!==id)return {ok:false,reason:'名片校验没通过'};
+    if(!this.recent.has(id)){
+      this.recent.set(id,{fp:id,pub:key,nick:sanitizeText(nick||'朋友',24)});
+    }
+    return this.add(id);
+  }
+
   /* mail 路径专用：不查 recent，直接把一段关系写进表。
      现有 add() 要求「同房见过」，通过短 ID 加的人永远不在 recent 里，
      所以不能复用它。调用方负责已经验过签名和 TTL。
@@ -456,7 +470,10 @@ class Friends {
         online:now-r.lastSeen<45000,
         lastSeenAt:seen,
         lastSeenText:seen?agoText(now-seen):'',
-        pending:this.outgoing.has(r.fp),ver:r.ver||''
+        pending:this.outgoing.has(r.fp),ver:r.ver||'',
+        /* 公钥只给本机面板用：转发名片时要带上，对方才能跨房加好友。
+           公钥本来就是握手时公开交换的，不是秘密。 */
+        pub:r.pub||''
       };
     }),requests:[...this.requests.values()],note:this.note,
       recos:[...this.recos.values()],

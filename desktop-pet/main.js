@@ -2633,6 +2633,8 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       if (a === 'friends-error') { f.note=String(q.text||'好友连接失败').slice(0,80); return {ok:true}; }
       if (a === 'friends-status') return {ok:true,...f.status()};
       if (a === 'friends-add') {
+        /* 名片里带了公钥就能跨房加；没带就还是老规矩「先同房见过」。 */
+        if (q && q.pub) return f.addByPub(q.fp, q.pub, q.nick);
         if (!peerHub || !(peerHub.status().peers || []).some(p=>p.fp===q.fp)) return {ok:false,reason:'请先和对方进入同一房间，再添加好友'};
         return f.add(q.fp);
       }
@@ -2794,10 +2796,13 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
         };
       }
       if (a === 'dm-send') {
+        /* 名片没有离线意义（对方点开时人可能已经改名/换头像），
+           直接走 P2P，不排进信箱队列。 */
+        const card = q.card && typeof q.card === 'object' ? q.card : null;
         /* 信箱开着且已连上：交给 MailDm 走「先 P2P、未确认再排队」。
            它内部仍然先调 d.sendText，所以在线路径的行为完全不变；
            没信箱/没地址时返回 p2p 结果，不会假装离线送达。 */
-        if (mailService && mailService.mailDm && mailService.state === 'ready') {
+        if (!card && mailService && mailService.mailDm && mailService.state === 'ready') {
           try {
             const r = mailService.mailDm.send(q.fp, q.text, { emoji: q.emoji === true });
             if (r && r.ok) {
@@ -2806,7 +2811,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
             }
           } catch (e) {}
         }
-        return d.sendText(q.fp, q.text, { emoji: q.emoji === true });
+        return d.sendText(q.fp, q.text, { emoji: q.emoji === true, card: card });
       }
       if (a === 'dm-image') {
         if (String(q.data || '').length > 520 * 1024) return { ok: false, reason: 'too-big' };

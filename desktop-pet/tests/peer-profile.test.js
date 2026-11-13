@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Friends } = require('../peer-friends');
-const { PeerTable, sanitizeAvatar, sanitizeTags, AVATAR_PRESETS, MAX_BYTES, TYPES, VERSION, validateEnvelope } = require('../peer-proto');
+const { PeerTable, sanitizeAvatar, sanitizeTags, sanitizeCard, AVATAR_PRESETS, MAX_BYTES, TYPES, VERSION, validateEnvelope } = require('../peer-proto');
 const { fingerprintOf } = require('../peer-identity');
 
 function identity() {
@@ -244,4 +244,34 @@ test('对方已在这间房：不重复连，也不误报失败', t => {
   });
   assert.equal(joined, 0, '已经在同一间房就不重复连接');
   assert.equal(fails, 0);
+});
+
+
+test('名片：只认合法指纹，公钥对不上就不要', () => {
+  const fp = 'A'.repeat(22);
+  const pub = 'B'.repeat(43);
+  const ok = sanitizeCard({ fp, nick: '阿满', bio: '天文', tags: ['观星', '#跑步'], av: { k: 'preset', i: 'cat' }, pub });
+  assert.equal(ok.fp, fp);
+  assert.equal(ok.nick, '阿满');
+  assert.equal(ok.bio, '天文');
+  assert.deepEqual(ok.tags, ['观星', '跑步']);
+  assert.equal(ok.pub, pub);
+  assert.equal(ok.av.k, 'preset');
+
+  assert.equal(sanitizeCard(null), null);
+  assert.equal(sanitizeCard({ fp: 'bad' }), null, '指纹不合法整张卡丢掉');
+  /* 公钥长度不对只丢公钥，名片还能看 —— 只是加不了好友 */
+  assert.equal(sanitizeCard({ fp, pub: 'x' }).pub, '');
+  assert.equal(sanitizeCard({ fp, nick: '' }).nick, '朋友');
+});
+
+test('凭名片加好友：公钥必须与指纹一致', t => {
+  const h = setup(t);
+  const c = identity();
+  const r = h.a.addByPub(c.fp, c.pub, '名片里的人');
+  assert.equal(r.ok, true, '合法名片应能发起申请');
+  /* 指纹和公钥对不上：挡住，别让人拿别人的名片改个指纹冒充 */
+  assert.equal(h.a.addByPub('Z'.repeat(22), c.pub, '假').ok, false);
+  assert.equal(h.a.addByPub(c.fp, 'B'.repeat(43), '假').ok, false);
+  assert.equal(h.a.addByPub('bad', c.pub).ok, false);
 });

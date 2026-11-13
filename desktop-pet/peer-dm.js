@@ -105,6 +105,8 @@ function fromStored(m) {
     self: m.self === true,
     text: cleanText(m.text || ''),
     emoji: m.emoji === true,
+    /* 名片消息：正文是兜底文案，真正的展示靠这张卡 */
+    card: P.sanitizeCard(m.card),
     voice: cleanVoice(m.voice),
     img: cleanImg(m.img),
     recalled: m.recalled === true,
@@ -497,10 +499,11 @@ class Dm {
     const bad = this.friendOk(who);
     if (!who || bad) return { ok: false, reason: bad || 'bad-fp' };
     const body = cleanText(text);
-    if (!body) return { ok: false, reason: 'empty' };
+    const card = P.sanitizeCard(opt && opt.card);
+    if (!body && !card) return { ok: false, reason: 'empty' };
     const msg = {
       id: rid(), at: Date.now(), self: true, text: body,
-      emoji: !!(opt && opt.emoji), voice: null, img: null,
+      emoji: !!(opt && opt.emoji), card: card, voice: null, img: null,
       recalled: false, st: 'queued'
     };
     this.push(who, msg);
@@ -574,7 +577,9 @@ class Dm {
       return false;
     }
     if (msg.text) {
-      this.friends.send(fp, 'dm', { mid: msg.id, text: msg.text, at: msg.at, emoji: msg.emoji === true });
+      const body = { mid: msg.id, text: msg.text, at: msg.at, emoji: msg.emoji === true };
+      if (msg.card) body.card = msg.card;
+      this.friends.send(fp, 'dm', body);
     } else if (msg.voice) {
       if (!this.sendVoiceChunks(fp, msg)) return false;
     } else if (msg.img) {
@@ -686,12 +691,13 @@ class Dm {
     const mid = String(q.mid || '');
     if (!ID_RE.test(mid)) return false;
     const text = cleanText(q.text);
-    if (!text) return false;
+    const card = P.sanitizeCard(q.card);
+    if (!text && !card) return false;
     if (this.has(fp, mid)) { this.ack(fp, mid, true); return true; }
     const msg = {
       id: mid,
       at: Math.max(0, Math.min(Date.now() + 60000, Number(q.at) || Date.now())),
-      self: false, text: text, emoji: q.emoji === true,
+      self: false, text: text, emoji: q.emoji === true, card: card,
       voice: null, img: null, recalled: false,
       unread: this.reading !== fp
     };
@@ -699,7 +705,10 @@ class Dm {
     this.save();
     this.ack(fp, mid, true);
     if (!msg.unread) this.queueReceipts(fp, [mid]);
-    this.notify({ fp: fp, nick: this.nickOf(fp), kind: 'text', text: text });
+    this.notify({
+      fp: fp, nick: this.nickOf(fp), kind: 'text',
+      text: card ? ('[名片] ' + card.nick) : text
+    });
     this.emitStatus();
     return true;
   }

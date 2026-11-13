@@ -509,6 +509,52 @@
     background: var(--qc-line, rgba(255,255,255,.06)); color: #e8ecf4;
   }
 
+  /* 消息里的名片卡：头像 + 昵称 + 一句签名，右下角标「名片」 */
+  .bubble.cardmsg {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    min-width: 150px; max-width: 220px; cursor: pointer;
+    border: 1px solid var(--qc-line, rgba(255,255,255,.14));
+  }
+  .bubble.cardmsg:hover {
+    border-color: color-mix(in srgb, var(--qc-accent, #5b8dff) 45%, transparent);
+    background: color-mix(in srgb, var(--qc-accent, #5b8dff) 8%, transparent);
+  }
+  .bubble.cardmsg .cm-ava {
+    width: 32px; height: 32px; flex: 0 0 32px; border-radius: 50%; overflow: hidden;
+    display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 600;
+    background: linear-gradient(160deg, hsl(var(--av-h, 220) 34% 58%), hsl(var(--av-h, 220) 32% 44%));
+  }
+  .bubble.cardmsg .cm-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .bubble.cardmsg .cm-main { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .bubble.cardmsg .cm-main b {
+    font-size: 12.5px; font-weight: 600; color: var(--qc-text, #dfe5ef);
+    max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .bubble.cardmsg .cm-main small {
+    font-size: 10.5px; color: var(--qc-sub, #8b95a7);
+    max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .bubble.cardmsg .cm-mark {
+    font-style: normal; font-size: 9px; line-height: 1.6; letter-spacing: .3px;
+    color: var(--qc-sub, #8b95a7); border: 1px solid var(--qc-line, rgba(255,255,255,.18));
+    border-radius: 999px; padding: 0 5px; margin-left: auto; flex: 0 0 auto;
+  }
+  /* 名片选择行：和建群向导共用 .ng-row 的内层样式，
+     但这里是 div 不是 label —— 主题里的 flex 规则只认 label，必须自己写一遍。 */
+  .card-pop .field .cm-row {
+    display: flex !important; align-items: center; gap: 8px;
+    padding: 7px 9px; cursor: pointer;
+    border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.06));
+  }
+  .card-pop .field .cm-row:last-child { border-bottom: 0; }
+  .card-pop .field .cm-row:hover { background: var(--qc-soft, rgba(255,255,255,.04)); }
+  .cm-row { cursor: pointer; }
+  .cm-row .cm-new {
+    margin-left: auto; flex: 0 0 auto; font-size: 10px; padding: 2px 7px;
+    border-radius: 999px; border: 1px solid var(--qc-line, rgba(255,255,255,.18));
+    background: transparent; color: var(--qc-accent, #a9c2ff);
+  }
+
   /* ＋ 的选择层：新建 / 加入。两个大按钮，别做成小链接 */
   .gp-acts { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
   .card-pop .gp-act {
@@ -661,6 +707,9 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18);
   }
   .msg-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  /* 头像可点：鼠标移上去给个手型 + 轻微提亮，让人知道能点 */
+  .msg-ava.can-card { cursor: pointer; transition: filter .15s; }
+  .msg-ava.can-card:hover { filter: brightness(1.12); }
   .msg .who { font-size: 10.5px; color: #7f8a9c; padding: 0 2px; }
   .bubble {
     position: relative;
@@ -1792,6 +1841,7 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
           <div class="inputrow">
             <button class="photo" id="btnVoice" type="button" title="按住说话，松开发送" aria-label="按住说话">🎤</button>
             <button class="photo" id="btnPhoto" type="button" title="发送照片（也可以直接粘贴图片）">🖼</button>
+            <button class="photo" id="btnCard" type="button" title="发送好友名片" aria-label="发送好友名片">🪪</button>
             <textarea id="text" rows="1" placeholder="说点什么…" title="回车发送，Shift+回车换行" autocomplete="off"></textarea>
             <button class="photo" id="btnEmoji" type="button" title="表情" aria-label="表情" aria-expanded="false">😊</button>
             <button class="btn primary" id="btnSend" style="height:34px">发送</button>
@@ -1818,6 +1868,7 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
           <div class="inputrow">
             <button class="photo" id="dmVoice" type="button" title="按住说话，松开发送" aria-label="按住说话">🎤</button>
             <button class="photo" id="dmPhoto" type="button" title="发送照片（也可以直接粘贴图片）">🖼</button>
+            <button class="photo" id="dmCard" type="button" title="发送好友名片" aria-label="发送好友名片">🪪</button>
             <textarea id="dmText" rows="1" placeholder="和 TA 说点什么…" title="回车发送，Shift+回车换行" autocomplete="off"></textarea>
             <button class="photo" id="dmEmoji" type="button" title="表情" aria-label="表情" aria-expanded="false">😊</button>
             <button class="btn primary" id="dmSend" type="button" style="height:34px">发送</button>
@@ -2044,6 +2095,19 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
           </div>
           <div class="acts">
             <button class="btn primary wide" id="ifSend" type="button">发送邀请</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 发名片：选一位好友，把他的名片发到当前会话（群聊或私聊） -->
+      <div class="pop-mask" id="cardPickMask" hidden>
+        <div class="card-pop" id="cardPickPop" role="dialog" aria-modal="true">
+          <button class="icon close" id="cpClose" type="button" title="关闭">×</button>
+          <h3>发送名片</h3>
+          <div class="sub" id="cpSub">选一位好友，他的名片会以一张卡片发出去</div>
+          <div class="field">
+            <label>选谁</label>
+            <div class="ng-list" id="cpFriends"></div>
           </div>
         </div>
       </div>

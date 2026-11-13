@@ -34,7 +34,12 @@ ipcMain.handle('peer:command', (_e, a, q) => {
       ok: true,
       status: {
         joined: state.joined, roomId: state.roomId, room: '群一', selfFp: SELF,
-        ownerFp: SELF, peers: state.peers, chat: [], unread: 0, roomPersist: false
+        ownerFp: SELF, peers: state.peers, unread: 0, roomPersist: false,
+        chat: [
+          { at: Date.now() - 60000, id: 'm1', fp: FRIEND, nick: '小满', text: '在吗', self: false },
+          { at: Date.now() - 30000, id: 'm2', fp: FRIEND, nick: '小满', text: '[名片] 老K', self: false,
+            card: { fp: 'H'.repeat(22), nick: '老K', bio: '天文摄影', tags: ['观星'], pub: '' } }
+        ]
       }
     };
   }
@@ -250,6 +255,40 @@ app.whenReady().then(async () => {
     assert.ok(calls.some((c) => c.a === 'friends-invite-group' && c.q.fp === FRIEND2),
       '应给勾选的好友发邀请');
     assert.equal(await jsx(`document.getElementById('newGroupMask').hidden`), true);
+
+    /* 11.5 名片：消息里画成卡片，点头像和点卡片都能开资料卡 */
+    await wait(1200);
+    assert.equal(await jsx(`document.querySelectorAll('#log .cardmsg').length`), 1,
+      '名片消息应画成卡片');
+    assert.ok((await jsx(`document.querySelector('#log .cardmsg').textContent`)).includes('老K'),
+      '卡片上要有对方昵称');
+
+    await jsx(`document.getElementById('cardMask').hidden = true`);
+    await jsx(`document.querySelector('#log .cardmsg').click()`);
+    await wait(300);
+    assert.equal(await jsx(`document.getElementById('cardMask').hidden`), false,
+      '点名片应打开资料卡');
+    assert.ok((await jsx(`document.getElementById('cardPop').textContent`)).includes('好友分享的名片'),
+      '陌生人名片要标「好友分享的名片」');
+
+    await jsx(`document.getElementById('cardMask').hidden = true`);
+    await jsx(`document.querySelector('#log .msg-ava[data-card-fp]').click()`);
+    await wait(300);
+    assert.equal(await jsx(`document.getElementById('cardMask').hidden`), false,
+      '消息里的头像也应能点开资料卡');
+    await jsx(`document.getElementById('cardMask').hidden = true`);
+
+    /* 发名片：点工具栏 → 选好友 → 发出去 */
+    await jsx(`document.getElementById('btnCard').click()`);
+    await wait(300);
+    assert.equal(await jsx(`document.getElementById('cardPickMask').hidden`), false,
+      '名片按钮应打开好友选择器');
+    await jsx(`document.querySelector('#cpFriends [data-cp-fp="${FRIEND}"]').click()`);
+    await wait(500);
+    assert.ok(calls.some((c) => c.a === 'say' && c.q.card && c.q.card.fp === FRIEND),
+      '应发出一条带名片的消息');
+    assert.equal(await jsx(`document.getElementById('cardPickMask').hidden`), true,
+      '发完应关闭选择器');
 
     /* 12. 一个人也能发言：房间里没人不该把输入框锁死 */
     state.peers = [];
