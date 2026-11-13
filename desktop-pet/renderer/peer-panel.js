@@ -261,6 +261,8 @@
   function openDm(fp) {
     const f = friendRows.find((x) => x.fp === fp);
     if (!f) return;
+    /* 从群信息抽屉点好友头像进来时，抽屉还盖在上面；先收起来 */
+    closeGroupInfo();
     /* 还没通过好友验证就点进来：没有可用的加密通道，别让人对着空窗打字 */
     if (f.state !== 'accepted') {
       chatToast(f.state === 'incoming' ? '先同意好友申请，才能私聊' : '等对方同意好友申请后再私聊', 'bad');
@@ -940,6 +942,8 @@
   /* ---------------- 页签 ---------------- */
 
   function showTab(name) {
+    /* 切页时收起群信息抽屉，别让它盖在新页面上 */
+    closeGroupInfo();
     /* 私聊是「聊天」页下面的子视图：点任何页签都先退出去 */
     if (dmFp) {
       dmFp = '';
@@ -1214,6 +1218,7 @@
   let groupRows = [];
   let groupActive = '';
   let groupBrowsing = '';
+  let lastRoomId = '';   // 上一次真正连上的群，用来在被拉进新群时自动切过去
   let groupSig = '';
   let browseSig = '';
 
@@ -1356,10 +1361,12 @@
     const r = await cmd('groups-list');
     if (!r || !r.ok) return;
     groupRows = Array.isArray(r.groups) ? r.groups : [];
-    groupActive = String(r.active || '');
-    if (!groupBrowsing || !groupRows.some((g) => g.roomId === groupBrowsing)) {
-      groupBrowsing = groupActive;
-    }
+    /* 不要拿 groups-list 的 active 覆盖刚连上的群：
+       主进程 activeRoomId 读的是渲染层上报，切群后会慢半拍；
+       这里保留 renderStatus 已经确认过的值，只补空。 */
+    const active = String(r.active || '');
+    if (!groupActive && active) groupActive = active;
+    if (!groupBrowsing) groupBrowsing = groupActive;
     renderSideGroups();
     renderChatHead();
     if (groupBrowsing && groupBrowsing !== groupActive) loadBrowse(groupBrowsing);
@@ -1443,6 +1450,18 @@
     const joined = !!(st && st.joined);
     lastJoined = joined;
     lastStatus = st || null;
+    /* 连接换到另一个群（被好友拉进去 / 双击切群）：浏览位置跟着切。
+       手动单击未加入的群不会改 st.roomId，所以不会误切。 */
+    const roomNow = String((st && st.roomId) || '');
+    if (roomNow && roomNow !== lastRoomId) {
+      lastRoomId = roomNow;
+      /* 提前把 active 也设成新群：否则这一帧会短暂进入「浏览态」，
+         输入框闪一下才回来。 */
+      groupActive = roomNow;
+      groupBrowsing = roomNow;
+      groupSig = '';
+      renderSideGroups();
+    }
     roomPersist = !!(st && st.roomPersist);
     const count = (st && st.peers ? st.peers.length : 0) + (joined ? 1 : 0);
     /* 房间对象是本地建的，joined=true 不代表中继通。近一分钟内报过错就直说。 */
@@ -2510,7 +2529,9 @@
     e.stopPropagation();
     /* 进了群：⋯ 是「聊天信息」（群名/邀请码/免打扰/记录/退出）。
        还没进群：没有群信息可看，退回原来的聊天设置（外观 / 持久化）。 */
-    if (lastStatus && lastStatus.joined) openGroupInfo();
+    /* 有房间号才谈得上「群信息」；刚启动 / 老渲染层只报了 joined 时，
+       退回原来的聊天设置，别让三个点变成点了没反应。 */
+    if (lastStatus && lastStatus.joined && lastStatus.roomId) openGroupInfo();
     else openConvMenu($('chatMore'), 'room');
   });
   $('dmMore').addEventListener('click', (e) => {
@@ -2607,7 +2628,8 @@
   });
   document.addEventListener('click', (e) => {
     if ($('convMenu').hidden) return;
-    if (e.target.closest('#convMenu') || e.target.closest('#chatMore') || e.target.closest('#dmMore')) return;
+    if (e.target.closest('#convMenu') || e.target.closest('#chatMore') ||
+        e.target.closest('#dmMore') || e.target.closest('#groupInfo')) return;
     $('convMenu').hidden = true;
   });
 

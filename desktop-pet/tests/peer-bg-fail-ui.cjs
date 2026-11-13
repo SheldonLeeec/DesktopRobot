@@ -68,9 +68,13 @@ app.whenReady().then(async () => {
 
     /* 外观入口在聊天页「⋯ → 聊天外观 → 聊天背景」 */
     await js(`document.getElementById('chatMore').click()`);
-    await wait(180);
-    await js(`document.querySelector('#convMenu [data-act="pane"][data-to="look"]').click()`);
-    await wait(180);
+    await wait(200);
+    if (!(await js(`document.getElementById('groupInfo').hidden`))) {
+      await js(`document.getElementById('giLook').click()`);
+      await wait(200);
+    }
+    await js(`document.querySelector('#convMenu [data-act="pane"][data-to="look"]')?.click()`);
+    await wait(160);
     await js(`document.querySelector('#convMenu [data-act="bg"]').click()`);
     await wait(280);
     assert.equal(await js(`document.getElementById('bgPop').hidden`), false, '背景浮层要打开');

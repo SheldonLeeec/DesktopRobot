@@ -77,17 +77,15 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('[data-tab="chat"]').click()`);
     await wait(220);
 
-    /* 2) 三个点：第一级只有两个目录 */
+    /* 2) 三个点 = 聊天信息；外观从抽屉里的「聊天背景 / 气泡」进 */
     await js(`document.getElementById('chatMore').click()`);
-    await wait(200);
-    const top = await menuRows();
-    assert.equal(top.length, 2, '第一级只放目录，不铺具体项：' + JSON.stringify(top));
-    assert.match(top[0], /^pane:聊天记录/);
-    assert.match(top[1], /^pane:聊天外观/);
+    await wait(220);
+    assert.equal(await js(`document.getElementById('groupInfo').hidden`), false, '⋯ 应打开聊天信息');
+    assert.ok((await js(`document.getElementById('groupInfo').textContent`)).includes('聊天背景 / 气泡'));
+    await js(`document.getElementById('giLook').click()`);
+    await wait(220);
 
-    /* 3) 进「聊天外观」：三项 + 返回 */
-    await js(`document.querySelector('#convMenu [data-act="pane"][data-to="look"]').click()`);
-    await wait(200);
+    /* 3) 外观页：返回 + 皮肤/背景/字号 */
     const lookRows = await menuRows();
     assert.equal(lookRows.length, 4, '外观页应是 返回 + 皮肤/背景/字号：' + JSON.stringify(lookRows));
     assert.ok(lookRows[0].startsWith('back:'), '第一项要是返回');
@@ -137,11 +135,13 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.body.dataset.chatbg`), 'stars');
     assert.equal(looks.room.bg, 'stars');
 
-    /* 7) 返回根目录：菜单还在，目录项要带当前值 */
+    /* 7) 再进外观页：目录项要带当前值 */
     await js(`document.getElementById('chatMore').click()`);
-    await wait(180);
-    await js(`document.querySelector('#convMenu [data-act="pane"][data-to="look"]').click()`);
-    await wait(180);
+    await wait(220);
+    if (!(await js(`document.getElementById('groupInfo').hidden`))) {
+      await js(`document.getElementById('giLook').click()`);
+      await wait(220);
+    }
     assert.match(await js(`document.querySelector('#convMenu [data-act="skin"]').textContent`), /猫/);
 
     console.log('PASS chat look: 入口只在⋯里 / 两级目录 / 皮肤·背景·字号按会话存');

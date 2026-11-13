@@ -58,8 +58,13 @@ app.whenReady().then(async () => {
     /* 新的入口是两级目录：⋯ → 聊天外观 → 聊天背景 */
     const openBg = async (anchor) => {
       await js(`document.getElementById('${anchor}').click()`);
-      await wait(160);
-      await js(`document.querySelector('#convMenu [data-act="pane"][data-to="look"]').click()`);
+      await wait(200);
+      /* 已进房时 ⋯ 打开的是聊天信息抽屉，外观从抽屉里进；未进房才走旧目录 */
+      if (!(await js(`document.getElementById('groupInfo').hidden`))) {
+        await js(`document.getElementById('giLook').click()`);
+        await wait(200);
+      }
+      await js(`document.querySelector('#convMenu [data-act="pane"][data-to="look"]')?.click()`);
       await wait(160);
       await js(`document.querySelector('#convMenu [data-act="bg"]').click()`);
       await wait(220);
@@ -128,8 +133,12 @@ app.whenReady().then(async () => {
     const skin = () => js(`document.body.dataset.bubble || ''`);
     const pickSkin = async (anchor, v) => {
       await js(`document.getElementById('${anchor}').click()`);
-      await wait(160);
-      await js(`document.querySelector('#convMenu [data-act="pane"][data-to="look"]').click()`);
+      await wait(200);
+      if (!(await js(`document.getElementById('groupInfo').hidden`))) {
+        await js(`document.getElementById('giLook').click()`);
+        await wait(200);
+      }
+      await js(`document.querySelector('#convMenu [data-act="pane"][data-to="look"]')?.click()`);
       await wait(160);
       await js(`document.querySelector('#convMenu [data-act="skin"]').click()`);
       await wait(160);
