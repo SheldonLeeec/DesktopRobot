@@ -1541,15 +1541,16 @@
       return;
     }
     clearJoinWait();
-    $('text').disabled = !hasPeers;
-    $('btnSend').disabled = !hasPeers;
-    $('btnPhoto').disabled = !hasPeers;
-    $('btnVoice').disabled = !hasPeers;
-    $('btnEmoji').disabled = !hasPeers;
-    if (!hasPeers) closeEmoji();
+    /* 一个人也能说话：消息会落在本地聊天里（开了保存记录就存盘），
+       朋友进来后接着聊。以前没人就把输入框禁掉，等于不让人开口。 */
+    $('text').disabled = false;
+    $('btnSend').disabled = false;
+    $('btnPhoto').disabled = false;
+    $('btnVoice').disabled = false;
+    $('btnEmoji').disabled = false;
     $('text').placeholder = hasPeers
       ? '说点什么…'
-      : '等朋友进来再说话';
+      : '说点什么…（现在只有你）';
     for (const b of document.querySelectorAll('#tab-play .card')) {
       b.disabled = !hasPeers;
     }
@@ -3010,7 +3011,7 @@
     }
     if (!shown.length) {
       html = '<div class="msg sys"><div class="bubble">' +
-        (document.body.dataset.hasPeers === '1' ? '说句话试试' : '等朋友进来就能聊天') +
+        (document.body.dataset.hasPeers === '1' ? '说句话试试' : '房间还空着，也可以先说两句') +
         '</div></div>';
     }
     log.innerHTML = html;

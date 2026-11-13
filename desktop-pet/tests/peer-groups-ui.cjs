@@ -230,6 +230,14 @@ app.whenReady().then(async () => {
       '应给勾选的好友发邀请');
     assert.equal(await jsx(`document.getElementById('newGroupMask').hidden`), true);
 
+    /* 12. 一个人也能发言：房间里没人不该把输入框锁死 */
+    state.peers = [];
+    await wait(1300);
+    assert.equal(await jsx(`document.getElementById('text').disabled`), false, '没人时也要能输入');
+    assert.equal(await jsx(`document.getElementById('btnSend').disabled`), false, '没人时也要能发送');
+    assert.ok((await jsx(`document.getElementById('text').placeholder`)).includes('只有你'),
+      '没人时给一句提示，而不是禁言');
+
     assert.deepEqual(errors, [], '面板不应有 console 错误');
     console.log('PASS groups UI: rail / group list / browse-join / info drawer / my card / profile card');
   } catch (e) {

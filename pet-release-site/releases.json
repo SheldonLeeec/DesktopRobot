@@ -3,17 +3,17 @@
     "tag_name": "pet-v0.29.1",
     "draft": false,
     "prerelease": false,
-    "body": "修免打扰/保存记录开关点不动；大厅可免打扰",
+    "body": "一个人也能发言；开关点完立刻生效",
     "assets": [
       {
         "name": "desktop-pet-0.29.1.zip",
         "browser_download_url": "desktop-pet-0.29.1.zip",
-        "size": 729732
+        "size": 729827
       },
       {
         "name": "desktop-pet-0.29.1.json",
         "browser_download_url": "desktop-pet-0.29.1.json",
-        "size": 18543
+        "size": 18530
       },
       {
         "name": "desktop-pet-0.29.1.sig",
