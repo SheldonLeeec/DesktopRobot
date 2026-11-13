@@ -3,17 +3,17 @@
     "tag_name": "pet-v0.29.2",
     "draft": false,
     "prerelease": false,
-    "body": "群聊 ＋ 双入口：新建 / 加入；邀请回执与寿命",
+    "body": "个人名片；消息头像可点开资料卡",
     "assets": [
       {
         "name": "desktop-pet-0.29.2.zip",
         "browser_download_url": "desktop-pet-0.29.2.zip",
-        "size": 735190
+        "size": 738904
       },
       {
         "name": "desktop-pet-0.29.2.json",
         "browser_download_url": "desktop-pet-0.29.2.json",
-        "size": 18544
+        "size": 18527
       },
       {
         "name": "desktop-pet-0.29.2.sig",
