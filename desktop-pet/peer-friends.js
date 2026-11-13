@@ -39,6 +39,8 @@ class Friends {
     this.avatar=o.avatar&&typeof o.avatar==='object'?o.avatar:null;
     /* 别人推荐过来的名片：只存内存，重启就没了（推荐本来就是一次性的）。 */
     this.recos=new Map();
+    /* 好友拉我进的群邀请：内存有效，最多 20 条、7 天过期。 */
+    this.groupInvites=new Map();
     /* 「最后在线」落盘节流：心跳 15 秒一次，不能每次都加密写盘 */
     this.lastPersist=0;
     try {
@@ -206,6 +208,19 @@ class Friends {
     if(m.type==='presence'&&typeof this.onPulse==='function')this.onPulse(fp);
     if((m.type==='accepted'||(m.type==='presence'&&m.data.accepted))&&r.state==='outgoing'){r.state='accepted';this.save();this.note=r.nick+' 已同意好友申请';}
     if(m.type==='declined'||m.type==='removed'){this.rows.delete(fp);this.outgoing.delete(fp);for(const [id,q]of this.requests)if(q.fp===fp)this.requests.delete(id);this.save();this.sync();this.note=r.nick+(m.type==='removed'?' 已解除好友关系':' 拒绝了好友申请');return true;}
+    /* 拉我进群：邀请码是签名消息的一部分，验过签名才落表。
+       不自动加入：用户点「加入」才连，避免被人拉进陌生的公开房间。 */
+    if(m.type==='ginv'&&r.state==='accepted'){
+      const invite=String(m.data&&m.data.invite||'');
+      if(/^QC2\.[\w-]{22}\.[\w-]{22}\.[\w-]{22}$/.test(invite)){
+        const name=sanitizeText(m.data&&m.data.name||'群聊',16)||'群聊';
+        this.groupInvites.set(m.id,{id:m.id,from:fp,fromNick:r.nick,name:name,invite:invite,at:Date.now()});
+        if(this.groupInvites.size>20)this.groupInvites.delete(this.groupInvites.keys().next().value);
+        this.note=r.nick+' 邀请你加入「'+name+'」';
+        this.notify(this.note);
+      }
+      return true;
+    }
     /* 推荐名片：只认推荐人的签名（这条消息本身），卡片里的 pub 由 recommend
        方从自己的好友表里拷来，接收方不拿它当身份凭据，只用来展示。 */
     if(m.type==='reco'&&r.state==='accepted'){
@@ -286,6 +301,21 @@ class Friends {
     r.pinAt=on===false?0:Date.now();
     this.save();
     return {ok:true,pinAt:r.pinAt};
+  }
+  /* 拉好友进群：把邀请码直接发到好友通道。
+     对方点「加入」才会连——P2P 没有「强制把人拉进来」这回事。 */
+  inviteToGroup(fp, o) {
+    const r=this.rows.get(String(fp||''));
+    if(!r||r.state!=='accepted')return {ok:false,reason:'not-friend'};
+    const q=o||{};
+    const invite=String(q.invite||'');
+    if(!/^QC2\.[\w-]{22}\.[\w-]{22}\.[\w-]{22}$/.test(invite))return {ok:false,reason:'bad-invite'};
+    const name=sanitizeText(q.name||'群聊',16)||'群聊';
+    this.send(fp,'ginv',{invite,name,roomId:String(q.roomId||'').slice(0,64)});
+    return {ok:true};
+  }
+  dismissGroupInvite(id) {
+    return {ok:this.groupInvites.delete(String(id||''))};
   }
   /* 推荐给朋友：把名片快照发过去。收到的人只能当「推荐人转述」看，
      真正建立关系仍要同房或走信箱，不能凭这张卡直接加。 */
@@ -370,7 +400,8 @@ class Friends {
         pending:this.outgoing.has(r.fp),ver:r.ver||''
       };
     }),requests:[...this.requests.values()],note:this.note,
-      recos:[...this.recos.values()]};
+      recos:[...this.recos.values()],
+      groupInvites:[...this.groupInvites.values()].filter(q=>Date.now()-q.at<7*86400000)};
   }
 }
 module.exports={Friends,canonical,agoText};

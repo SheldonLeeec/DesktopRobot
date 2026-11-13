@@ -56,8 +56,35 @@ class PeerGroups {
     this.canEncrypt = !!(this.safe && this.safe.isEncryptionAvailable());
     this.onError = typeof opts.onError === 'function' ? opts.onError : () => {};
     this.rows = new Map();
+    /* 固定大厅：不落盘、不可改名/删除；人数与未读只活在这次会话里。 */
+    this.lobby = opts.lobby || null;
+    this.lobbyCount = 0;
+    this.lobbyAt = 0;
+    this.lobbyUnread = 0;
     this.timer = 0;
     this.load();
+  }
+
+  isLobby(roomId) {
+    return !!(this.lobby && String(roomId || '') === String(this.lobby.roomId));
+  }
+
+  lobbyRow() {
+    if (!this.lobby) return null;
+    return {
+      roomId: String(this.lobby.roomId),
+      invite: String(this.lobby.invite || ''),
+      name: '大厅',
+      alias: '大厅',
+      lobby: true,
+      addedAt: 0,
+      lastAt: this.lobbyAt || 0,
+      lastCount: this.lobbyCount || 0,
+      lastCountAt: this.lobbyAt || 0,
+      muted: false,
+      roomNick: '',
+      unread: this.lobbyUnread || 0
+    };
   }
 
   load() {
@@ -109,12 +136,18 @@ class PeerGroups {
   }
 
   list() {
-    return Array.from(this.rows.values())
+    const out = Array.from(this.rows.values())
+      .filter((r) => !this.isLobby(r.roomId))
       .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))
       .map((r) => Object.assign({}, r));
+    /* 大厅固定排最前：它是「公共入口」，不该被最近使用顺序挤到下面。 */
+    const lobby = this.lobbyRow();
+    if (lobby) out.unshift(lobby);
+    return out;
   }
 
   get(roomId) {
+    if (this.isLobby(roomId)) return this.lobbyRow();
     const r = this.rows.get(String(roomId || ''));
     return r ? Object.assign({}, r) : null;
   }
@@ -124,6 +157,8 @@ class PeerGroups {
     const q = o || {};
     const roomId = String(q.roomId || '');
     if (!ROOM_RE.test(roomId)) return { ok: false, reason: 'bad-room' };
+    /* 大厅是固定项，不写进 users 的群列表 */
+    if (this.isLobby(roomId)) return { ok: true, row: this.lobbyRow() };
     const now = Date.now();
     let row = this.rows.get(roomId);
     if (!row) {
@@ -156,6 +191,7 @@ class PeerGroups {
   }
 
   rename(roomId, alias) {
+    if (this.isLobby(roomId)) return { ok: false, reason: 'lobby-fixed' };
     const r = this.rows.get(String(roomId || ''));
     if (!r) return { ok: false, reason: 'not-found' };
     r.alias = cleanText(alias, MAX_NAME);
@@ -164,6 +200,7 @@ class PeerGroups {
   }
 
   setNick(roomId, nick) {
+    if (this.isLobby(roomId)) return { ok: false, reason: 'lobby-fixed' };
     const r = this.rows.get(String(roomId || ''));
     if (!r) return { ok: false, reason: 'not-found' };
     r.roomNick = cleanText(nick, MAX_NICK);
@@ -172,6 +209,7 @@ class PeerGroups {
   }
 
   setMuted(roomId, on) {
+    if (this.isLobby(roomId)) return { ok: false, reason: 'lobby-fixed' };
     const r = this.rows.get(String(roomId || ''));
     if (!r) return { ok: false, reason: 'not-found' };
     r.muted = !!on;
@@ -182,6 +220,12 @@ class PeerGroups {
   /* 只在人数变化或超过 30 秒时才写盘：成员进出可能连续触发。
      未读一起带过来：免打扰的群靠它显示灰点，不能等下次切回来才知道。 */
   touch(roomId, count, unread) {
+    if (this.isLobby(roomId)) {
+      this.lobbyAt = Date.now();
+      this.lobbyCount = Math.max(0, Math.min(99, Math.round(Number(count) || 0)));
+      if (unread != null) this.lobbyUnread = Math.max(0, Math.min(999, Math.round(Number(unread) || 0)));
+      return { ok: true };
+    }
     const r = this.rows.get(String(roomId || ''));
     if (!r) return { ok: false, reason: 'not-found' };
     const now = Date.now();
@@ -200,6 +244,10 @@ class PeerGroups {
   }
 
   setUnread(roomId, n) {
+    if (this.isLobby(roomId)) {
+      this.lobbyUnread = Math.max(0, Math.min(999, Math.round(Number(n) || 0)));
+      return { ok: true };
+    }
     const r = this.rows.get(String(roomId || ''));
     if (!r) return { ok: false, reason: 'not-found' };
     const v = Math.max(0, Math.min(999, Math.round(Number(n) || 0)));
@@ -210,6 +258,7 @@ class PeerGroups {
   }
 
   markRead(roomId) {
+    if (this.isLobby(roomId)) { this.lobbyUnread = 0; return { ok: true }; }
     const r = this.rows.get(String(roomId || ''));
     if (!r) return { ok: false, reason: 'not-found' };
     if (r.unread === 0) return { ok: true };
@@ -219,6 +268,7 @@ class PeerGroups {
   }
 
   remove(roomId) {
+    if (this.isLobby(roomId)) return { ok: false, reason: 'lobby-fixed' };
     const had = this.rows.delete(String(roomId || ''));
     if (had) this.save(true);
     return { ok: had };

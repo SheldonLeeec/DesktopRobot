@@ -14,6 +14,7 @@ const ROOM = 'room-main01';
 const ROOM2 = 'room-side02';
 const state = { joined: true, roomId: ROOM };
 const groups = [
+  { roomId: 'lobby-room01', invite: 'QC2.lobby', name: '大厅', alias: '大厅', lobby: true, addedAt: 0, lastAt: 0, lastCount: 5, lastCountAt: Date.now(), muted: false, roomNick: '', unread: 0 },
   { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0 },
   { roomId: ROOM2, invite: 'QC2.side', name: '群聊 side', alias: '夜猫子', addedAt: 2, lastAt: 2, lastCount: 4, lastCountAt: Date.now() - 7200000, muted: true, roomNick: '', unread: 3 },
   { roomId: 'room-third3', invite: 'QC2.third', name: '群聊 thir', alias: '', addedAt: 3, lastAt: 1, lastCount: 0, lastCountAt: 0, muted: false, roomNick: '', unread: 0 }
@@ -36,6 +37,7 @@ ipcMain.handle('peer:command', (_e, a, q) => {
   if (a === 'chat-log-load') return { ok: true, msgs: [{ id: 'h1', nick: '小星', text: '上次聊到哪了', at: Date.now() - 60000 }] };
   if (a === 'friends-status') return {
     ok: true, requests: [], note: '', recos: [],
+    groupInvites: [{ id: 'gi1', from: FRIEND, fromNick: '小满', name: '周末爬山', invite: 'QC2.' + 'K'.repeat(22) + '.' + 'S'.repeat(22) + '.' + 'F'.repeat(22), at: Date.now() }],
     friends: [
       { fp: FRIEND, nick: '小星', display: '小满', alias: '小满', state: 'accepted', online: true, bio: '跑完再写', tags: ['跑步', '代码'], av: { k: 'preset', i: 'cat', v: '' }, pinAt: 1, lastSeenAt: Date.now(), lastSeenText: '刚刚' },
       { fp: 'D'.repeat(22), nick: 'Zacky', display: 'Zacky', alias: '', state: 'accepted', online: false, bio: '', tags: [], av: null, pinAt: 0, lastSeenAt: Date.now() - 720000, lastSeenText: '12 分钟前' }
@@ -95,6 +97,11 @@ app.whenReady().then(async () => {
   await js(`document.querySelector('#members [data-peer-fp] .mava').click()`);
   await wait(350);
   await shot('groups-real-card');
+
+  await js(`document.getElementById('cardMask').hidden = true`);
+  await js(`document.getElementById('btnNewGroup').click()`);
+  await wait(350);
+  await shot('groups-real-newgroup');
 
   win.destroy();
   app.exit(0);

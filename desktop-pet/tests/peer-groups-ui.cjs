@@ -20,6 +20,7 @@ const state = {
 };
 
 const groups = [
+  { roomId: 'lobby-room01', invite: 'QC2.lobby', name: '大厅', alias: '大厅', lobby: true, addedAt: 0, lastAt: 0, lastCount: 3, lastCountAt: Date.now(), muted: false, roomNick: '', unread: 0 },
   { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0 },
   { roomId: ROOM2, invite: 'QC2.side', name: '群聊 side', alias: '夜猫子', addedAt: 2, lastAt: 2, lastCount: 4, lastCountAt: Date.now() - 7200000, muted: true, roomNick: '', unread: 3 },
   { roomId: 'room-third3', invite: 'QC2.third', name: '群聊 thir', alias: '', addedAt: 3, lastAt: 1, lastCount: 0, lastCountAt: 0, muted: false, roomNick: '', unread: 0 }
@@ -37,6 +38,13 @@ ipcMain.handle('peer:command', (_e, a, q) => {
     };
   }
   if (a === 'groups-list') return { ok: true, groups, active: state.roomId };
+  if (a === 'createRoom') return {
+    ok: true, roomId: 'room-new99',
+    invite: 'QC2.' + 'K'.repeat(22) + '.' + 'S'.repeat(22) + '.' + 'F'.repeat(22)
+  };
+  if (a === 'joinRoom') return { ok: true, roomId: ROOM2 };
+  if (a === 'friends-invite-group') return { ok: true };
+  if (a === 'friends-group-invite-dismiss') return { ok: true };
   if (a === 'groups-touch') return { ok: true };
   if (a === 'groups-join') return { ok: true, roomId: q.roomId };
   if (a === 'groups-mute') return { ok: true, muted: q.on };
@@ -48,6 +56,7 @@ ipcMain.handle('peer:command', (_e, a, q) => {
   if (a === 'friends-status') {
     return {
       ok: true, requests: [], note: '', recos: [],
+      groupInvites: [{ id: 'gi1', from: FRIEND, fromNick: '小满', name: '周末爬山', invite: 'QC2.' + 'K'.repeat(22) + '.' + 'S'.repeat(22) + '.' + 'F'.repeat(22), at: Date.now() }],
       friends: [{ fp: FRIEND, nick: '小星', display: '小满', alias: '小满', state: 'accepted', online: true, bio: '跑完再写', tags: ['跑步', '代码'], av: { k: 'preset', i: 'cat', v: '' }, pinAt: 1, lastSeenAt: Date.now(), lastSeenText: '刚刚' }]
     };
   }
@@ -91,7 +100,10 @@ app.whenReady().then(async () => {
     assert.equal(await jsx(`document.querySelectorAll('.rail button[data-tab]').length`), 5, '竖栏应有 5 个导航');
 
     /* 2. 群列表：三个群，当前群带 live，未读数只在非免打扰群显示数字 */
-    assert.equal(await jsx(`document.querySelectorAll('#sideGroups [data-group]').length`), 3);
+    assert.equal(await jsx(`document.querySelectorAll('#sideGroups [data-group]').length`), 4);
+    assert.equal(await jsx(`document.querySelector('#sideGroups [data-group]').classList.contains('live')`), false);
+    assert.ok((await jsx(`document.querySelector('#sideGroups [data-group]').textContent`)).includes('公共频道'),
+      '大厅应标成公共频道');
     assert.equal(await jsx(`document.querySelector('[data-group="${ROOM}"]').classList.contains('live')`), true);
     assert.equal(await jsx(`document.querySelector('[data-group="${ROOM2}"] .group-unread').classList.contains('muted')`), true);
     assert.ok((await jsx(`document.getElementById('chatName').textContent`)).includes('群一'));
@@ -148,7 +160,16 @@ app.whenReady().then(async () => {
     assert.ok(card.includes('添加好友'));
     assert.ok(card.includes('还没加好友'));
 
-    /* 9. 好友资料卡：备注/置顶/推荐/删除都在 */
+    /* 9. 群邀请卡：好友拉我进的群，点加入才连 */
+    await jsx(`document.getElementById('cardMask').hidden = true`);
+    assert.equal(await jsx(`document.getElementById('groupInvites').hidden`), false, '有邀请时应显示卡片');
+    assert.ok((await jsx(`document.getElementById('groupInvites').textContent`)).includes('周末爬山'));
+    await jsx(`document.querySelector('[data-ginv-join]').click()`);
+    await wait(350);
+    assert.ok(calls.some((c) => c.a === 'joinRoom' && String(c.q.invite).startsWith('QC2.')),
+      '点加入应走 joinRoom');
+
+    /* 10. 好友资料卡：备注/置顶/推荐/删除都在 */
     await jsx(`document.getElementById('cardMask').hidden = true`);
     await jsx(`document.querySelector('#sideFriends [data-dm-fp="${FRIEND}"]').click()`);
     await wait(250);
@@ -157,6 +178,22 @@ app.whenReady().then(async () => {
     await wait(200);
     const fcard = await jsx(`document.getElementById('cardPop').textContent`);
     for (const k of ['备注', '置顶', '推荐', '删除', '发消息']) assert.ok(fcard.includes(k), '好友卡应有 ' + k);
+
+    /* 11. 发起群聊：填名字 + 勾好友 + 发邀请 */
+    await jsx(`document.getElementById('cardMask').hidden = true`);
+    await jsx(`document.getElementById('btnNewGroup').click()`);
+    await wait(250);
+    assert.equal(await jsx(`document.getElementById('newGroupMask').hidden`), false, '＋ 应打开建群向导');
+    assert.equal(await jsx(`document.querySelectorAll('#ngFriends .ng-row').length`), 1, '应列出好友');
+    await jsx(`document.querySelector('#ngFriends input').click()`);
+    await jsx(`document.getElementById('ngName').value = '周末爬山'`);
+    await jsx(`document.getElementById('ngCreate').click()`);
+    await wait(900);
+    assert.ok(calls.some((c) => c.a === 'createRoom'), '应创建房间');
+    assert.ok(calls.some((c) => c.a === 'groups-rename' && c.q.alias === '周末爬山'), '应写入群名');
+    assert.ok(calls.some((c) => c.a === 'friends-invite-group' && c.q.fp === FRIEND),
+      '应给勾选的好友发邀请');
+    assert.equal(await jsx(`document.getElementById('newGroupMask').hidden`), true);
 
     assert.deepEqual(errors, [], '面板不应有 console 错误');
     console.log('PASS groups UI: rail / group list / browse-join / info drawer / my card / profile card');

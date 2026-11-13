@@ -114,3 +114,32 @@ test('加密不可用时不写盘，但内存里仍可用', () => {
   assert.equal(g.list().length, 1);
   assert.equal(fs.existsSync(file), false);
 });
+
+test('大厅固定在最前，不写盘、不可删改', () => {
+  const { LOBBY } = require('../peer-lobby');
+  const file = path.join(tmp(), 'g.json');
+  const g = new PeerGroups({ file, safe: SAFE, lobby: LOBBY });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  const list = g.list();
+  assert.equal(list[0].lobby, true);
+  assert.equal(list[0].name, '大厅');
+  assert.equal(list[0].roomId, LOBBY.roomId);
+  /* 进大厅不能把它写进 rows，否则下次会冒出第二个「大厅」 */
+  assert.equal(g.upsert({ roomId: LOBBY.roomId, invite: LOBBY.invite }).ok, true);
+  const reload = new PeerGroups({ file, safe: SAFE, lobby: LOBBY });
+  assert.equal(reload.list().filter((x) => x.lobby).length, 1);
+  assert.equal(g.remove(LOBBY.roomId).ok, false);
+  assert.equal(g.rename(LOBBY.roomId, '改名').ok, false);
+  assert.equal(g.setMuted(LOBBY.roomId, true).ok, false);
+});
+
+test('大厅人数和未读只活在内存', () => {
+  const { LOBBY } = require('../peer-lobby');
+  const g = new PeerGroups({ file: path.join(tmp(), 'g.json'), safe: SAFE, lobby: LOBBY });
+  g.touch(LOBBY.roomId, 6, 2);
+  const row = g.list()[0];
+  assert.equal(row.lastCount, 6);
+  assert.equal(row.unread, 2);
+  g.markRead(LOBBY.roomId);
+  assert.equal(g.list()[0].unread, 0);
+});

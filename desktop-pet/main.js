@@ -32,6 +32,7 @@ const { Dm } = require('./peer-dm');
 const { RoomChat } = require('./peer-room-chat');
 const { PeerGroups } = require('./peer-groups');
 const { AvatarStore } = require('./peer-avatar');
+const { LOBBY, chooseBoot } = require('./peer-lobby');
 const { state: peerVersionState, menuTitle: peerMenuTitle } = require('./peer-version');
 const autoStart = require('./autostart');
 const {
@@ -998,12 +999,21 @@ function maybeBootJoin() {
   bootJoin.fired = true;
   /* 排队期间用户可能已经主动退房 / 紧急停止。开机、页面重载、
      5 秒兜底都只读同一份意图，不能各自恢复旧房。 */
-  if (!bootJoin.invite || !shouldAutoJoin(loadConfig())) {
+  const cfg = loadConfig();
+  if (!bootJoin.invite) return;
+  if (bootJoin.lobby) {
+    /* 大厅和普通房间受同一组总开关约束，但不要求 peerLastRoom 存在：
+       第一次安装也应该能直接进大厅。 */
+    if (cfg.peerAutoJoin === false || cfg.peerJoinIntent === false) {
+      bootJoin.invite = '';
+      return;
+    }
+  } else if (!shouldAutoJoin(cfg)) {
     bootJoin.invite = '';
     return;
   }
-  peerTrace('[peer] boot-join');
-  try { joinRoom(bootJoin.invite); } catch (e) {}
+  peerTrace('[peer] boot-join' + (bootJoin.lobby ? ' lobby' : ''));
+  try { joinRoom(bootJoin.invite, { boot: true }); } catch (e) {}
 }
 
 ipcMain.on('peer:ready', (e) => {
@@ -1087,6 +1097,7 @@ function getGroups() {
     peerGroups = new PeerGroups({
       file: path.join(app.getPath('userData'), 'peer-groups-v1.json'),
       safe: safeStorage,
+      lobby: LOBBY,
       onError: () => {}
     });
   }
@@ -1300,7 +1311,8 @@ function peerConnectArgs(cfg, room) {
     /* 本机版本号：随 hello 发出去，朋友右键我时能看到。
        打包后 app.getVersion() 读的是 package.json，和更新站点的版本同源。 */
     ver: app.getVersion(),
-    maxPeople: cfg.peerMaxPeople,
+    /* 大厅单独放到 8 人：它是公共入口，不该被「我的小房间 4 人」卡住 */
+    maxPeople: room.lobby ? LOBBY.maxPeople : cfg.peerMaxPeople,
     turn: cfg.peerTurn || '',
     relayUrls: cfg.peerRelayUrls || '',
     hideReceipts: !!cfg.peerHideReceipts,
@@ -1372,23 +1384,31 @@ function createRoom() {
   cfg.peerJoinIntent = true;
   saveConfig(cfg);
   /* 手动建房后，页面重载也应该回到这间，而不是开机时那间 */
-  if (bootJoin) { bootJoin.fired = true; bootJoin.invite = room.invite; }
+  if (bootJoin) { bootJoin.fired = true; bootJoin.invite = room.invite; bootJoin.lobby = false; }
   try { clipboard.writeText(room.invite); } catch (e) {}
   try { getGroups().upsert({ roomId: room.roomId, invite: room.invite, name: '我的群' }); } catch (e) {}
   peerSend(peerConnectArgs(cfg, room));
   return { ok: true, invite: room.invite, roomId: room.roomId, roomEpoch: room.roomEpoch };
 }
 
-function joinRoom(text) {
+function joinRoom(text, opts) {
   if (friends) friends.cancelPending();
   const p = parseInvite(text);
   if (!p.ok) return { ok: false, reason: p.reason };
   const invite = String(text).trim();
+  const isLobby = p.roomId === LOBBY.roomId;
+  /* 大纲：大厅不写 peerLastRoom，下次启动还能回到自己的群。
+     其它房间照旧记住；remember:false 留给「只进去看一眼」的调用方。 */
+  const remember = !isLobby && !(opts && opts.remember === false);
   /* 手动/好友进房后，页面重载也应该回到这间；fired=true 防止旧的开机指令再来一次 */
-  if (bootJoin) { bootJoin.fired = true; bootJoin.invite = invite; }
+  if (bootJoin) {
+    bootJoin.fired = true;
+    if (remember) bootJoin.invite = invite;
+    bootJoin.lobby = isLobby;
+  }
   stopSystemEffects('switch');
   const cfg = loadConfig();
-  cfg.peerLastRoom = invite;
+  if (remember) cfg.peerLastRoom = invite;
   /* 手动进房 = 明确的「想进」意图，清掉上次主动退出留下的标记 */
   cfg.peerJoinIntent = true;
   saveConfig(cfg);
@@ -1397,7 +1417,8 @@ function joinRoom(text) {
     roomId: p.roomId,
     secret: p.secret,
     roomEpoch: deriveEpoch(p.roomKey),
-    ownerFp: p.coordinatorFp || ''
+    ownerFp: p.coordinatorFp || '',
+    lobby: isLobby
   };
   try { getGroups().upsert({ roomId: room.roomId, invite: room.invite, name: '群聊 ' + room.roomId.slice(0, 4) }); } catch (e) {}
   peerSend(peerConnectArgs(cfg, room));
@@ -2576,6 +2597,8 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       if (a === 'friends-alias') return f.setAlias(q.fp, q.alias);
       if (a === 'friends-pin') return f.setPin(q.fp, q.on !== false);
       if (a === 'friends-reco') return f.recommend(q.fp, q.to);
+      if (a === 'friends-invite-group') return f.inviteToGroup(q.fp, q);
+      if (a === 'friends-group-invite-dismiss') return f.dismissGroupInvite(q.id);
       return {ok:false,reason:'unknown-action'};
     } catch(e) {return {ok:false,reason:String(e.message||'好友操作失败').slice(0,100)};}
   }
@@ -4896,8 +4919,15 @@ if (!gotLock) {
        判定统一走 shouldAutoJoin：总开关、上次是否主动退出、有没有邀请码，
        三个条件必须同时满足，别在这里自己再写一遍。 */
     const bootPeer = loadConfig();
-    if (shouldAutoJoin(bootPeer) && win) {
-      bootJoin = { invite: bootPeer.peerLastRoom, fired: false };
+    /* 默认先进大厅；设置里关掉后回上次的房间。
+       第一次安装没有 peerLastRoom，也进大厅，而不是停在引导页。 */
+    const bootTarget = chooseBoot(bootPeer);
+    if (win && bootTarget) {
+      bootJoin = {
+        invite: bootTarget.invite,
+        lobby: bootTarget.lobby,
+        fired: false
+      };
       maybeBootJoin();
       setTimeout(() => {
         if (bootJoin && !bootJoin.fired) {

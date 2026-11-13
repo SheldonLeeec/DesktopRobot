@@ -199,6 +199,23 @@
     }).join('');
   }
 
+  /* 好友拉我进的群：侧栏群聊上方一张小卡片，点「加入」才连。
+     数据来自 friends-status，不持久化；重启后邀请失效，让对方重发。 */
+  let groupInvites = [];
+  function renderGroupInvites() {
+    const el = $('groupInvites');
+    if (!el) return;
+    el.hidden = !groupInvites.length;
+    el.innerHTML = groupInvites.map((q) =>
+      '<div class="ginv-card" data-ginv="' + esc(q.id) + '">' +
+      '<div><b>' + esc(q.fromNick || '好友') + '</b> 邀请你加入 ' +
+      '<span class="ginv-name">' + esc(q.name || '群聊') + '</span></div>' +
+      '<div class="ginv-acts">' +
+      '<button class="join" type="button" data-ginv-join="' + esc(q.id) + '">加入</button>' +
+      '<button type="button" data-ginv-ignore="' + esc(q.id) + '">忽略</button>' +
+      '</div></div>').join('');
+  }
+
   /* 好友页签的红圈 = 待处理申请 + 私聊未读。两处数字必须同源，不然
      点进去发现红圈和列表对不上。 */
   function paintFriendBadge() {
@@ -972,6 +989,8 @@
     friendData = rows;
     /* 侧栏好友列表要跟着在线状态和未读走：这两个数字每轮都可能变，
        所以放在 key 比较之前，不能因为「申请没变」就整段跳过 */
+    groupInvites = Array.isArray(r.groupInvites) ? r.groupInvites : [];
+    renderGroupInvites();
     friendRows = rows.filter((f) => f.state !== 'incoming')
       /* 置顶好友排最前；其余在线的靠前，再按名字，避免每次刷新顺序乱跳 */
       .sort((a, b) => (Number(b.pinAt) || 0) - (Number(a.pinAt) || 0) ||
@@ -1259,13 +1278,15 @@
       const viewing = g.roomId === groupBrowsing;
       const name = groupName(g);
       const bits = [];
-      if (live) bits.push('已加入');
+      if (g.lobby) bits.push('公共频道');
+      else if (live) bits.push('已加入');
       bits.push(g.lastCount ? g.lastCount + ' 人' : '人数未知');
-      if (g.muted) bits.push('免打扰');
+      if (g.muted && !g.lobby) bits.push('免打扰');
       const unread = Math.max(0, Number(g.unread) || 0);
       return '<div class="group-row' + (viewing ? ' viewing' : '') + (live ? ' live' : '') +
         '" data-group="' + esc(g.roomId) + '" tabindex="0" title="单击查看记录，双击加入">' +
-        '<span class="group-ava" style="--gh:' + hueOf(g.roomId) + '">' + esc(firstGrapheme(name) || '群') + '</span>' +
+        '<span class="group-ava" style="--gh:' + (g.lobby ? 212 : hueOf(g.roomId)) + '">' +
+        esc(g.lobby ? '厅' : (firstGrapheme(name) || '群')) + '</span>' +
         '<span class="group-body"><div class="group-name">' + esc(name) + '</div>' +
         '<div class="group-sub">' + esc(bits.join(' · ')) + '</div></span>' +
         (unread
@@ -1629,6 +1650,35 @@
     openDm(row.dataset.dmFp);
   });
 
+  /* 群邀请：加入 / 忽略 */
+  $('groupInvites').addEventListener('click', async (e) => {
+    const join = e.target.closest('[data-ginv-join]');
+    if (join) {
+      const q = groupInvites.find((x) => x.id === join.dataset.ginvJoin);
+      if (!q) return;
+      join.disabled = true;
+      const r = await cmd('joinRoom', { invite: q.invite }, 8000);
+      if (!r || !r.ok) {
+        join.disabled = false;
+        toast('加入失败：' + joinErrText(r), 'bad');
+        return;
+      }
+      groupInvites = groupInvites.filter((x) => x.id !== q.id);
+      renderGroupInvites();
+      groupBrowsing = String(r.roomId || '');
+      waitJoin();
+      showTab('chat');
+      poll();
+      return;
+    }
+    const ignore = e.target.closest('[data-ginv-ignore]');
+    if (ignore) {
+      await cmd('friends-group-invite-dismiss', { id: ignore.dataset.ginvIgnore });
+      groupInvites = groupInvites.filter((x) => x.id !== ignore.dataset.ginvIgnore);
+      renderGroupInvites();
+    }
+  });
+
   /* 好友管理页里的行也能直接点进私聊（按钮除外） */
   $('friendList').addEventListener('click', (e) => {
     if (e.target.closest('[data-friend-action]')) return;
@@ -1973,6 +2023,7 @@
     const selfFp = String((lastStatus && lastStatus.selfFp) || '');
     const selfNick = g.roomNick || (cfg && cfg.peerNick) || '我';
     const name = groupName(g);
+    const isLobby = !!g.lobby;
     const members = '<div class="g-members">' +
       '<div class="gm" data-card-fp="' + esc(selfFp) + '" title="这是你">' +
       avatarHtml({ fp: selfFp || 'self', nick: selfNick, av: selfProfile.av }, 'on') +
@@ -1983,25 +2034,29 @@
       '</div>';
 
     $('giBody').innerHTML =
-      '<div class="g-hero"><div class="g-big">' + esc(firstGrapheme(name) || '群') + '</div>' +
-      '<div><b>' + esc(name) + '</b><small>' + (peers.length + 1) + ' 位成员 · 你已加入</small></div></div>' +
+      '<div class="g-hero"><div class="g-big">' + esc(isLobby ? '厅' : (firstGrapheme(name) || '群')) + '</div>' +
+      '<div><b>' + esc(name) + '</b><small>' + (peers.length + 1) + ' 位成员 · ' +
+      (isLobby ? '公共频道，所有人可进' : '你已加入') + '</small></div></div>' +
       members +
-      '<div class="info-row static"><span class="k">群聊名称</span>' +
-      '<input class="gi-input" id="giName" maxlength="16" value="' + esc(g.alias || g.name || '') + '" placeholder="给这个群起个名字">' +
-      '</div>' +
+      (isLobby ? '' :
+        '<div class="info-row static"><span class="k">群聊名称</span>' +
+        '<input class="gi-input" id="giName" maxlength="16" value="' + esc(g.alias || g.name || '') + '" placeholder="给这个群起个名字">' +
+        '</div>') +
       '<div class="info-row static"><span class="k">群邀请码</span>' +
       '<span class="v" style="font-family:ui-monospace,Consolas,monospace">' + esc(g.invite || '未保存') + '</span>' +
       '<button class="btn ghost" id="giCopy" type="button" style="height:26px;font-size:11px">复制</button>' +
       '</div>' +
-      '<div class="info-row static"><span class="k">消息免打扰</span>' +
-      '<button class="sw' + (g.muted ? ' on' : '') + '" id="giMute" role="switch" aria-checked="' + (g.muted ? 'true' : 'false') + '"></button>' +
-      '</div>' +
+      (isLobby ? '' :
+        '<div class="info-row static"><span class="k">消息免打扰</span>' +
+        '<button class="sw' + (g.muted ? ' on' : '') + '" id="giMute" role="switch" aria-checked="' + (g.muted ? 'true' : 'false') + '"></button>' +
+        '</div>') +
       '<div class="info-row static"><span class="k">保存聊天记录</span>' +
       '<button class="sw' + (roomPersist ? ' on' : '') + '" id="giPersist" role="switch" aria-checked="' + (roomPersist ? 'true' : 'false') + '"></button>' +
       '</div>' +
-      '<div class="info-row static"><span class="k">我在本群的昵称</span>' +
-      '<input class="gi-input" id="giNick" maxlength="24" value="' + esc(g.roomNick || '') + '" placeholder="' + esc((cfg && cfg.peerNick) || '用我的昵称') + '">' +
-      '</div>' +
+      (isLobby ? '' :
+        '<div class="info-row static"><span class="k">我在本群的昵称</span>' +
+        '<input class="gi-input" id="giNick" maxlength="24" value="' + esc(g.roomNick || '') + '" placeholder="' + esc((cfg && cfg.peerNick) || '用我的昵称') + '">' +
+        '</div>') +
       '<div class="info-row" id="giLook"><span class="k">聊天背景 / 气泡</span><span class="v">按这个群单独设置</span><span class="chev">›</span></div>' +
       '<div class="info-row static" style="border-bottom:0;padding-top:12px">' +
       '<button class="btn ghost wide" id="giClear" type="button">清空聊天记录</button></div>' +
@@ -2058,11 +2113,14 @@
     }
     if (e.target.closest('#giLeave')) {
       const g = currentGroup();
-      const ok = await askConfirm('退出群聊',
-        '退出「' + groupName(g) + '」并从群列表移除？聊天记录如果开着保存会留在本机，下次要进需要邀请码。');
+      const isLobby = !!(g && g.lobby);
+      const ok = await askConfirm(isLobby ? '退出大厅' : '退出群聊',
+        isLobby
+          ? '退出大厅？屏幕上的聊天会清掉；下次启动如果开着「先进大厅」还会自动进来。'
+          : '退出「' + groupName(g) + '」并从群列表移除？聊天记录如果开着保存会留在本机，下次要进需要邀请码。');
       if (!ok) return;
       await cmd('leave');
-      await cmd('groups-remove', { roomId: (currentGroup() || {}).roomId || '' });
+      if (!isLobby) await cmd('groups-remove', { roomId: (currentGroup() || {}).roomId || '' });
       closeGroupInfo();
       groupBrowsing = '';
       groupActive = '';
@@ -2121,11 +2179,73 @@
     poll();
   });
 
-  $('btnNewGroup').addEventListener('click', async () => {
-    if (busy) return;
-    showTab('chat');
-    await createRoom();
+  /* 发起群聊：先填名字、勾好友，再建房 + 发邀请。
+     微信是「先选人 → 建群 → 改名」，这里把名字提前，少一次往返。 */
+  function openNewGroup() {
+    const rows = friendRows.filter((f) => f.state === 'accepted');
+    if (!rows.length) {
+      toast('先加好友，才能拉人进群', 'bad');
+      return;
+    }
+    $('ngName').value = '';
+    $('ngFriends').innerHTML = rows.map((f) => {
+      const nick = f.display || f.nick || '好友';
+      const sub = f.online ? '在线' : ('离线' + (f.lastSeenText ? ' · ' + f.lastSeenText + '在线' : ''));
+      return '<label class="ng-row">' +
+        '<input type="checkbox" data-ng-fp="' + esc(f.fp) + '">' +
+        avatarHtml({ fp: f.fp, nick: nick, av: f.av }, f.online ? 'on' : '') +
+        '<span class="ng-body"><span class="ng-name">' + esc(nick) + '</span>' +
+        '<span class="ng-sub">' + esc(sub) + '</span></span></label>';
+    }).join('');
+    $('ngCount').textContent = '0';
+    $('newGroupMask').hidden = false;
+    setTimeout(() => { try { $('ngName').focus(); } catch (e) {} }, 60);
+  }
+
+  function closeNewGroup() {
+    $('newGroupMask').hidden = true;
+    $('ngFriends').innerHTML = '';
+  }
+
+  async function createGroupFromWizard() {
+    const picked = Array.from(document.querySelectorAll('#ngFriends input:checked'))
+      .map((x) => x.dataset.ngFp);
+    if (!picked.length) { toast('至少勾一位好友', 'bad'); return; }
+    const typed = $('ngName').value.trim();
+    const names = picked.map((fp) => {
+      const f = friendRows.find((x) => x.fp === fp);
+      return (f && (f.display || f.nick)) || '好友';
+    });
+    const def = typed || ('我、' + names.slice(0, 2).join('、') +
+      (names.length > 2 ? '等 ' + names.length + ' 人' : ''));
+    $('ngCreate').disabled = true;
+    try {
+      const r = await createRoom({ silent: true });
+      if (!r || !r.ok) { toast('创建失败：' + joinErrText(r), 'bad'); return; }
+      await cmd('groups-rename', { roomId: r.roomId, alias: def });
+      let sent = 0;
+      for (const fp of picked) {
+        const ir = await cmd('friends-invite-group', {
+          fp: fp, invite: r.invite, roomId: r.roomId, name: def
+        });
+        if (ir && ir.ok) sent++;
+      }
+      closeNewGroup();
+      await loadGroups();
+      toast('已创建「' + def + '」，邀请已发给 ' + sent + ' 位好友', 'ok');
+      poll();
+    } finally {
+      $('ngCreate').disabled = false;
+    }
+  }
+
+  $('btnNewGroup').addEventListener('click', openNewGroup);
+  $('ngClose').addEventListener('click', closeNewGroup);
+  $('ngCreate').addEventListener('click', createGroupFromWizard);
+  $('ngFriends').addEventListener('change', () => {
+    $('ngCount').textContent = String(document.querySelectorAll('#ngFriends input:checked').length);
   });
+  $('newGroupMask').addEventListener('click', (e) => { if (e.target === $('newGroupMask')) closeNewGroup(); });
 
   $('railMe').addEventListener('click', openMyCard);
 
@@ -3040,8 +3160,9 @@
     $('obJoin').textContent = on ? '处理中…' : '加入';
   }
 
-  async function createRoom() {
-    if (busy) return;
+  async function createRoom(opts) {
+    if (busy) return { ok: false, reason: 'busy' };
+    const silent = !!(opts && opts.silent);
     busy = true;
     setBusy(true);
     try {
@@ -3051,12 +3172,14 @@
       if (r && r.ok) {
         cfg = null;
         waitJoin();
-        openInvite(r.invite);
+        /* 建群向导里不弹邀请码：下一步是拉人，不是让用户复制 */
+        if (!silent) openInvite(r.invite);
         poll();
-      } else {
-        clearJoinWait();
-        toast('创建失败：' + joinErrText(r), 'bad');
+        return r;
       }
+      clearJoinWait();
+      toast('创建失败：' + joinErrText(r), 'bad');
+      return r || { ok: false };
     } finally {
       busy = false;
       setBusy(false);
@@ -3123,13 +3246,16 @@
     /* 侧栏底部等于「退出群聊」：确认后断开并从列表移除。
        只离开、不删列表的入口在设置页（离开房间）。 */
     const g = currentGroup();
+    const isLobby = !!(g && g.lobby);
     const name = g ? groupName(g) : '这个群';
-    const ok = await askConfirm('退出群聊',
-      '退出「' + name + '」并从群列表移除？屏幕上的聊天会清掉，保存到本机的记录还在。下次要用邀请码再进。');
+    const ok = await askConfirm(isLobby ? '退出大厅' : '退出群聊',
+      isLobby
+        ? '退出大厅？屏幕上的聊天会清掉；下次启动如果开着「先进大厅」还会自动进来。'
+        : '退出「' + name + '」并从群列表移除？屏幕上的聊天会清掉，保存到本机的记录还在。下次要用邀请码再进。');
     if (!ok) return;
     const roomId = (g && g.roomId) || '';
     await cmd('leave');
-    if (roomId) await cmd('groups-remove', { roomId: roomId });
+    if (roomId && !isLobby) await cmd('groups-remove', { roomId: roomId });
     clearJoinWait();
     obState('', '');
     lastChatKey = '';

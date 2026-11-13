@@ -137,3 +137,25 @@ test('签名/标签随 presence 同步给好友', t => {
   assert.deepEqual(row.tags, ['代码', '咖啡']);
   assert.equal(row.av.i, 'owl');
 });
+
+test('拉好友进群：邀请码走好友通道，收方存进 groupInvites', t => {
+  const { LOBBY } = require('../peer-lobby');
+  const h = setup(t);
+  const r = h.a.inviteToGroup(h.ids[1].fp, {
+    invite: LOBBY.invite, roomId: LOBBY.roomId, name: '周末爬山'
+  });
+  assert.equal(r.ok, true);
+  const got = h.b.status().groupInvites;
+  assert.equal(got.length, 1);
+  assert.equal(got[0].name, '周末爬山');
+  assert.equal(got[0].invite, LOBBY.invite);
+  assert.equal(got[0].from, h.ids[0].fp);
+  assert.equal(h.b.dismissGroupInvite(got[0].id).ok, true);
+  assert.equal(h.b.status().groupInvites.length, 0);
+});
+
+test('非法邀请码、非好友都不能发群邀请', t => {
+  const h = setup(t);
+  assert.equal(h.a.inviteToGroup(h.ids[1].fp, { invite: 'QC2.bad' }).ok, false);
+  assert.equal(h.a.inviteToGroup('X'.repeat(22), { invite: 'QC2.a.b.c' }).reason, 'not-friend');
+});

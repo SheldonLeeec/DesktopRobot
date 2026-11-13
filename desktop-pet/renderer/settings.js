@@ -265,6 +265,7 @@
     /* 启动与更新：这是整个桌宠的行为，不归「好友与联机」管 */
     setSw($('swAutoStart'), cfg.peerAutoStart === true);
     setSw($('swAutoJoin'), cfg.peerAutoJoin !== false);
+    setSw($('swLobby'), cfg.peerLobbyAuto !== false);
     setSw($('swMailbox'), cfg.peerMailbox === true);
     setSw($('swDiscover'), cfg.peerDiscoverable === true);
     setSw($('swMailAccept'), cfg.peerAcceptRequests !== false);
@@ -340,6 +341,7 @@
       /* 启动与更新：桌宠级设置，跟着「保存」一起落盘 */
       peerAutoStart: swOn($('swAutoStart')),
       peerAutoJoin: swOn($('swAutoJoin')),
+      peerLobbyAuto: swOn($('swLobby')),
       peerUpdateMode: $('updMode').value,
       peerUpdateEvery: Number($('updEvery').value) || 0,
       peerUpdateBase: $('updBase').value.trim(),

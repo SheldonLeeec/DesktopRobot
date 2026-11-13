@@ -475,6 +475,54 @@
     background: var(--qc-line, rgba(255,255,255,.06)); color: #e8ecf4;
   }
 
+  /* 群邀请卡 */
+  .ginv-list { padding: 2px 8px 4px; display: flex; flex-direction: column; gap: 4px; }
+  .ginv-card {
+    border: 1px solid var(--qc-line, rgba(255,255,255,.10));
+    background: color-mix(in srgb, var(--qc-accent, #5b8dff) 10%, transparent);
+    border-radius: 8px; padding: 6px 8px; font-size: 11.5px;
+    color: var(--qc-text, #dfe5ef);
+  }
+  .ginv-card b { font-weight: 600; }
+  .ginv-card .ginv-name { color: var(--qc-accent, #a9c2ff); }
+  .ginv-card .ginv-acts { display: flex; gap: 6px; margin-top: 5px; }
+  .ginv-card .ginv-acts button {
+    height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11px; cursor: pointer;
+    border: 1px solid var(--qc-line, rgba(255,255,255,.14));
+    background: var(--qc-soft, transparent); color: var(--qc-text, #dfe5ef);
+  }
+  .ginv-card .ginv-acts .join {
+    background: var(--qc-accent, #5b8dff); color: #fff; border-color: transparent;
+  }
+  .ginv-card .ginv-acts button:disabled { opacity: .5; cursor: default; }
+
+  /* 建群向导：好友多选 */
+  .ng-list {
+    max-height: 240px; overflow-y: auto; margin-top: 2px;
+    border: 1px solid var(--qc-line, rgba(255,255,255,.10)); border-radius: 9px;
+  }
+  /* 注意：这是 card-pop 里的 <label>，主题的 `.card-pop .field label` 会把它
+     改成 display:block。这里用更高特异性 + !important 压回去，否则头像、
+     勾选框、名字会各占一行。 */
+  .card-pop .field label.ng-row {
+    display: flex !important; align-items: center; gap: 8px;
+    padding: 6px 9px; margin: 0; font-size: inherit; color: inherit;
+    border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.06)); cursor: pointer;
+  }
+  .ng-row:last-child { border-bottom: 0; }
+  .ng-row:hover { background: var(--qc-soft, rgba(255,255,255,.04)); }
+  .ng-row .mava { width: 26px; height: 26px; flex: 0 0 26px; }
+  .ng-row .ng-body { min-width: 0; flex: 1; }
+  .ng-row .ng-name { display: block; font-size: 12.5px; color: var(--qc-text, #dfe5ef); }
+  .ng-row .ng-sub { display: block; font-size: 10.5px; color: var(--qc-sub, #748092); }
+  .ng-row input[type="checkbox"] {
+    width: 15px !important; height: 15px !important;
+    flex: 0 0 15px !important; margin: 0 !important; padding: 0;
+  }
+  .ng-empty { padding: 14px 10px; text-align: center; font-size: 11.5px; color: var(--qc-sub, #748092); }
+  .ng-list::-webkit-scrollbar { width: 6px; }
+  .ng-list::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(255,255,255,.14); }
+
   /* 名片 / 资料卡 */
   .pop-mask {
     position: absolute; inset: 0; z-index: 40; background: rgba(0, 0, 0, .45);
@@ -1587,6 +1635,8 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
       <div class="side-hd">群聊 <b id="groupCount">0</b>
         <button class="gnew" id="btnNewGroup" type="button" title="新建群聊" aria-label="新建群聊">＋</button>
       </div>
+      <!-- 好友拉我进的群：先摆邀请，再摆群列表 -->
+      <div class="ginv-list" id="groupInvites" hidden></div>
       <!-- 单击只浏览本地记录，双击才连上；未加入的群不显示成员身份。 -->
       <div class="groups-mini" id="sideGroups"></div>
       <!-- 入房申请是「当前这个群」的事，放在群列表和成员之间。 -->
@@ -1897,6 +1947,28 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
       <!-- 名片 / 资料卡：自己的是可编辑名片，别人的是只读资料卡 -->
       <div class="pop-mask" id="cardMask" hidden>
         <div class="card-pop" id="cardPop" role="dialog" aria-modal="true"></div>
+      </div>
+
+      <!-- 发起群聊：先填名字、再勾好友。微信的顺序是先选人后改名，
+           这里把名字放到最上面，是因为本产品建群后没有「群名自动取昵称」
+           的服务端逻辑，先填省得建完再改一次。 -->
+      <div class="pop-mask" id="newGroupMask" hidden>
+        <div class="card-pop" id="newGroupPop" role="dialog" aria-modal="true">
+          <button class="icon close" id="ngClose" type="button" title="关闭">×</button>
+          <h3>发起群聊</h3>
+          <div class="sub">勾选好友，建好后邀请会直接发到他们的好友通道</div>
+          <div class="field">
+            <label>群名（可留空，默认用成员昵称）</label>
+            <input id="ngName" maxlength="16" placeholder="例如：周末爬山">
+          </div>
+          <div class="field">
+            <label>拉谁进群 <span id="ngCount" style="color:var(--qc-dim,#6d7788)">0</span></label>
+            <div class="ng-list" id="ngFriends"></div>
+          </div>
+          <div class="acts">
+            <button class="btn primary wide" id="ngCreate" type="button">创建并发送邀请</button>
+          </div>
+        </div>
       </div>
     </section>
   </div>
