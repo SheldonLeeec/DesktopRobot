@@ -1042,6 +1042,7 @@ let dm = null;
 let roomChat = null;
 let peerGroups = null;
 let avatars = null;
+let study = null;   // 联机自习室（M1）：主进程持权威状态
 
 /* 私聊实例跟着好友实例一起建：好友通道一上线就能收私聊，
    不用等面板先发一条命令，把回调装晚了会漏掉刚上线的第一条。 */
@@ -2609,6 +2610,33 @@ function startOverlayHitPoll() {
   }, 60);
 }
 
+/* 自习室服务：和 friends 一样懒建，避免身份还没就绪时构造一个没有 fp 的实例。
+   room 从 peerHub.status() 取；peers 不含自己，正好用来判断「房间里还有人吗」。 */
+function getStudy() {
+  if (!study && peerIdentity) {
+    const { StudyService } = require('./peer-study');
+    study = new StudyService({
+      clock: () => Date.now(),
+      getSelf: () => ({ fp: peerIdentity.fp, nick: loadConfig().peerNick || '' }),
+      getRoom: () => {
+        const s = peerHub ? peerHub.status() : null;
+        return {
+          joined: !!(s && s.joined),
+          roomId: (s && s.roomId) || '',
+          peers: (s && s.peers) || []
+        };
+      },
+      send: (payload) => peerSend({ action: 'study-out', payload: payload }),
+      /* M4 火花系统的接点：现在只落诊断，等 peer-spark 就绪后改成
+         ledger.record({ kind: 'study', roundMin, roundId, pairKey })。
+         这里刻意不写 sparks.json —— 自习室不该自己发明记账格式。 */
+      onRound: (info) => peerTrace('[study] round ' + info.round + ' ' + info.roundMin + 'min'),
+      log: (line) => peerTrace('[study] ' + line)
+    });
+  }
+  return study;
+}
+
 ipcMain.handle('peer:command', async (e, action, arg) => {
   const a = String(action || '');
   const fromMain = !!(win && !win.isDestroyed() && e.sender === win.webContents);
@@ -2620,6 +2648,28 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
   }
   if (fromOverlay && !fromMain && !OVERLAY_ALLOWED.has(a)) {
     return { ok: false, reason: 'not-allowed' };
+  }
+
+  /* 自习室：study-in 只收桌宠窗口（peer-net 验过签的那条路）。
+     面板只能查询和操作自己的会话，不能伪造「远端发来一条 state」。 */
+  if (a.startsWith('study-')) {
+    const st = getStudy();
+    if (!st) return { ok: false, reason: '仍在初始化，请稍后重试' };
+    if (a === 'study-in') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      const q = arg || {};
+      return st.onRemote(q.payload, String(q.fp || ''));
+    }
+    if (!fromPanel && !fromMain && !fromSettings) return { ok: false, reason: 'bad-sender' };
+    if (a === 'study-status') return st.status();
+    if (a === 'study-create') return st.create(arg);
+    if (a === 'study-join') return st.join();
+    if (a === 'study-leave') return st.leave();
+    if (a === 'study-pause') return st.pause();
+    if (a === 'study-resume') return st.resume();
+    if (a === 'study-skip') return st.skip();
+    if (a === 'study-end') return st.end('user');
+    return { ok: false, reason: 'unknown-action' };
   }
 
   if (a.startsWith('friends-')) {
@@ -3058,6 +3108,9 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     return { ok: true, status: s };
   }
   if (a === 'leave') {
+    /* 退房前先结束/退出自习室：host 发 end 让同房的人一起收尾，
+       普通成员发 leave 把自己摘掉，别把计时带到下一间房。 */
+    try { const st = getStudy(); if (st) st.leave(); } catch (e) {}
     if (friends) friends.cancelPending();
     peerConnectResult = null;
     /* 主动退房是「这次我不想再进」：清掉自动加入意图。

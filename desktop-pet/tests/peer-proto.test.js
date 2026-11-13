@@ -252,3 +252,22 @@ test('两人房只允许一个远端成员', () => {
   t.setMax(1);
   assert.equal(t.max, 1);
 });
+
+/* M1 自习室：新类型必须同时登记白名单、字节上限和令牌桶成本 */
+test('study 类型已登记，且预算够装 8 人会话状态', () => {
+  assert.ok(P.TYPES.has('study'));
+  assert.equal(P.MAX_BYTES.study, 1024);
+  assert.equal(P.COST.study, 2);
+  const S = require('../study-session');
+  const members = [];
+  for (let i = 0; i < 8; i++) members.push(['F' + String(i).padStart(2, '0') + 'x'.repeat(19), '很长的昵称' + i]);
+  const s = S.create({
+    sid: 'sid-abcdef12', hostFp: members[0][0], selfFp: members[0][0],
+    mode: [50, 10], rounds: 8, now: 1750000000000, members: members
+  });
+  const wire = S.toWire(s, 1750000000000 + 60000);
+  const e = env({ type: 'study', payload: wire });
+  const v = P.validateEnvelope(e);
+  assert.equal(v.ok, true, 'study 状态应通过信封校验：' + v.reason);
+  assert.ok(v.size <= 1024, '8 人状态实际 ' + v.size + ' 字节，不能超过 1024');
+});

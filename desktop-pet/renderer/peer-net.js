@@ -1189,6 +1189,12 @@
         break;
       }
 
+      /* 自习室：渲染层不认识业务状态，原样交给主进程的 peer-study 校验。
+         这里不落成员表、不记账 —— host 之外的任何结论都不可信。 */
+      case 'study':
+        api.peerCommand('study-in', { payload: env.payload, fp: fp }).catch(() => {});
+        break;
+
       case 'action':
         S.events.push({ k: 'action', fp: fp, id: String(env.payload.id || 'hello').slice(0, 24) });
         break;
@@ -1564,6 +1570,11 @@
       const ok=send('friend',{secret:cmd.secret},{to:cmd.to,eventId:eid()});
       if (!ok) api.peerCommand('friends-error',{text:'好友申请未能发出：对方已离开房间，请取消申请后重试'}).catch(()=>{});
       return {ok};
+    }
+    /* 自习室：主进程决定「发什么」，这里只负责把它放进签名信封。
+       只有主进程会调；payload 已经过 study-session 的清洗。 */
+    if (action === 'study-out') {
+      return { ok: send('study', cmd.payload || {}, { eventId: eid() }) };
     }
     if (action === 'connect') return connect(cmd);
     /* 设置页改完开关，主进程把新值推过来，当前会话立刻生效，不用重连。 */
