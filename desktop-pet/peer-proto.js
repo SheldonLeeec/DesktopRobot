@@ -348,7 +348,7 @@
   class PeerTable {
     constructor(opts) {
       const o = opts || {};
-      this.max = clampNum(o.max, 1, 8, 4);
+      this.max = clampNum(o.max, 1, 24, 4);
       this.suspectAfterMs = o.suspectAfterMs || 12000;
       this.removeAfterMs = o.removeAfterMs || 20000;
       this.peers = new Map();
@@ -356,7 +356,7 @@
 
     get size() { return this.peers.size; }
     has(peerId) { return this.peers.has(peerId); }
-    setMax(n) { this.max = clampNum(n, 1, 8, this.max); }
+    setMax(n) { this.max = clampNum(n, 1, 24, this.max); }
 
     /* 房满返回 false。调用方应该回一条拒绝并断开该 peer。 */
     add(peerId, now) {

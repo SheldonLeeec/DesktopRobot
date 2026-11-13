@@ -20,20 +20,24 @@ test('大厅钥匙写死，不允许悄悄换（换了所有人会分裂成两�
   assert.equal(LOBBY.roomId, 'JdeqiWZOs5D4fGn8OS_Yn7');
 });
 
-test('大厅不设房主、人数上限 8', () => {
+test('大厅不设房主、人数上限 16', () => {
   assert.equal(LOBBY.lobby, true);
-  assert.equal(LOBBY.maxPeople, 8);
+  assert.equal(LOBBY.maxPeople, 16);
   assert.equal(LOBBY.invite.split('.')[3], 'L'.repeat(22));
 });
 
-test('启动选择：默认大厅，关掉后回上次，主动退房不进', () => {
+test('启动选择：默认大厅；上次退过群也照样进大厅', () => {
   const { chooseBoot } = require('../peer-lobby');
   assert.deepEqual(chooseBoot({}), { invite: LOBBY.invite, lobby: true });
-  assert.deepEqual(chooseBoot({ peerLobbyAuto: false }), { invite: LOBBY.invite, lobby: true });
+  assert.deepEqual(chooseBoot({ peerLobbyAuto: false }), null,
+    '关掉大厅且没有上次群：不自动进任何房间');
   assert.deepEqual(chooseBoot({ peerLobbyAuto: false, peerLastRoom: 'QC2.x' }),
     { invite: 'QC2.x', lobby: false });
   assert.deepEqual(chooseBoot({ peerLobbyAuto: true, peerLastRoom: 'QC2.x' }),
     { invite: LOBBY.invite, lobby: true });
-  assert.equal(chooseBoot({ peerJoinIntent: false }), null);
+  /* 上次退出的是「群」，不代表这次不进大厅 —— 大厅是开机就在的地方 */
+  assert.deepEqual(chooseBoot({ peerJoinIntent: false }),
+    { invite: LOBBY.invite, lobby: true });
+  assert.equal(chooseBoot({ peerLobbyAuto: false, peerJoinIntent: false }), null);
   assert.equal(chooseBoot({ peerAutoJoin: false }), null);
 });

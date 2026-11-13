@@ -1287,10 +1287,18 @@
       const viewing = g.roomId === groupBrowsing;
       const name = groupName(g);
       const bits = [];
-      if (g.lobby) bits.push('公共频道');
-      else if (live) bits.push('已加入');
-      bits.push(g.lastCount ? g.lastCount + ' 人' : '人数未知');
-      if (g.muted && !g.lobby) bits.push('免打扰');
+      if (g.lobby) {
+        /* 大厅是公共入口：人数要带容量，不然「16 人上限」永远看不出来。
+           在厅里时标「公共频道」，不在时把位置让给「单击进入」——
+           两段一起放会顶到省略号，反而看不到怎么进去。 */
+        if (live) bits.push('公共频道');
+        bits.push((g.lastCount || 0) + '/' + (g.maxPeople || 16) + ' 人');
+        if (!live) bits.push('单击进入');
+      } else {
+        if (live) bits.push('已加入');
+        bits.push(g.lastCount ? g.lastCount + ' 人' : '人数未知');
+        if (g.muted) bits.push('免打扰');
+      }
       const unread = Math.max(0, Number(g.unread) || 0);
       return '<div class="group-row' + (viewing ? ' viewing' : '') + (live ? ' live' : '') +
         '" data-group="' + esc(g.roomId) + '" tabindex="0" title="单击查看记录，双击加入">' +
@@ -1335,7 +1343,8 @@
     $('chatName').textContent = groupName(g);
     if (joined) {
       const n = (lastStatus.peers || []).length + 1;
-      $('chatSub').textContent = n + ' 人在线 · 已加入';
+      $('chatSub').textContent = n + (g.maxPeople ? '/' + g.maxPeople : '') + ' 人在线 · ' +
+        (g.lobby ? '公共频道' : '已加入');
     } else if (String(g.roomId) === groupActive) {
       $('chatSub').textContent = '正在连接…';
     } else {
@@ -2090,7 +2099,7 @@
     $('giBody').innerHTML =
       '<div class="g-hero"><div class="g-big">' + esc(isLobby ? '厅' : (firstGrapheme(name) || '群')) + '</div>' +
       '<div><b>' + esc(name) + '</b><small>' + (peers.length + 1) + ' 位成员 · ' +
-      (isLobby ? '公共频道，所有人可进' : '你已加入') +
+      (isLobby ? '公共频道 · ' + (g.maxPeople || 16) + ' 人上限，所有人可进' : '你已加入') +
       (pending.length ? ' · ' + pending.length + ' 人待加入' : '') + '</small></div></div>' +
       members +
       (isLobby ? '' :
@@ -2217,7 +2226,19 @@
   });
 
   /* 群行的单击 / 双击：单击只切浏览，双击才连。 */
-  $('sideGroups').addEventListener('click', (e) => {
+  async function joinGroupRow(roomId) {
+    groupBrowsing = roomId;
+    groupSig = '';
+    renderSideGroups();
+    renderChatHead();
+    const r = await cmd('groups-join', { roomId: roomId });
+    if (!r || !r.ok) { toast((r && r.reason) || '加入失败', 'bad'); return false; }
+    waitJoin();
+    poll();
+    return true;
+  }
+
+  $('sideGroups').addEventListener('click', async (e) => {
     const row = e.target.closest('[data-group]');
     if (!row) return;
     groupBrowsing = row.dataset.group;
@@ -2226,7 +2247,15 @@
     renderChatHead();
     const g = groupRows.find((x) => x.roomId === groupBrowsing);
     const liveId = groupActive || String((lastStatus && lastStatus.roomId) || '');
-    if (g && g.roomId === liveId && lastStatus && lastStatus.joined) showTab('chat');
+    const live = !!(g && g.roomId === liveId && lastStatus && lastStatus.joined);
+    /* 大厅是公共入口：单击直接进去（从别的群回大厅也是一步），
+       不需要像自己的群那样双击确认 —— 它没有“只浏览本地记录”的意义。 */
+    if (g && g.lobby && !live) {
+      showTab('chat');
+      await joinGroupRow(g.roomId);
+      return;
+    }
+    if (live) showTab('chat');
     else if (g) { showTab('chat'); loadBrowse(g.roomId); }
     /* 立刻切视图，不等下一轮 900ms 轮询：单击要马上有反应 */
     if (lastStatus) { renderStatus(lastStatus); renderMembers(lastStatus); }
@@ -2237,13 +2266,7 @@
     const roomId = row.dataset.group;
     const liveId = groupActive || String((lastStatus && lastStatus.roomId) || '');
     if (roomId === liveId && lastStatus && lastStatus.joined) { showTab('chat'); return; }
-    groupBrowsing = roomId;
-    groupSig = '';
-    renderSideGroups();
-    const r = await cmd('groups-join', { roomId: roomId });
-    if (!r || !r.ok) { toast((r && r.reason) || '加入失败', 'bad'); return; }
-    waitJoin();
-    poll();
+    await joinGroupRow(roomId);
   });
 
   /* 发起群聊：先填名字、勾好友，再建房 + 发邀请。

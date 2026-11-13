@@ -3,17 +3,17 @@
     "tag_name": "pet-v0.29.1",
     "draft": false,
     "prerelease": false,
-    "body": "拉群不再征求同意；竖栏选中态；群名与头像修复",
+    "body": "把大厅做成真正的公共大厅：上限 16、开机必进、单击回厅",
     "assets": [
       {
         "name": "desktop-pet-0.29.1.zip",
         "browser_download_url": "desktop-pet-0.29.1.zip",
-        "size": 728419
+        "size": 729003
       },
       {
         "name": "desktop-pet-0.29.1.json",
         "browser_download_url": "desktop-pet-0.29.1.json",
-        "size": 18548
+        "size": 18560
       },
       {
         "name": "desktop-pet-0.29.1.sig",

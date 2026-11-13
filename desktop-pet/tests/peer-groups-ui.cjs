@@ -106,8 +106,10 @@ app.whenReady().then(async () => {
     /* 2. 群列表：三个群，当前群带 live，未读数只在非免打扰群显示数字 */
     assert.equal(await jsx(`document.querySelectorAll('#sideGroups [data-group]').length`), 4);
     assert.equal(await jsx(`document.querySelector('#sideGroups [data-group]').classList.contains('live')`), false);
-    assert.ok((await jsx(`document.querySelector('#sideGroups [data-group]').textContent`)).includes('公共频道'),
-      '大厅应标成公共频道');
+    const lobbyText = await jsx(`document.querySelector('#sideGroups [data-group]').textContent`);
+    assert.ok(lobbyText.includes('大厅'), '第一行应是大厅');
+    assert.ok(lobbyText.includes('3/16 人'), '大厅要写清 当前/上限：' + lobbyText);
+    assert.ok(lobbyText.includes('单击进入'), '没在大厅时要提示单击进入');
     assert.equal(await jsx(`document.querySelector('[data-group="${ROOM}"]').classList.contains('live')`), true);
     assert.equal(await jsx(`document.querySelector('[data-group="${ROOM2}"] .group-unread').classList.contains('muted')`), true);
     assert.ok((await jsx(`document.getElementById('chatName').textContent`)).includes('群一'));

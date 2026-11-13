@@ -89,6 +89,7 @@ class PeerGroups {
       lastAt: this.lobbyAt || 0,
       lastCount: this.lobbyCount || 0,
       lastCountAt: this.lobbyAt || 0,
+      maxPeople: Math.max(0, Number(this.lobby.maxPeople) || 0),
       muted: false,
       roomNick: '',
       unread: this.lobbyUnread || 0,

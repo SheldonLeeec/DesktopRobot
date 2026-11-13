@@ -124,6 +124,7 @@ test('大厅固定在最前，不写盘、不可删改', () => {
   assert.equal(list[0].lobby, true);
   assert.equal(list[0].name, '大厅');
   assert.equal(list[0].roomId, LOBBY.roomId);
+  assert.equal(list[0].maxPeople, 16, '大厅行要带容量，面板才知道显示 3/16');
   /* 进大厅不能把它写进 rows，否则下次会冒出第二个「大厅」 */
   assert.equal(g.upsert({ roomId: LOBBY.roomId, invite: LOBBY.invite }).ok, true);
   const reload = new PeerGroups({ file, safe: SAFE, lobby: LOBBY });

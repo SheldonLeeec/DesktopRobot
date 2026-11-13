@@ -9,7 +9,9 @@
  * 约束：
  *   - 不写进 peerLastRoom：下次启动仍回到用户自己的群，不会被大厅顶掉。
  *   - 不落聊天记录（和大厅默认关持久化一致）。
- *   - 人数上限单独放到 8，不受「我的小房间 4 人」影响。
+ *   - 人数上限单独放到 16，不受「我的小房间 4 人」影响。
+ *     上限不是产品设定，是 WebRTC 网状连接（每个人都连每个人）的实际上限；
+ *     要支持成百上千人，只能改成中继广播，不再走 P2P。
  * ============================================================ */
 const { makeInvite, deriveRoomId, deriveEpoch } = require('./peer-identity');
 
@@ -26,17 +28,18 @@ const LOBBY = Object.freeze({
   secret: SECRET,
   invite: INVITE,
   name: '大厅',
-  maxPeople: 8
+  maxPeople: 16
 });
 
 /* 启动时该进哪：纯函数，方便单测。
-   优先级：总开关/主动退房 > 大厅开关 > 上次房间。
-   大厅不覆盖 peerLastRoom，所以关掉大厅开关后还能回到自己的群。 */
+   大厅是「开机就在的地方」，和上次退出的房间不是一回事：
+   上次点过「退出群聊」不该导致这次不进大厅。
+   只有明确关掉「启动时先进大厅」，才回上次的房间。 */
 function chooseBoot(cfg) {
   const c = cfg || {};
-  if (c.peerAutoJoin === false || c.peerJoinIntent === false) return null;
-  const useLobby = c.peerLobbyAuto !== false || !c.peerLastRoom;
-  if (useLobby) return { invite: INVITE, lobby: true };
+  if (c.peerAutoJoin === false) return null;
+  if (c.peerLobbyAuto !== false) return { invite: INVITE, lobby: true };
+  if (c.peerJoinIntent === false) return null;
   return c.peerLastRoom ? { invite: String(c.peerLastRoom), lobby: false } : null;
 }
 

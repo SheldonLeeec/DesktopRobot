@@ -1330,6 +1330,7 @@ function peerConnectArgs(cfg, room) {
        打包后 app.getVersion() 读的是 package.json，和更新站点的版本同源。 */
     ver: app.getVersion(),
     /* 大厅单独放到 8 人：它是公共入口，不该被「我的小房间 4 人」卡住 */
+    lobby: !!room.lobby,
     maxPeople: room.lobby ? LOBBY.maxPeople : cfg.peerMaxPeople,
     turn: cfg.peerTurn || '',
     relayUrls: cfg.peerRelayUrls || '',

@@ -51,6 +51,7 @@
     ownerFp: '',
     selfFp: '',         // 本机指纹：成员列表要标出「你」和「你也是房主」
     maxPeople: 4,
+    isLobby: false,
     /* 名片：签名 / 标签 / 头像。头像只带「类型 + 预设 id + 照片版本」，
        照片本体走 ava 消息；老版本 hello 上限 8192，塞图会被整条丢弃。 */
     bio: '',
@@ -917,8 +918,8 @@
         S.fullHinted = true;
         pushChat({
           sys: true,
-          text: '房间人数超过你在设置里的上限（' + S.maxPeople +
-            ' 人），后来的成员暂时看不到。到「好友与联机 → 设置 → 房间人数」调大后重新进房。'
+          text: (S.isLobby ? '大厅已满' : '房间人数超过上限') + '（' + S.maxPeople +
+            ' 人），后来的成员暂时看不到。等有人离开后再进来。'
         });
         flushFrame();
       }
@@ -1359,7 +1360,8 @@
     S.nick = String(cfg.nick || '');
     S.ver = /^\d+\.\d+\.\d+$/.test(String(cfg.ver || '')) ? String(cfg.ver).slice(0, 16) : '';
     S.ownerFp = /^[-\w]{22}$/.test(String(cfg.ownerFp || '')) ? String(cfg.ownerFp) : '';
-    S.maxPeople = P.clampNum(cfg.maxPeople, 2, 8, 4);
+    S.maxPeople = P.clampNum(cfg.maxPeople, 2, 24, 4);
+    S.isLobby = cfg.lobby === true;
     S.hideReceipts = !!cfg.hideReceipts;
     S.allowDing = cfg.allowDing !== false;
     S.shareActivity = cfg.shareActivity !== false;
