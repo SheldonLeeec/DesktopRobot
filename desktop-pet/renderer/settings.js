@@ -266,7 +266,6 @@
     setSw($('swAutoStart'), cfg.peerAutoStart === true);
     setSw($('swAutoJoin'), cfg.peerAutoJoin !== false);
     setSw($('swLobby'), cfg.peerLobbyAuto !== false);
-    setSw($('swAutoJoinInvites'), cfg.peerAutoJoinInvites !== false);
     setSw($('swMailbox'), cfg.peerMailbox === true);
     setSw($('swDiscover'), cfg.peerDiscoverable === true);
     setSw($('swMailAccept'), cfg.peerAcceptRequests !== false);
@@ -343,7 +342,6 @@
       peerAutoStart: swOn($('swAutoStart')),
       peerAutoJoin: swOn($('swAutoJoin')),
       peerLobbyAuto: swOn($('swLobby')),
-      peerAutoJoinInvites: swOn($('swAutoJoinInvites')),
       peerUpdateMode: $('updMode').value,
       peerUpdateEvery: Number($('updEvery').value) || 0,
       peerUpdateBase: $('updBase').value.trim(),

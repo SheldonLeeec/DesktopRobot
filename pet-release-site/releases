@@ -3,17 +3,17 @@
     "tag_name": "pet-v0.29.1",
     "draft": false,
     "prerelease": false,
-    "body": "群名持久化、邀请好友选择器、头像即时生效",
+    "body": "拉群不再征求同意；竖栏选中态；群名与头像修复",
     "assets": [
       {
         "name": "desktop-pet-0.29.1.zip",
         "browser_download_url": "desktop-pet-0.29.1.zip",
-        "size": 729363
+        "size": 728419
       },
       {
         "name": "desktop-pet-0.29.1.json",
         "browser_download_url": "desktop-pet-0.29.1.json",
-        "size": 18542
+        "size": 18548
       },
       {
         "name": "desktop-pet-0.29.1.sig",

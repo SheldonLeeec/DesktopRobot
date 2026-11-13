@@ -199,22 +199,8 @@
     }).join('');
   }
 
-  /* 好友拉我进的群：侧栏群聊上方一张小卡片，点「加入」才连。
-     数据来自 friends-status，不持久化；重启后邀请失效，让对方重发。 */
-  let groupInvites = [];
-  function renderGroupInvites() {
-    const el = $('groupInvites');
-    if (!el) return;
-    el.hidden = !groupInvites.length;
-    el.innerHTML = groupInvites.map((q) =>
-      '<div class="ginv-card" data-ginv="' + esc(q.id) + '">' +
-      '<div><b>' + esc(q.fromNick || '好友') + '</b> 邀请你加入 ' +
-      '<span class="ginv-name">' + esc(q.name || '群聊') + '</span></div>' +
-      '<div class="ginv-acts">' +
-      '<button class="join" type="button" data-ginv-join="' + esc(q.id) + '">加入</button>' +
-      '<button type="button" data-ginv-ignore="' + esc(q.id) + '">忽略</button>' +
-      '</div></div>').join('');
-  }
+  /* 群邀请不再有「加入 / 忽略」卡片：对方收到就直接被拉进去。
+     这里刻意不留任何待审批状态，避免又长出一套“申请”流程。 */
 
   /* 好友页签的红圈 = 待处理申请 + 私聊未读。两处数字必须同源，不然
      点进去发现红圈和列表对不上。 */
@@ -1001,8 +987,6 @@
     friendData = rows;
     /* 侧栏好友列表要跟着在线状态和未读走：这两个数字每轮都可能变，
        所以放在 key 比较之前，不能因为「申请没变」就整段跳过 */
-    groupInvites = Array.isArray(r.groupInvites) ? r.groupInvites : [];
-    renderGroupInvites();
     friendRows = rows.filter((f) => f.state !== 'incoming')
       /* 置顶好友排最前；其余在线的靠前，再按名字，避免每次刷新顺序乱跳 */
       .sort((a, b) => (Number(b.pinAt) || 0) - (Number(a.pinAt) || 0) ||
@@ -1706,35 +1690,6 @@
     if (!row) return;
     e.preventDefault();
     openDm(row.dataset.dmFp);
-  });
-
-  /* 群邀请：加入 / 忽略 */
-  $('groupInvites').addEventListener('click', async (e) => {
-    const join = e.target.closest('[data-ginv-join]');
-    if (join) {
-      const q = groupInvites.find((x) => x.id === join.dataset.ginvJoin);
-      if (!q) return;
-      join.disabled = true;
-      const r = await cmd('joinRoom', { invite: q.invite }, 8000);
-      if (!r || !r.ok) {
-        join.disabled = false;
-        toast('加入失败：' + joinErrText(r), 'bad');
-        return;
-      }
-      groupInvites = groupInvites.filter((x) => x.id !== q.id);
-      renderGroupInvites();
-      groupBrowsing = String(r.roomId || '');
-      waitJoin();
-      showTab('chat');
-      poll();
-      return;
-    }
-    const ignore = e.target.closest('[data-ginv-ignore]');
-    if (ignore) {
-      await cmd('friends-group-invite-dismiss', { id: ignore.dataset.ginvIgnore });
-      groupInvites = groupInvites.filter((x) => x.id !== ignore.dataset.ginvIgnore);
-      renderGroupInvites();
-    }
   });
 
   /* 好友管理页里的行也能直接点进私聊（按钮除外） */

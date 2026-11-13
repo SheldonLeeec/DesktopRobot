@@ -1170,7 +1170,6 @@ function getFriends() {
       /* 昵称同理：改完名字要让好友列表和房间成员都跟着变，
          而不是等下次加好友才刷。 */
       nick: cfg0.peerNick || '',
-      autoJoinInvites: cfg0.peerAutoJoinInvites !== false,
       bio: cfg0.peerBio || '',
       tags: profileTags(cfg0),
       avatar: selfAvatarInfo(cfg0).av,
@@ -2929,9 +2928,6 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       peerSend({ action: 'nick', nick: String(cfg.peerNick || '') });
     }
     if ('peerNote' in vr.value) send({ type: 'note', text: cfg.peerNote || '' });
-    if ('peerAutoJoinInvites' in vr.value) {
-      try { if (friends) friends.setAutoJoinInvites(cfg.peerAutoJoinInvites !== false); } catch (e) {}
-    }
     /* 签名 / 标签 / 头像：好友走 presence，同房的人走 profile 广播。 */
     if ('peerBio' in vr.value || 'peerTags' in vr.value || 'peerAvatar' in vr.value) {
       if ('peerAvatar' in vr.value && String(cfg.peerAvatar || '') && peerIdentity) {

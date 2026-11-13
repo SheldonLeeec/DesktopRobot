@@ -32,8 +32,6 @@
     peerAutoJoin:   { type: 'bool',   def: true },
     /* 启动时先进公共大厅。大厅不写 peerLastRoom，关掉后仍回上次的群。 */
     peerLobbyAuto:  { type: 'bool',   def: true },
-    /* 好友拉我进群时直接连接；关掉后只在侧栏出现「加入」卡片。 */
-    peerAutoJoinInvites: { type: 'bool', def: true },
     /* 「下次开机自动进上次的房间」的意图。和 peerAutoJoin 是两件事：
        peerAutoJoin 是用户在设置里的总开关，这个是「我上次是自己退出的」这一事实。
        主动退房 / 紧急停止会把它清掉，peerLastRoom 仍然保留 ——

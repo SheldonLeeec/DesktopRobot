@@ -187,14 +187,11 @@ app.whenReady().then(async () => {
     assert.ok(card.includes('添加好友'));
     assert.ok(card.includes('还没加好友'));
 
-    /* 9. 群邀请卡：好友拉我进的群，点加入才连 */
+    /* 9. 群邀请不再有「加入/忽略」卡片：收到就直接连 */
     await jsx(`document.getElementById('cardMask').hidden = true`);
-    assert.equal(await jsx(`document.getElementById('groupInvites').hidden`), false, '有邀请时应显示卡片');
-    assert.ok((await jsx(`document.getElementById('groupInvites').textContent`)).includes('周末爬山'));
-    await jsx(`document.querySelector('[data-ginv-join]').click()`);
-    await wait(350);
-    assert.ok(calls.some((c) => c.a === 'joinRoom' && String(c.q.invite).startsWith('QC2.')),
-      '点加入应走 joinRoom');
+    assert.equal(await jsx(`!!document.getElementById('groupInvites')`), false,
+      '不应再有群邀请卡容器');
+    assert.equal(await jsx(`!!document.querySelector('[data-ginv-join]')`), false);
 
     /* 10. 好友资料卡：备注/置顶/推荐/删除都在 */
     await jsx(`document.getElementById('cardMask').hidden = true`);

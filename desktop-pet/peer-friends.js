@@ -41,8 +41,6 @@ class Friends {
     this.recos=new Map();
     /* 好友拉我进的群邀请：内存有效，最多 20 条、7 天过期。 */
     this.groupInvites=new Map();
-    /* 「拉我进群直接进」：默认开。关掉后只在侧栏出现加入卡片。 */
-    this.autoJoinInvites=o.autoJoinInvites!==false;
     this.autoJoinAt=new Map();
     /* 「最后在线」落盘节流：心跳 15 秒一次，不能每次都加密写盘 */
     this.lastPersist=0;
@@ -211,38 +209,30 @@ class Friends {
     if(m.type==='presence'&&typeof this.onPulse==='function')this.onPulse(fp);
     if((m.type==='accepted'||(m.type==='presence'&&m.data.accepted))&&r.state==='outgoing'){r.state='accepted';this.save();this.note=r.nick+' 已同意好友申请';}
     if(m.type==='declined'||m.type==='removed'){this.rows.delete(fp);this.outgoing.delete(fp);for(const [id,q]of this.requests)if(q.fp===fp)this.requests.delete(id);this.save();this.sync();this.note=r.nick+(m.type==='removed'?' 已解除好友关系':' 拒绝了好友申请');return true;}
-    /* 拉我进群：邀请码是签名消息的一部分，验过签名才落表。
-       不自动加入：用户点「加入」才连，避免被人拉进陌生的公开房间。 */
+    /* 拉我进群：不征求同意，直接连进去。
+       微信也是「把你拉进来」而不是「给你发个申请」；不想待自己退出即可。
+       只在同一条邀请 15 秒内重复到达时跳过，防止好友连点把界面刷爆。
+       不落「加入/忽略」卡片，也不发“邀请你加入”这种像申请的通知。 */
     if(m.type==='ginv'&&r.state==='accepted'){
       const invite=String(m.data&&m.data.invite||'');
       if(/^QC2\.[\w-]{22}\.[\w-]{22}\.[\w-]{22}$/.test(invite)){
         const name=sanitizeText(m.data&&m.data.name||'群聊',16)||'群聊';
-        this.groupInvites.set(m.id,{id:m.id,from:fp,fromNick:r.nick,name:name,invite:invite,at:Date.now()});
-        if(this.groupInvites.size>20)this.groupInvites.delete(this.groupInvites.keys().next().value);
-        this.note=r.nick+' 邀请你加入「'+name+'」';
-        this.notify(this.note);
-        /* 直接拉进来：微信也是拉的人不用同意，不想待再退。
-           同一间房 60 秒内只自动进一次，防止好友连点把界面刷爆；
-           已经在同一间房就不重复连接。 */
-        if(this.autoJoinInvites&&typeof this.join==='function'){
-          const now=Date.now();
-          const cur=this.currentRoom?String(this.currentRoom()||''):'';
-          const rid=String(m.data&&m.data.roomId||'');
-          const last=this.autoJoinAt.get(invite)||0;
-          if((!cur||cur!==rid)&&now-last>60000){
-            this.autoJoinAt.set(invite,now);
-            try{
-              /* 带上群名：对方进群后列表里直接是「周末爬山」，
-                 而不是「群聊 a1b2」。 */
-              const result=this.join(invite,{name:name});
-              this.note=result&&result.ok
-                ?('已进入「'+name+'」，不想待可以直接退出')
-                :('收到「'+name+'」邀请，但自动进入失败');
-              /* 已经进去了就不该再留一张「加入」卡片；退出后群列表里还有这个群 */
-              if(result&&result.ok)this.groupInvites.delete(m.id);
-              if(this.autoJoinAt.size>20)this.autoJoinAt.delete(this.autoJoinAt.keys().next().value);
-            }catch(e){}
-          }
+        const now=Date.now();
+        const cur=this.currentRoom?String(this.currentRoom()||''):'';
+        const rid=String(m.data&&m.data.roomId||'');
+        const last=this.autoJoinAt.get(invite)||0;
+        if((!cur||cur!==rid)&&now-last>15000&&typeof this.join==='function'){
+          this.autoJoinAt.set(invite,now);
+          if(this.autoJoinAt.size>20)this.autoJoinAt.delete(this.autoJoinAt.keys().next().value);
+          try{
+            /* 带上群名：对方进群后列表里直接是「周末爬山」，
+               而不是「群聊 a1b2」。 */
+            const result=this.join(invite,{name:name});
+            if(result&&result.ok){
+              this.note='已被'+r.nick+'拉进「'+name+'」';
+              this.notify(this.note);
+            }
+          }catch(e){}
         }
       }
       return true;
@@ -342,9 +332,6 @@ class Friends {
   }
   dismissGroupInvite(id) {
     return {ok:this.groupInvites.delete(String(id||''))};
-  }
-  setAutoJoinInvites(on) {
-    this.autoJoinInvites = on !== false;
   }
   /* 推荐给朋友：把名片快照发过去。收到的人只能当「推荐人转述」看，
      真正建立关系仍要同房或走信箱，不能凭这张卡直接加。 */

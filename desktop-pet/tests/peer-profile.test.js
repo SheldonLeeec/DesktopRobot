@@ -138,20 +138,20 @@ test('签名/标签随 presence 同步给好友', t => {
   assert.equal(row.av.i, 'owl');
 });
 
-test('拉好友进群：邀请码走好友通道，收方存进 groupInvites', t => {
+test('拉好友进群：直接连进去，不留任何待同意卡片', t => {
   const { LOBBY } = require('../peer-lobby');
   const h = setup(t);
+  const joined = [];
+  h.b.join = (invite, opts) => { joined.push({ invite, opts }); return { ok: true }; };
+  h.b.currentRoom = () => '';
   const r = h.a.inviteToGroup(h.ids[1].fp, {
     invite: LOBBY.invite, roomId: LOBBY.roomId, name: '周末爬山'
   });
   assert.equal(r.ok, true);
-  const got = h.b.status().groupInvites;
-  assert.equal(got.length, 1);
-  assert.equal(got[0].name, '周末爬山');
-  assert.equal(got[0].invite, LOBBY.invite);
-  assert.equal(got[0].from, h.ids[0].fp);
-  assert.equal(h.b.dismissGroupInvite(got[0].id).ok, true);
-  assert.equal(h.b.status().groupInvites.length, 0);
+  assert.deepEqual(joined.map((x) => x.invite), [LOBBY.invite], '收到邀请应立即连接');
+  assert.equal(joined[0].opts.name, '周末爬山', '群名要一起带过去');
+  assert.equal(h.b.status().groupInvites.length, 0, '不应该出现「加入/忽略」');
+  assert.match(h.b.note, /拉进/);
 });
 
 test('非法邀请码、非好友都不能发群邀请', t => {
@@ -160,7 +160,7 @@ test('非法邀请码、非好友都不能发群邀请', t => {
   assert.equal(h.a.inviteToGroup('X'.repeat(22), { invite: 'QC2.a.b.c' }).reason, 'not-friend');
 });
 
-test('好友拉群默认直接进入；关掉开关后只留卡片', t => {
+test('连续拉进不同的群：每次都直接进，没有开关可关', t => {
   const { LOBBY } = require('../peer-lobby');
   const { makeInvite, newRoomKey, newSecret } = require('../peer-identity');
   const h = setup(t);
@@ -169,19 +169,15 @@ test('好友拉群默认直接进入；关掉开关后只留卡片', t => {
   h.b.currentRoom = () => 'another-room';
 
   h.a.inviteToGroup(h.ids[1].fp, { invite: LOBBY.invite, roomId: LOBBY.roomId, name: '直接进' });
-  assert.deepEqual(joined, [LOBBY.invite], '默认应直接进群');
-  assert.match(h.b.note, /已进入/);
-  assert.equal(h.b.status().groupInvites.length, 0, '直接进去后不应再留「加入」卡片');
+  assert.deepEqual(joined, [LOBBY.invite], '应直接进群');
+  assert.equal(h.b.status().groupInvites.length, 0);
 
-  /* 关掉后不再自动连接，只留加入卡片 */
-  h.b.setAutoJoinInvites(false);
-  h.b.autoJoinAt.clear();
   const other = makeInvite({
     roomKey: newRoomKey(), secret: newSecret(), coordinatorFp: h.ids[0].fp
   });
-  h.a.inviteToGroup(h.ids[1].fp, { invite: other, roomId: 'another-room-2', name: '不自动' });
-  assert.equal(joined.length, 1, '关掉开关后不应自动进入');
-  assert.ok(h.b.status().groupInvites.some((q) => q.name === '不自动'));
+  h.a.inviteToGroup(h.ids[1].fp, { invite: other, roomId: 'another-room-2', name: '第二个群' });
+  assert.equal(joined.length, 2, '换一个群也应直接进');
+  assert.equal(h.b.status().groupInvites.length, 0);
 });
 
 test('自动进群时把群名一起带过去', t => {
