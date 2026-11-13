@@ -1118,7 +1118,7 @@
           k: 'chat',
           fp: fp,
           mid: mid,
-          nick: String(env.payload.nick || snap.nick || '').slice(0, 24),
+          nick: String(env.payload.nick || snap.nick || '有人').slice(0, 24),
           text: P.sanitizeChatText(env.payload.text, 1200),
           emoji: !!env.payload.emoji,
           ms: P.clampNum(env.payload.ms, 1200, 8000, 4200)
@@ -1126,7 +1126,7 @@
         pushChat({
           id: mid,
           fp: fp,
-          nick: String(env.payload.nick || snap.nick || ''),
+          nick: String(env.payload.nick || snap.nick || '有人'),
           text: P.sanitizeChatText(env.payload.text, 1200),
           emoji: !!env.payload.emoji
         }, true);

@@ -464,6 +464,9 @@ class PeerHub extends EventEmitter {
     let duoSent = false;
     let actSent = false;
     let noticeSent = false;
+    /* 验收用：PEER_FAKE_SAY=1 时造一条「别人说话」的事件，
+       看气泡到底画在谁头上（访客层按 ev.fp 找人）。 */
+    let saySent = false;
     /* 假数据也要有「自己」，否则替身接触这条路径永远走不到 */
     const fakeSelf = {
       skin: 'ink',
@@ -509,6 +512,14 @@ class PeerHub extends EventEmitter {
         peers: peers, events: [], chat: fakeChat, joined: true,
         self: fakeSelf, room: this.roomLabel, relays: { ok: 2, total: 3 }
       });
+
+      if (!saySent && t > 3 && process.env.PEER_FAKE_SAY) {
+        saySent = true;
+        this.pushEvent({
+          k: 'chat', fp: 'FAKE0', nick: names[0],
+          text: '我是' + names[0] + '，这条应该在我头上', ms: 20000
+        });
+      }
 
       // 截图用：2 秒后让第一只播一个表演（默认史诗，验证访客层能不能演）
       if (!actSent && t > 2 && process.env.PEER_FAKE_ACT) {
