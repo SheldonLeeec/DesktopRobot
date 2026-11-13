@@ -37,10 +37,11 @@ function liveView() {
     remainMs: 18 * 60 * 1000, totalMs: 25 * 60 * 1000,
     mode: { focus: 25, break: 5 },
     members: [
-      { fp: isHost ? SELF : PEER, nick: isHost ? '阿寻' : '阿满', self: isHost, host: true, roundsDone: 0 },
-      { fp: isHost ? PEER : SELF, nick: isHost ? '阿满' : '阿寻', self: !isHost, host: false, roundsDone: 0 }
+      { fp: isHost ? SELF : PEER, nick: isHost ? '阿寻' : '阿满', self: isHost, host: true, roundsDone: 0, activeMs: 12 * 60000, online: true, valid: false },
+      { fp: isHost ? PEER : SELF, nick: isHost ? '阿满' : '阿寻', self: !isHost, host: false, roundsDone: 0, activeMs: 12 * 60000, online: true, valid: false }
     ],
-    autoAdvance: true, hostOnline: true, done: false
+    autoAdvance: true, hostOnline: true, done: false,
+    myActiveMs: 12 * 60000, focusNeedMs: 20 * 60000, lastValidCount: 0
   };
 }
 
@@ -121,7 +122,17 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.getElementById('qcStudySheet').hidden`), false, '发起面板要打开');
     assert.ok(await js(`!!document.querySelector('#qcStudySheet [data-mode="25-5"]')`), '要有 25/5');
     assert.ok(await js(`!!document.querySelector('#qcStudySheet [data-mode="50-10"]')`), '要有 50/10');
+    assert.ok(await js(`!!document.querySelector('#qcStudySheet [data-mode="custom"]')`), '要有自定义');
     assert.equal(await js(`document.getElementById('qsRounds').value`), '4', '默认四轮');
+
+    /* 2b. 自定义模式：能填 5–120 / 1–30 */
+    await js(`document.querySelector('#qcStudySheet [data-mode="custom"]').click()`);
+    await wait(100);
+    assert.equal(await js(`document.getElementById('qsFocus').value`), '25');
+    await js(`document.getElementById('qsFocus').value='30'`);
+    await js(`document.getElementById('qsBreak').value='8'`);
+    await js(`document.querySelector('#qcStudySheet [data-mode="50-10"]').click()`);
+    await wait(100);
 
     /* 3. 切到 50/10 再发起：参数要带对 */
     await js(`document.querySelector('#qcStudySheet [data-mode="50-10"]').click()`);
@@ -146,6 +157,8 @@ app.whenReady().then(async () => {
     const sheetText = await js(`document.getElementById('qsBody').textContent`);
     assert.ok(sheetText.includes('阿满'), '详情里要列出成员');
     assert.ok(sheetText.includes('发起人'), '详情里要标出发起人');
+    assert.ok(sheetText.includes('12 分'), '详情里要显示有效专注分钟');
+    assert.ok(sheetText.includes('需要 20 分钟'), '25 分钟轮的达标线是 80%');
     assert.ok(await js(`!!document.getElementById('qsPause')`), '发起人要有暂停');
     assert.ok(await js(`!!document.getElementById('qsSkip')`), '发起人要有跳过');
     assert.ok(await js(`!!document.getElementById('qsEnd')`), '发起人要有结束');
@@ -165,7 +178,7 @@ app.whenReady().then(async () => {
     await wait(400);
     assert.ok(calls.some((c) => c.a === 'study-join'), '点加入要发 study-join');
 
-    console.log('PASS study UI: entry / start form / countdown / details / join');
+    console.log('PASS study UI: entry / start form / custom / countdown / participation / join');
     w.destroy();
     app.exit(0);
   } catch (e) {

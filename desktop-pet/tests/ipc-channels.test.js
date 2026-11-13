@@ -10,9 +10,14 @@ const root = path.join(__dirname, '..');
    这类错误测试里一旦自己 mock 通道就永远发现不了，所以单独盯着源码。 */
 test('preload 的每个 invoke 通道都有主进程处理器', () => {
   const pre = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
-  const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+  /* handler 可能被抽到 peer-photo-save.js 这类模块里，不能只扫 main.js。 */
+  const handled = new Set();
+  for (const f of fs.readdirSync(root)) {
+    if (!f.endsWith('.js')) continue;
+    const src = fs.readFileSync(path.join(root, f), 'utf8');
+    for (const m of src.matchAll(/ipcMain\.handle\('([^']+)'/g)) handled.add(m[1]);
+  }
   const invoke = [...new Set([...pre.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map((m) => m[1]))];
-  const handled = new Set([...main.matchAll(/ipcMain\.handle\('([^']+)'/g)].map((m) => m[1]));
   const missing = invoke.filter((ch) => !handled.has(ch));
   assert.deepEqual(missing, [], '缺少 ipcMain.handle：' + missing.join(', '));
 });

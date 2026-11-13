@@ -34,7 +34,9 @@ class SparkService {
     this.notify = o.notify || (() => {});
     this.log = o.log || (() => {});
     this.pairs = {};
+    this.tasks = { dailyDay: '', daily: {}, weeklyKey: '', weekly: {} };
     this.lastSync = 0;
+    this.wasOnline = new Set();
     this.ledger = new InteractionLedger({
       file: o.ledgerFile,
       safe: o.safe,
@@ -43,6 +45,7 @@ class SparkService {
     });
     this.load();
     this.replayLedger();
+    try { this._checkTasks(); } catch (e) {}
     this.timer = setInterval(() => this.tick(), 60 * 1000);
     if (this.timer.unref) this.timer.unref();
   }
@@ -66,13 +69,22 @@ class SparkService {
         if (!/^[\w-]{22}$/.test(fp)) continue;
         this.pairs[fp] = SC.normalizeRecord(pairs[fp]);
       }
+      const t = obj && obj.tasks && typeof obj.tasks === 'object' ? obj.tasks : null;
+      if (t) {
+        this.tasks = {
+          dailyDay: /^\d{4}-\d{2}-\d{2}$/.test(String(t.dailyDay || '')) ? String(t.dailyDay) : '',
+          daily: t.daily && typeof t.daily === 'object' ? t.daily : {},
+          weeklyKey: /^\d{4}-\d{2}-\d{2}$/.test(String(t.weeklyKey || '')) ? String(t.weeklyKey) : '',
+          weekly: t.weekly && typeof t.weekly === 'object' ? t.weekly : {}
+        };
+      }
     } catch (e) {}
   }
 
   save() {
     if (!this.file || !this.safe || !this.safe.isEncryptionAvailable()) return false;
     try {
-      const data = this.safe.encryptString(JSON.stringify({ v: 2, pairs: this.pairs })).toString('base64');
+      const data = this.safe.encryptString(JSON.stringify({ v: 2, pairs: this.pairs, tasks: this.tasks })).toString('base64');
       const tmp = this.file + '.tmp';
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       fs.writeFileSync(tmp, JSON.stringify({ owner: this.owner, data: data }));
@@ -140,7 +152,7 @@ class SparkService {
     const day = SC.todayUTC(at);
     const pk = pairKey(this.owner, fp);
     const sourceId = String(e.sourceId || '') || (kind + ':' + fp + ':' + day);
-    const r = this.ledger.append({ kind: kind, pairKey: pk, sourceId: sourceId, at: at, day: day });
+    const r = this.ledger.append({ kind: kind, pairKey: pk, peerFp: fp, sourceId: sourceId, at: at, day: day });
     if (!r.ok) return r;
     const row = this._row(fp);
     if (!r.duplicate) {
@@ -154,6 +166,7 @@ class SparkService {
       } else {
         this.save();
       }
+      try { this._checkTasks(); } catch (e) {}
       return { ok: true, added: !!a.added, day: day };
     }
     return { ok: true, duplicate: true, day: day };
@@ -189,6 +202,7 @@ class SparkService {
       const row = this._row(fp);
       const a = SC.addPeer(row, w.day, this.today());
       if (a.added) this.save();
+      this.ledger.confirmDay(pairKey(this.owner, fp), w.day);
       return { ok: true, added: !!a.added };
     }
     if (m.type === 'spark-sync') {
@@ -198,6 +212,10 @@ class SparkService {
       const a = SC.mergeSync(row, w, this.today());
       row.lastSyncAt = this.clock();
       this.save();
+      const pk = pairKey(this.owner, fp);
+      let n = 0;
+      for (const d of w.days) n += this.ledger.confirmDay(pk, d, true);
+      if (n) this.ledger.save();
       return { ok: true, added: a.added };
     }
     if (m.type === 'spark-freeze') {
@@ -217,6 +235,138 @@ class SparkService {
       return { ok: true };
     }
     return { ok: false, reason: 'unknown' };
+  }
+
+  /* ---------------- 每日 / 每周任务 ---------------- */
+
+  _ensureTaskPeriod() {
+    const today = this.today();
+    const week = SC.weekStartDay(today);
+    let changed = false;
+    if (this.tasks.dailyDay !== today) {
+      this.tasks.dailyDay = today;
+      this.tasks.daily = {};
+      changed = true;
+    }
+    if (this.tasks.weeklyKey !== week) {
+      this.tasks.weeklyKey = week;
+      this.tasks.weekly = {};
+      changed = true;
+    }
+    if (changed) this.save();
+  }
+
+  _pkToFp() {
+    const map = new Map();
+    for (const [fp] of this._friends()) map.set(pairKey(this.owner, fp), fp);
+    return map;
+  }
+
+  _eventFp(e, map) {
+    if (e && /^[\w-]{22}$/.test(String(e.peerFp || ''))) return String(e.peerFp);
+    return map.get(e && e.pairKey) || '';
+  }
+
+  taskStatus() {
+    this._ensureTaskPeriod();
+    const today = this.today();
+    const weekStart = SC.weekStartDay(today);
+    const week = new Set(SC.weekDays(today));
+    const map = this._pkToFp();
+    const all = this.ledger.events || [];
+    const todayEvents = all.filter((e) => e.calendarDay === today);
+    const weekEvents = all.filter((e) => week.has(e.calendarDay));
+    const daily = [
+      { key: 'msg', label: '说句话', target: 1, progress: todayEvents.some((e) => e.kind === 'msg') ? 1 : 0, reward: 10 },
+      { key: 'study', label: '一起专注', target: 1, progress: todayEvents.some((e) => e.kind === 'study') ? 1 : 0, reward: 15 },
+      { key: 'game', label: '玩一局', target: 1, progress: todayEvents.some((e) => e.kind === 'game') ? 1 : 0, reward: 8 }
+    ];
+    const daysByFp = new Map();
+    for (const e of weekEvents) {
+      const fp = this._eventFp(e, map);
+      if (!fp) continue;
+      if (!daysByFp.has(fp)) daysByFp.set(fp, new Set());
+      daysByFp.get(fp).add(e.calendarDay);
+    }
+    let meet = 0;
+    for (const set of daysByFp.values()) meet = Math.max(meet, set.size);
+    const studyCount = weekEvents.filter((e) => e.kind === 'study').length;
+    const weekly = [
+      { key: 'meet', label: '常见面', target: 5, progress: meet, reward: 50, card: 1 },
+      { key: 'study', label: '专注周', target: 10, progress: studyCount, reward: 60 }
+    ];
+    for (const t of daily) {
+      t.done = t.progress >= t.target;
+      t.claimed = !!this.tasks.daily[t.key];
+    }
+    for (const t of weekly) {
+      t.done = t.progress >= t.target;
+      t.claimed = !!this.tasks.weekly[t.key];
+    }
+    return { dailyDay: today, weeklyKey: weekStart, daily: daily, weekly: weekly };
+  }
+
+  _taskPairs(key, today) {
+    const week = new Set(SC.weekDays(today));
+    const map = this._pkToFp();
+    const all = this.ledger.events || [];
+    const out = new Set();
+    if (key === 'msg' || key === 'study' || key === 'game') {
+      for (const e of all) {
+        if (e.calendarDay !== today || e.kind !== key) continue;
+        const fp = this._eventFp(e, map);
+        if (fp) out.add(fp);
+        if (key === 'msg') break;   // 说句话只奖励第一个好友
+      }
+      return [...out];
+    }
+    if (key === 'meet') {
+      const days = new Map();
+      for (const e of all) {
+        if (!week.has(e.calendarDay)) continue;
+        const fp = this._eventFp(e, map);
+        if (!fp) continue;
+        if (!days.has(fp)) days.set(fp, new Set());
+        days.get(fp).add(e.calendarDay);
+      }
+      let best = '';
+      let max = 0;
+      for (const [fp, set] of days) if (set.size > max) { max = set.size; best = fp; }
+      return max >= 5 && best ? [best] : [];
+    }
+    if (key === 'study-week') {
+      for (const e of all) {
+        if (!week.has(e.calendarDay) || e.kind !== 'study') continue;
+        const fp = this._eventFp(e, map);
+        if (fp) out.add(fp);
+      }
+      return [...out];
+    }
+    return [];
+  }
+
+  _checkTasks() {
+    const st = this.taskStatus();
+    let dirty = false;
+    const grant = (list, key, reward, card) => {
+      const t = list.find((x) => x.key === key);
+      if (!t || !t.done || t.claimed) return;
+      const pairs = this._taskPairs(key === 'study' && list === st.weekly ? 'study-week' : key, st.dailyDay);
+      if (!pairs.length) return;
+      for (const fp of pairs) {
+        const row = this._row(fp);
+        SC.addBonus(row, reward);
+        if (card) row.cards = Math.min(2, (row.cards || 0) + card);
+      }
+      if (list === st.daily) this.tasks.daily[key] = true;
+      else this.tasks.weekly[key] = true;
+      dirty = true;
+      try { this.notify('任务完成：' + t.label + ' +' + reward + (card ? ' · 保护卡 ×' + card : '')); } catch (e) {}
+    };
+    for (const t of st.daily) grant(st.daily, t.key, t.reward, 0);
+    for (const t of st.weekly) grant(st.weekly, t.key, t.reward, t.card || 0);
+    if (dirty) this.save();
+    return { ok: true, changed: dirty };
   }
 
   sync(fp, force) {
@@ -310,6 +460,14 @@ class SparkService {
     }
 
     if (dirty) this.save();
+    try { this._checkTasks(); } catch (e) {}
+    /* 好友一上线就补一次全量日期同步：比等 6 小时更接近「离线也能收」。 */
+    const online = new Set();
+    for (const [fp, f] of this._friends()) if (f && f.online) online.add(fp);
+    for (const fp of online) {
+      if (!this.wasOnline.has(fp)) this.sync(fp, true);
+    }
+    this.wasOnline = online;
     if (now - this.lastSync > SYNC_MS) {
       this.lastSync = now;
       this.syncAll(false);
@@ -342,6 +500,7 @@ class SparkService {
       ok: true,
       today: today,
       pairs: rows,
+      tasks: this.taskStatus(),
       remind: this.remindOn(),
       zone: 'UTC',
       note: '每天北京时间 08:00 更新'
@@ -361,6 +520,7 @@ class SparkService {
       today: today,
       summary: s,
       calendar: SC.calendar(row, today, 30),
+      confirmedDays: this.ledger.confirmedDays(pairKey(this.owner, id)).length,
       counts: counts,
       countsToday: counts
     };

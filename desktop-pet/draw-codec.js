@@ -105,6 +105,31 @@
     return out;
   }
 
+  /* 快照分片：按 sid 拼回一条笔画，idx 是这一片在整条笔画里的起点。
+     乱序到达也能放对位置；idx=0 表示从头开始，先清掉旧点。 */
+  function appendChunk(strokes, chunk) {
+    const list = normalize(strokes);
+    const sid = String(chunk && chunk.sid || '').slice(0, 24);
+    if (!sid) return list;
+    const idx = Math.max(0, Math.floor(Number(chunk.idx) || 0));
+    const pts = (Array.isArray(chunk.pts) ? chunk.pts : [])
+      .slice(0, MAX_POINTS_PER_MSG)
+      .map((p) => (Array.isArray(p) ? point(p[0], p[1]) : point(p && p.x, p && p.y)));
+    let s = list.find((x) => x.sid === sid);
+    if (!s) {
+      s = { sid: sid, fp: String(chunk.fp || ''), c: q(chunk.c), w: Math.max(1, Math.min(8, Math.round(Number(chunk.w) || 2))), pts: [] };
+      list.push(s);
+    }
+    if (idx === 0) s.pts = [];
+    for (let i = 0; i < pts.length; i++) {
+      const at = idx + i;
+      if (at < MAX_POINTS_PER_STROKE) s.pts[at] = pts[i];
+    }
+    /* 中间缺片时不要把 undefined 画进去：压紧到已有连续点。 */
+    s.pts = s.pts.filter(Boolean);
+    return list.slice(-MAX_STROKES);
+  }
+
   function pointCount(strokes) {
     let n = 0;
     for (const s of (Array.isArray(strokes) ? strokes : [])) n += (s.pts || []).length;
@@ -113,6 +138,6 @@
 
   return {
     MAX_POINTS_PER_MSG, MAX_STROKES, MAX_POINTS_PER_STROKE, MAX_COORD,
-    q, point, normalize, applyOp, chunks, pointCount
+    q, point, normalize, applyOp, chunks, appendChunk, pointCount
   };
 });

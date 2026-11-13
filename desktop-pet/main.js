@@ -1903,6 +1903,13 @@ ipcMain.handle('peer:image-save', async (e, id) => {
   }
 });
 
+/* 合影保存的 IO 细节放在 peer-photo-save.js，main 只留一句注册。 */
+require('./peer-photo-save').register({
+  ipcMain: ipcMain, app: app, dialog: dialog,
+  isPanelSender: isPeerPanelSender,
+  getPanelWin: () => peerPanelWin
+});
+
 /* ---------------- 木牌留言 ---------------- */
 
 function setPeerNote(text) {
@@ -2722,8 +2729,7 @@ function getGame() {
       },
       send: (payload, to) => peerSend({ action: 'game-out', payload: payload, to: to || '' }),
       sendDraw: (payload, to) => peerSend({ action: 'game-draw-out', payload: payload, to: to || '' }),
-      /* 火花接点：一局结束（不论输赢）产生一次 game 事件。
-         现在只写诊断，等 M4 账本就绪再记账。 */
+      /* 一局结束（不论输赢）产生一次 game 事件，火花和关系各记一次。 */
       onEnd: (info) => {
         peerTrace('[game] end ' + info.kind + ' ' + info.reason);
         try {
@@ -5043,7 +5049,11 @@ if (!gotLock) {
        而缓存仍记着旧值，于是之后再也不下发。这里把缓存全部作废，
        让下一轮 120ms 轮询重新判定，并在光标落在宠物上时强制重发。 */
     try {
-      powerMonitor.on('resume', () => noteSessionResume('resume'));
+      powerMonitor.on('suspend', () => { try { if (study) study.onSuspend(); } catch (e) {} });
+      powerMonitor.on('resume', () => {
+        noteSessionResume('resume');
+        try { if (study) study.onResume(); } catch (e) {}
+      });
       powerMonitor.on('unlock-screen', () => noteSessionResume('unlock'));
     } catch (e) {}
 

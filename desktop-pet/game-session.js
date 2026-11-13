@@ -16,7 +16,7 @@
   const PHASES = ['inviting', 'playing', 'done'];
   const MAX_PLAYERS = 8;
   const OPS = ['invite', 'accept', 'decline', 'state', 'move', 'commit', 'reveal',
-    'pick', 'guess', 'word', 'resign', 'restart', 'sync', 'end', 'leave', 'join'];
+    'pick', 'guess', 'guess-note', 'word', 'resign', 'restart', 'sync', 'end', 'leave', 'join'];
 
   function cleanFp(v) {
     const s = String(v == null ? '' : v);
@@ -89,7 +89,8 @@
       out.n = String(p.n || '').slice(0, 64);
     }
     if (s === 'pick') out.i = int(p.i, 0, 2, 0);
-    if (s === 'guess') out.text = String(p.text || '').trim().slice(0, 40);
+    if (s === 'guess' || s === 'guess-note') out.text = String(p.text || '').trim().slice(0, 40);
+    if (s === 'guess-note') out.fp = cleanFp(p.fp);
     if (s === 'word') {
       out.w = String(p.w || '').slice(0, 12);
       out.words = Array.isArray(p.words) ? p.words.slice(0, 3).map((x) => String(x || '').slice(0, 12)) : [];

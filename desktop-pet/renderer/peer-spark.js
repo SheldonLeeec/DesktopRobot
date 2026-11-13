@@ -68,6 +68,14 @@
       .spk-x:hover { background: var(--qc-soft, rgba(255,255,255,.06)); }
       .spk-bd { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px 12px; }
       .spk-empty { padding: 14px 6px; font-size: 12px; color: var(--qc-sub, #8b95a7); line-height: 1.6; }
+      .spk-tasks { margin: 2px 0 10px; padding: 8px 9px; border-radius: 9px; background: var(--qc-soft, rgba(255,255,255,.04)); }
+      .spk-tasks h5 { margin: 0 0 5px; font-size: 10.5px; color: var(--qc-sub, #8b95a7); font-weight: 600; }
+      .spk-task { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 11px; }
+      .spk-task .tn { flex: 1 1 auto; color: var(--qc-text, #dfe5ef); }
+      .spk-task .tp { font-size: 10px; color: var(--qc-sub, #8b95a7); font-variant-numeric: tabular-nums; }
+      .spk-task .tr { font-size: 10px; color: #b5502f; }
+      .spk-task.ok .tn { color: #5f8a55; }
+      .spk-task.ok .tp { color: #5f8a55; }
       .spk-list { display: flex; flex-direction: column; gap: 6px; }
       .spk-row {
         display: flex; align-items: center; gap: 8px; padding: 8px 9px; border-radius: 9px; cursor: pointer;
@@ -131,7 +139,7 @@
     mask.hidden = true;
     mask.innerHTML = '<div class="spk-card" role="dialog" aria-modal="true" aria-label="火花">' +
       '<div class="spk-hd"><b>火花</b><button class="spk-x" id="sparkClose" type="button" aria-label="关闭">×</button></div>' +
-      '<div class="spk-bd"><div id="sparkList"></div><div id="sparkDetail"></div></div>' +
+      '<div class="spk-bd"><div id="sparkTasks"></div><div id="sparkList"></div><div id="sparkDetail"></div></div>' +
       '<div class="spk-ft"><span>每天 21:00 提醒续火花</span><button class="spk-sw" id="sparkRemind" type="button" role="switch" aria-checked="true"></button></div>' +
       '</div>';
     tab.appendChild(mask);
@@ -237,6 +245,7 @@
     const list = $('sparkList');
     const detail = $('sparkDetail');
     if (!list || !detail) return;
+    renderTasks();
     const all = [...pairs.values()];
     if (!all.length) {
       list.innerHTML = '<div class="spk-empty">还没有可以养火花的好友。<br>加好友之后，每天发一条消息、一起专注或玩一局，就会开始记。</div>';
@@ -275,7 +284,7 @@
       '<span class="spk-pill">火花值 ' + p.value + ' · Lv' + p.level + ' ' + esc(p.levelName) + '</span>' +
       '<span class="spk-pill">最长 ' + p.best + ' 天</span>' +
       '<span class="spk-pill">保护卡 ' + p.cards + '</span>' +
-      '<span class="spk-pill">已确认 ' + p.dayCount + ' 天</span>' +
+      '<span class="spk-pill">已确认 ' + (p.confirmedDays != null ? p.confirmedDays : p.dayCount) + ' 天</span>' +
       '</div>' +
       '<div class="spk-cal">' + (cells || '<div class="spk-empty">还没有记录</div>') + '</div>' +
       '<div class="spk-row2">' +
@@ -286,6 +295,22 @@
       '</div>' +
       '<div class="spk-tip">每天北京时间 08:00 换日；火花天数取双方都记过的日子的交集。</div>' +
       '</div>';
+  }
+
+  function tasksHtml(t) {
+    if (!t) return '';
+    const row = (x) => '<div class="spk-task' + (x.done ? ' ok' : '') + '">' +
+      '<span class="tn">' + esc(x.label) + '</span>' +
+      '<span class="tp">' + Math.min(x.progress, x.target) + '/' + x.target + (x.claimed ? ' · 已完成' : '') + '</span>' +
+      '<span class="tr">+' + x.reward + (x.card ? ' +卡' : '') + '</span></div>';
+    return '<div class="spk-tasks"><h5>今日任务</h5>' + (t.daily || []).map(row).join('') +
+      '<h5 style="margin-top:7px">本周任务</h5>' + (t.weekly || []).map(row).join('') + '</div>';
+  }
+
+  function renderTasks() {
+    const el = $('sparkTasks');
+    if (!el) return;
+    el.innerHTML = tasksHtml(last && last.tasks);
   }
 
   function stateName(s) {
@@ -300,6 +325,7 @@
     if (p) {
       p.calendar = r.calendar || [];
       p.countsToday = r.countsToday || {};
+      p.confirmedDays = r.confirmedDays;
       if (r.summary) Object.assign(p, r.summary);
     }
     const detail = $('sparkDetail');

@@ -153,6 +153,44 @@
     return true;
   }
 
+  /* 有玩家离开：只作废当前这一轮，不结束整局。
+     画的人走了 -> 本轮作废、下一位画；猜的人走了 -> 剩下的继续。 */
+  function removePlayer(state, fp, now) {
+    if (!state || !state.order) return { changed: false, done: false };
+    const id = String(fp || '');
+    const i = state.order.indexOf(id);
+    if (i < 0) return { changed: false, done: false };
+    const wasDrawer = state.drawerFp === id;
+    state.order.splice(i, 1);
+    delete state.scores[id];
+    state.guessed = state.guessed.filter((x) => x !== id);
+    if (state.order.length < 2) {
+      state.phase = 'done';
+      state.deadline = 0;
+      state.nextAt = 0;
+      state.drawerFp = '';
+      return { changed: true, done: true };
+    }
+    if (state.phase === 'done') return { changed: true, done: true };
+    if (state.phase === 'result') {
+      state.turn = Math.max(0, Math.min(state.turn, state.order.length - 1));
+      return { changed: true, done: false };
+    }
+    if (wasDrawer) {
+      const next = i >= state.order.length ? 0 : i;
+      beginTurn(state, next, now);
+      state.lastAborted = { fp: id, at: Number(now) || 0 };
+      return { changed: true, done: false, aborted: true };
+    }
+    /* 走的是猜的人：轮次下标可能前移，按当前画的人重新对齐。 */
+    state.turn = Math.max(0, state.order.indexOf(state.drawerFp));
+    if (state.phase === 'draw' && allGuessed(state)) {
+      finishRound(state, now);
+      return { changed: true, done: false, finished: true };
+    }
+    return { changed: true, done: false };
+  }
+
   function publicState(state, now) {
     if (!state) return {};
     /* 字数也是提示：前半程不公布，时间过半才显示。 */
@@ -187,7 +225,7 @@
 
   return {
     PICK_MS, ROUND_MS, RESULT_MS,
-    create, totalRounds, pickWord, autoPick, guess, finishRound, nextRound,
+    create, totalRounds, pickWord, autoPick, guess, finishRound, nextRound, removePlayer,
     publicState, privateFor, hintFor, guessers, allGuessed
   };
 });

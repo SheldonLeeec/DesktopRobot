@@ -195,3 +195,133 @@ test('画猜：房间里的第三个人可以中途加入', () => {
   assert.equal(a.svc.status().view.state.total, 6, '3 人 × 每人 2 次');
   assert.equal(a.svc.status().view.rounds, 6);
 });
+
+/* ---------------- M3 深化：快照、离场、观战、猜错 ---------------- */
+
+function bus3(nodes) {
+  for (const n of nodes) {
+    n.svc.send = (p, to) => {
+      for (const m of nodes) {
+        if (m === n) continue;
+        if (to && to !== m.svc.self().fp) continue;
+        m.svc.onRemote(p, n.svc.self().fp);
+      }
+      n.box.sent.push(p);
+      return true;
+    };
+    n.svc.sendDraw = (p, to) => {
+      for (const m of nodes) {
+        if (m === n) continue;
+        if (to && to !== m.svc.self().fp) continue;
+        m.svc.onStroke(p, n.svc.self().fp);
+      }
+      return true;
+    };
+  }
+}
+
+function drawStart() {
+  const { a, b } = start('draw');
+  assert.equal(a.svc.input('draw-pick', { index: 0 }).ok, true);
+  return { a, b };
+}
+
+test('画猜中途加入：房主补发笔迹快照，新玩家能拼回画布', () => {
+  const { a, b } = drawStart();
+  a.svc.strokeLocal({ op: 'add', sid: 's1', c: 1, w: 2, pts: [[100, 100], [200, 200]] });
+  a.svc.strokeLocal({ op: 'add', sid: 's2', c: 2, w: 3, pts: [[300, 300]] });
+
+  const C = 'C'.repeat(22);
+  const c = rig(C, A);
+  c.box.room.peers = [{ fp: A, nick: '小星' }, { fp: B, nick: '阿满' }];
+  a.box.room.peers = [{ fp: B, nick: '阿满' }, { fp: C, nick: '豆豆' }];
+  b.box.room.peers = [{ fp: A, nick: '小星' }, { fp: C, nick: '豆豆' }];
+  bus3([a, b, c]);
+
+  a.svc._broadcast(true);
+  assert.ok(c.svc.session, '第三人应看到这局');
+  assert.equal(c.svc.joinGame().ok, true);
+  assert.equal(a.svc.session.players.length, 3);
+
+  for (let i = 0; i < 10; i++) a.svc._pumpSnapshot(a.box.now);
+  const st = c.svc.status(0);
+  assert.ok(st.snapshot && st.snapshot.length === 2, '快照应有两条笔画');
+  assert.deepEqual(st.snapshot[0].pts, [[100, 100], [200, 200]]);
+  assert.equal(c.svc.strokeSeq, 1, '快照结束会推进一次序号，触发全量重绘');
+});
+
+test('猜的人离开：整局继续；只剩一个人时才结束', () => {
+  const { a, b } = drawStart();
+  const C = 'C'.repeat(22);
+  const c = rig(C, A);
+  c.box.room.peers = [{ fp: A, nick: '小星' }, { fp: B, nick: '阿满' }];
+  a.box.room.peers = [{ fp: B, nick: '阿满' }, { fp: C, nick: '豆豆' }];
+  b.box.room.peers = [{ fp: A, nick: '小星' }, { fp: C, nick: '豆豆' }];
+  bus3([a, b, c]);
+  a.svc._broadcast(true);
+  c.svc.joinGame();
+  assert.equal(a.svc.session.players.length, 3);
+
+  b.svc.leaveGame();
+  assert.equal(a.svc.session.players.length, 2);
+  assert.equal(a.svc.session.phase, 'playing', '不能因为一个人走就结束整局');
+  assert.equal(a.svc.game.phase, 'draw', '画的人还在，本轮继续');
+  assert.equal(a.box.ends.length, 0);
+
+  c.svc.leaveGame();
+  assert.equal(a.svc.session.phase, 'done');
+  assert.equal(a.box.ends.length, 1);
+});
+
+test('猜错的内容广播给所有人，正确答案不泄漏', () => {
+  const { a, b } = drawStart();
+  const word = a.svc.game.word;
+  b.svc.input('draw-guess', { text: word + 'x' });
+  const g1 = a.svc.status().view.guesses;
+  const g2 = b.svc.status().view.guesses;
+  assert.equal(g1.length, 1);
+  assert.equal(g1[0].text, word + 'x');
+  assert.equal(g2.length, 1);
+  assert.equal(g2[0].fp, B);
+  assert.ok(!JSON.stringify(a.svc.status().view.state).includes('"word"'), '公开状态里不能有答案');
+});
+
+test('观战人数：房间里不参与的人只读', () => {
+  const { a, b } = start('draw');
+  const C = 'C'.repeat(22);
+  const c = rig(C, A);
+  c.box.room.peers = [{ fp: A, nick: '小星' }, { fp: B, nick: '阿满' }];
+  a.box.room.peers = [{ fp: B, nick: '阿满' }, { fp: C, nick: '豆豆' }];
+  b.box.room.peers = [{ fp: A, nick: '小星' }, { fp: C, nick: '豆豆' }];
+  bus3([a, b, c]);
+  a.svc._broadcast(true);
+  assert.equal(a.svc.status().view.spectators, 1, 'C 在房间里但还没入座');
+  c.svc.joinGame();
+  assert.equal(a.svc.status().view.spectators, 0, '入座后不再是观战');
+});
+
+test('玩家掉线 90 秒：画猜只作废当前轮，不结束整局', () => {
+  const { a, b } = drawStart();
+  const C = 'C'.repeat(22);
+  const c = rig(C, A);
+  c.box.room.peers = [{ fp: A, nick: '小星' }, { fp: B, nick: '阿满' }];
+  a.box.room.peers = [{ fp: B, nick: '阿满' }, { fp: C, nick: '豆豆' }];
+  b.box.room.peers = [{ fp: A, nick: '小星' }, { fp: C, nick: '豆豆' }];
+  bus3([a, b, c]);
+  a.svc._broadcast(true);
+  c.svc.joinGame();
+  assert.equal(a.svc.session.players.length, 3);
+
+  /* 30 秒还在保留席位 */
+  a.box.room.peers = [{ fp: C, nick: '豆豆' }];
+  a.box.now = T0 + 30 * 1000;
+  a.svc.tick();
+  assert.equal(a.svc.session.players.length, 3, '90 秒内保留席位');
+
+  /* 超过 90 秒，B 被移出，局还在 */
+  a.box.now = T0 + 125 * 1000;
+  a.svc.tick();
+  assert.equal(a.svc.session.players.length, 2);
+  assert.equal(a.svc.session.phase, 'playing');
+  assert.equal(a.box.ends.length, 0);
+});

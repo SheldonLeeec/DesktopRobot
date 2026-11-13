@@ -25,6 +25,8 @@
   let formMode = '25-5';
   let formRounds = 4;
   let formAuto = true;
+  let formFocus = 25;
+  let formBreak = 5;
 
   const PHASE = {
     focus: { label: '专注中', icon: '◐' },
@@ -213,7 +215,7 @@
     const joined = v.joined || v.isHost;
     const people = Math.max(1, (v.members || []).length);
     const sub = v.phase === 'break'
-      ? ('休息 ' + clockText(v.remainMs) + ' · 下一轮 ' + v.mode.focus + ' 分钟')
+      ? ('休息 ' + clockText(v.remainMs) + (v.lastValidCount ? ' · 上轮 ' + v.lastValidCount + ' 人完成' : '') + ' · 下一轮 ' + v.mode.focus + ' 分钟')
       : ('第 ' + v.round + '/' + v.rounds + ' 轮 · ' + people + ' 人');
     return '<span class="qs-ico">' + p.icon + '</span>' +
       '<div class="qs-main"><span class="qs-title">' + p.label + '<b>' + clockText(v.remainMs) + '</b></span>' +
@@ -251,28 +253,46 @@
   function membersHtml(v) {
     const list = v.members || [];
     if (!list.length) return '<div class="qs-foot">还没有人加入。</div>';
-    return '<div class="qs-members">' + list.map((m) => (
-      '<div class="qs-m' + (v.hostOnline || m.host ? '' : ' off') + '">' +
-      '<i class="qs-dot"></i><b>' + esc(m.nick || '朋友') + '</b>' +
-      (m.host ? '<span class="qs-tag">发起人</span>' : '') +
-      (m.self ? '<span class="qs-tag">你</span>' : '') +
-      '<span class="qs-right">' + (m.roundsDone ? m.roundsDone + ' 轮' : '') + '</span>' +
-      '</div>'
-    )).join('') + '</div>';
+    return '<div class="qs-members">' + list.map((m) => {
+      const mins = Math.round((m.activeMs || 0) / 60000);
+      const right = (m.roundsDone ? m.roundsDone + ' 轮' : '') + (mins ? ' · ' + mins + ' 分' : '');
+      return '<div class="qs-m' + (m.online === false ? ' off' : '') + '">' +
+        '<i class="qs-dot"></i><b>' + esc(m.nick || '朋友') + '</b>' +
+        (m.host ? '<span class="qs-tag">发起人</span>' : '') +
+        (m.self ? '<span class="qs-tag">你</span>' : '') +
+        (m.online === false ? '<span class="qs-tag">离线</span>' : '') +
+        '<span class="qs-right">' + esc(right) + '</span></div>';
+    }).join('') + '</div>';
+  }
+
+  function formValues() {
+    if (formMode === '25-5') return { focus: 25, break: 5 };
+    if (formMode === '50-10') return { focus: 50, break: 10 };
+    return {
+      focus: Math.max(5, Math.min(120, Math.round(Number(formFocus) || 25))),
+      break: Math.max(1, Math.min(30, Math.round(Number(formBreak) || 5)))
+    };
   }
 
   function startFormHtml() {
-    const focus = formMode === '25-5' ? 25 : 50;
+    const v = formValues();
+    const custom = formMode === 'custom';
     return '' +
       '<div class="qs-row"><span>模式</span><div class="qs-seg">' +
       '<button type="button" data-mode="25-5" class="' + (formMode === '25-5' ? 'on' : '') + '">25 / 5</button>' +
       '<button type="button" data-mode="50-10" class="' + (formMode === '50-10' ? 'on' : '') + '">50 / 10</button>' +
+      '<button type="button" data-mode="custom" class="' + (custom ? 'on' : '') + '">自定义</button>' +
       '</div></div>' +
+      (custom
+        ? '<div class="qs-row"><span>专注分钟</span><input class="qs-num" id="qsFocus" type="number" min="5" max="120" value="' + v.focus + '"></div>' +
+          '<div class="qs-row"><span>休息分钟</span><input class="qs-num" id="qsBreak" type="number" min="1" max="30" value="' + v.break + '"></div>'
+        : '') +
       '<div class="qs-row"><span>轮数</span><input class="qs-num" id="qsRounds" type="number" min="1" max="8" value="' + formRounds + '"></div>' +
       '<div class="qs-row"><span>自动开始下一轮</span><button class="qs-sw ' + (formAuto ? 'on' : '') + '" id="qsAuto" type="button" role="switch" aria-checked="' + formAuto + '"></button></div>' +
-      '<div class="qs-foot">一轮 ' + focus + ' 分钟，结束后休息 ' + (formMode === '25-5' ? 5 : 10) + ' 分钟。' +
+      '<div class="qs-foot">一轮 ' + v.focus + ' 分钟，结束后休息 ' + v.break + ' 分钟。' +
+      '完成判定：有效专注达到本轮的 80%（至少 5 分钟）；5 分钟轮需要完整参与。' +
       '发起之后只有你能暂停、跳过或结束。</div>' +
-      '<button class="qs-btn primary" id="qsStart" type="button">开始 · ' + focus + ' 分钟</button>';
+      '<button class="qs-btn primary" id="qsStart" type="button">开始 · ' + v.focus + ' 分钟</button>';
   }
 
   function activeHtml(v) {
@@ -287,6 +307,9 @@
       '<div class="qs-big">' + clockText(v.remainMs) + '</div>' +
       '<div class="qs-cap">' + p.label + ' · 第 ' + v.round + '/' + v.rounds + ' 轮 · ' + Math.max(1, v.members.length) + ' 人</div>' +
       '<div class="qs-progress"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="qs-foot" style="margin:4px 0 6px">本轮有效专注 ' + Math.round((v.myActiveMs || 0) / 60000) +
+      ' 分钟 · 需要 ' + Math.ceil((v.focusNeedMs || 0) / 60000) + ' 分钟' +
+      (v.phase === 'break' && v.lastValidCount ? ' · 上轮 ' + v.lastValidCount + ' 人完成' : '') + '</div>' +
       membersHtml(v) +
       (joined && v.isHost
         ? '<div class="qs-row" style="gap:6px">' +
@@ -312,8 +335,8 @@
     if (!v || !v.active) {
       $('qsTitle').textContent = v && v.phase === 'done' ? '这轮结束了' : '一起专注';
       if (v && v.phase === 'done') {
-        body.innerHTML = '<div class="qs-big">✓</div><div class="qs-cap">' +
-          (v.members.filter((m) => m.roundsDone > 0).length || 0) + ' 人完成了至少一轮</div>' +
+        body.innerHTML = '<div class="qs-big">' + (v.cancelled ? '—' : '✓') + '</div><div class="qs-cap">' +
+          (v.cancelled ? '发起人离开了，这一组提前结束' : ((v.lastValidCount || 0) + ' 人完成了最后一轮')) + '</div>' +
           '<div class="qs-foot">休息一下，或者再来一组。倒计时结束后面板会自动收起。</div>' +
           '<button class="qs-btn" id="qsDismiss" type="button">知道了</button>';
       } else if (st.canStart) {
@@ -331,7 +354,6 @@
 
   async function act(name) {
     if (name === 'start') {
-      formMode = '25-5';
       formRounds = 4;
       formAuto = true;
       openSheet();
@@ -388,7 +410,12 @@
     if (e.target.id === 'qsStart') {
       const n = Number(($('qsRounds') || {}).value) || formRounds;
       formRounds = Math.max(1, Math.min(8, Math.round(n)));
-      const mode = formMode === '25-5' ? [25, 5] : [50, 10];
+      if (formMode === 'custom') {
+        formFocus = Math.max(5, Math.min(120, Math.round(Number(($('qsFocus') || {}).value) || formFocus)));
+        formBreak = Math.max(1, Math.min(30, Math.round(Number(($('qsBreak') || {}).value) || formBreak)));
+      }
+      const mv = formValues();
+      const mode = [mv.focus, mv.break];
       call('study-create', { mode: mode, rounds: formRounds, autoAdvance: formAuto })
         .then(async (r) => {
           if (!r || !r.ok) { toast(reasonText(r), true); return; }

@@ -21,6 +21,7 @@ const calls = [];
 let invite = null;
 let session = null;
 let strokeSeq = 0;
+let snapshot = null;
 
 const players = [
   { fp: SELF, nick: '阿寻', self: true, host: true },
@@ -54,7 +55,8 @@ ipcMain.handle('peer:command', (_e, a, q) => {
   }
   if (a === 'game-status') {
     return { ok: true, view: view(), room: { joined: true, roomId: ROOM, count: 1 },
-      invite: invite, canInvite: !session && !invite, needsSnapshot: false, strokes: [], strokeSeq: strokeSeq };
+      invite: invite, canInvite: !session && !invite, needsSnapshot: !!snapshot,
+      snapshot: snapshot, snapVersion: snapshot ? 1 : 0, strokes: [], strokeSeq: strokeSeq };
   }
   if (a === 'game-invite') return { ok: true };
   if (a === 'game-accept') return { ok: true };
@@ -141,14 +143,20 @@ app.whenReady().then(async () => {
     /* 6. 你画我猜：画的人有工具栏，落笔发笔迹 */
     session = {
       gid: 'g-test-3', kind: 'draw', hostFp: SELF, phase: 'playing', round: 1, rounds: 4,
-      private: { word: '猫' },
+      spectators: 2, private: { word: '猫' },
       state: { phase: 'draw', perPerson: 2, turn: 0, total: 4, drawerFp: SELF, wordLen: 1, hint: '',
         guessed: [], scores: { [SELF]: 0, [PEER]: 0 }, lastCorrect: null, answer: '',
-        deadline: Date.now() + 60000, nextAt: 0 }
+        deadline: Date.now() + 60000, nextAt: 0,
+        guesses: [{ fp: PEER, text: '鸟' }] }
     };
+    snapshot = [{ sid: 'snap-1', fp: PEER, c: 1, w: 2, pts: [[100, 100], [500, 500]] }];
     await wait(1000);
     assert.ok((await js(`document.getElementById('qgWord').textContent`)).includes('猫'), '画的人要看到词');
     assert.equal(await js(`document.getElementById('qgTools').hidden`), false, '画的人要有工具栏');
+    assert.ok((await js(`document.getElementById('qgGuesses').textContent`)).includes('鸟'), '要显示猜错列表');
+    assert.ok((await js(`document.getElementById('qgDrawFoot').textContent`)).includes('观战 2'), '要显示观战人数');
+    const pix = await js(`(()=>{const c=document.getElementById('qgDraw');const x=c.getContext('2d').getImageData(240,180,1,1).data;return [x[0],x[1],x[2]];})()`);
+    assert.ok(pix[0] < 250 || pix[1] < 250 || pix[2] < 250, '快照笔迹要画到画布上');
     const strokeBefore = calls.filter((c) => c.a === 'game-stroke').length;
     await js(`(()=>{const c=document.getElementById('qgDraw');const r=c.getBoundingClientRect();
       const mk=(t,x,y)=>new PointerEvent(t,{bubbles:true,pointerId:1,clientX:r.left+x,clientY:r.top+y});
@@ -160,7 +168,7 @@ app.whenReady().then(async () => {
     assert.ok(strokes.length > strokeBefore, '落笔要发 game-stroke');
     assert.equal(strokes[strokes.length - 1].q.op, 'add');
 
-    console.log('PASS game UI: lobby / invite / gomoku / rps / draw');
+    console.log('PASS game UI: lobby / invite / gomoku / rps / draw / snapshot / guesses / spectators');
     w.destroy();
     app.exit(0);
   } catch (e) {

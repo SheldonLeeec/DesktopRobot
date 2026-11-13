@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld('petAPI', {
   peerImageFull: (id) => ipcRenderer.invoke('peer:image-full', id),
   /* 右键照片 →「下载照片」：弹系统保存框，存的是原图 */
   peerImageSave: (id) => ipcRenderer.invoke('peer:image-save', id),
+  /* 亲密关系合影：面板画好 PNG dataURL，主进程弹保存框写盘 */
+  peerImageDataSave: (q) => ipcRenderer.invoke('peer:image-data-save', q),
   /* 语音播放：按 id 取 dataURL（只在点播放时取一次） */
   peerVoiceSrc: (id) => ipcRenderer.invoke('peer:voice-src', id),
   /* 聊天背景：上传的自定义图落盘在 userData/chat-bg，按 id 取回 dataURL */

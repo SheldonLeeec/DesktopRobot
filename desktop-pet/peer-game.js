@@ -70,13 +70,25 @@ class GameService {
     this.hostPick = null;       // 猜拳：host 自己的 {choice,nonce}
     this.guestPick = null;      // 猜拳：非 host 自己的 {choice,nonce}
     this.guestRevealed = false;
+    this.snapQueue = [];
+    this.snapTo = '';
+    this.snapVersion = 0;
+    this.guessNotes = [];
+    this.lastGuessTurn = 0;
+    this.goneAt = {};
+    this.lastSyncProbe = 0;
+    this.goneAt = {};
     this.timer = setInterval(() => this.tick(), 1000);
     if (this.timer.unref) this.timer.unref();
+    this.snapTimer = setInterval(() => this._pumpSnapshot(this.clock()), 120);
+    if (this.snapTimer.unref) this.snapTimer.unref();
   }
 
   dispose() {
     if (this.timer) clearInterval(this.timer);
+    if (this.snapTimer) clearInterval(this.snapTimer);
     this.timer = null;
+    this.snapTimer = null;
     this.session = null;
     this.game = null;
   }
@@ -119,6 +131,9 @@ class GameService {
         : this._guestPrivate();
       v.selfColor = (v.state && v.state.colors && v.state.colors[this.self().fp]) || 0;
       v.hostOnline = this.isHost() || room.peers.some((p) => p.fp === this.session.hostFp);
+      const players = this.session.players || [];
+      v.spectators = room.peers.filter((p) => !players.some((x) => x.fp === p.fp)).length;
+      v.guesses = this.guessNotes.slice(-6);
     }
     const after = Math.max(0, Number(afterSeq) || 0);
     const events = this.events.filter((e) => e.seq > after).slice(-400);
@@ -131,7 +146,9 @@ class GameService {
         mine: this.invite.fromFp === this.self().fp
       }) : null,
       canInvite: !!(room.joined && room.peers.length && !this.session && !this.invite),
-      needsSnapshot: after === 0 && this.strokeSeq > 0,
+      needsSnapshot: after === 0 && this.strokes.length > 0,
+      snapshot: after === 0 ? Codec.normalize(this.strokes) : null,
+      snapVersion: this.snapVersion || 0,
       strokes: events,
       strokeSeq: this.strokeSeq
     };
@@ -279,7 +296,11 @@ class GameService {
 
     if (a === 'draw-guess' && kind === 'draw') {
       const r = Draw.guess(this.game, me.fp, q.text, now);
-      if (!r.ok) return r;
+      if (!r.ok) {
+        if (r.correct === false) this._noteGuess(me.fp, q.text);
+        return r;
+      }
+      if (r.correct === false) this._noteGuess(me.fp, q.text);
       if (r.done) Draw.finishRound(this.game, now);
       this._broadcast(true);
       return { ok: true, correct: r.correct, score: r.score };
@@ -429,10 +450,7 @@ class GameService {
         this.strokes = [];
         this.events = [];
         this.strokeSeq = 0;
-        if (wire.kind === 'draw' && wire.state && wire.state.phase === 'draw') {
-          /* 中途加入：先拿不到之前的笔迹，从当前时刻开始画。
-             这是 v1 的诚实限制，等快照分片做完再补。 */
-        }
+        /* 中途加入：state 先到，host 随后用 draw 通道补最近 120 笔快照。 */
       }
       this.session.state = wire.state;
       this.invite = null;
@@ -454,6 +472,23 @@ class GameService {
       return { ok: true };
     }
 
+    if (wire.s === 'guess-note') {
+      if (!this.session || this.session.kind !== 'draw') return { ok: false, reason: 'no-game' };
+      if (fromFp !== this.session.hostFp) return { ok: false, reason: 'not-authority' };
+      this.guessNotes.push({ fp: String(wire.fp || ''), text: String(wire.text || ''), at: now });
+      if (this.guessNotes.length > 20) this.guessNotes = this.guessNotes.slice(-20);
+      return { ok: true };
+    }
+
+    /* 重连探针：没有会话的人也能发 sync，host 有局就回全量。 */
+    if (wire.s === 'sync') {
+      if (!this.isHost() || !this.session) return { ok: false, reason: 'no-game' };
+      this._broadcast(true);
+      this._sendWord();
+      if (kind === 'draw') this._startSnapshot(fromFp);
+      return { ok: true };
+    }
+
     /* 以下只由 host 处理；其余人收到就当噪音丢掉。 */
     if (!this.isHost() || !this.session) return { ok: false, reason: 'not-authority' };
     if (wire.gid !== this.session.gid) return { ok: false, reason: 'stale' };
@@ -471,6 +506,7 @@ class GameService {
       this.session.rounds = Draw.totalRounds(this.game);
       this.log('game-join fp=' + fromFp);
       this._broadcast(true);
+      this._startSnapshot(fromFp);
       return { ok: true };
     }
 
@@ -509,7 +545,11 @@ class GameService {
 
     if (wire.s === 'guess' && kind === 'draw') {
       const r = Draw.guess(this.game, fromFp, wire.text, now);
-      if (!r.ok) return r;
+      if (!r.ok) {
+        if (r.correct === false) this._noteGuess(fromFp, wire.text);
+        return r;
+      }
+      if (r.correct === false) this._noteGuess(fromFp, wire.text);
       if (r.done) Draw.finishRound(this.game, now);
       this._broadcast(true);
       return { ok: true };
@@ -528,15 +568,27 @@ class GameService {
     }
 
     if (wire.s === 'leave') {
-      this.session.players = this.session.players.filter((p) => p.fp !== fromFp);
+      GS.removePlayer(this.session, fromFp);
+      if (kind === 'draw') {
+        const r = Draw.removePlayer(this.game, fromFp, now);
+        this.session.rounds = Draw.totalRounds(this.game);
+        if (r.done || this.game.phase === 'done') {
+          this._markDone(now, 'leave');
+        } else {
+          this.log('game-leave draw fp=' + fromFp + ' aborted=' + !!r.aborted);
+          this._broadcast(true);
+          this._sendWord();
+        }
+        return { ok: true };
+      }
+      if (kind === 'gomoku') {
+        try { Gomoku.resign(this.game, fromFp); } catch (e) {}
+        this._markDone(now, 'leave');
+        this._broadcast(true);
+        return { ok: true };
+      }
       this._markDone(now, 'leave');
       this._broadcast(true);
-      return { ok: true };
-    }
-
-    if (wire.s === 'sync') {
-      this._broadcast(true);
-      this._sendWord();
       return { ok: true };
     }
 
@@ -593,6 +645,20 @@ class GameService {
   /* 收到别人的笔迹：只有当前画的人和 host 的清屏能改画布。 */
   onStroke(raw, fromFp) {
     if (!this.session || this.session.kind !== 'draw') return { ok: false, reason: 'no-game' };
+    if (raw && raw.op === 'snapshot') {
+      if (fromFp !== this.session.hostFp) return { ok: false, reason: 'not-authority' };
+      const gid = String(raw.gid || '');
+      if (gid && gid !== this.session.gid) return { ok: false, reason: 'stale' };
+      this.strokes = Codec.appendChunk(this.strokes, raw);
+      return { ok: true };
+    }
+    if (raw && raw.op === 'snapshot-end') {
+      if (fromFp !== this.session.hostFp) return { ok: false, reason: 'not-authority' };
+      this.strokes = Codec.normalize(this.strokes);
+      this.strokeSeq += 1;
+      this.snapVersion = (this.snapVersion || 0) + 1;
+      return { ok: true };
+    }
     const op = this._cleanStroke(raw);
     if (!op) return { ok: false, reason: 'bad-stroke' };
     const st = this.session.state || {};
@@ -605,6 +671,52 @@ class GameService {
     }
     this._applyStroke(op, fromFp);
     return { ok: true, seq: this.strokeSeq };
+  }
+
+  /* 猜错的词广播给所有人，但只由 host 发；不泄漏正确答案。 */
+  _noteGuess(fp, text) {
+    const t = String(text == null ? '' : text).trim().slice(0, 40);
+    if (!t || !this.session || !this.isHost()) return;
+    this.guessNotes.push({ fp: String(fp || ''), text: t, at: this.clock() });
+    if (this.guessNotes.length > 20) this.guessNotes = this.guessNotes.slice(-20);
+    this.send({ s: 'guess-note', gid: this.session.gid, fp: String(fp || ''), text: t });
+  }
+
+  /* 中途加入：把最近的笔画拆成小片，点对点发给新玩家。
+     不传图片，传笔迹：体积小，也能继续撤销。 */
+  _startSnapshot(fp) {
+    if (!this.isHost() || !this.session || this.session.kind !== 'draw') return false;
+    const to = String(fp || '');
+    if (!to) return false;
+    const strokes = Codec.normalize(this.strokes).slice(-120);
+    if (!strokes.length) return false;
+    this.snapQueue = Codec.chunks(strokes, 24);
+    this.snapTo = to;
+    this.log('game-snapshot->' + to + ' chunks=' + this.snapQueue.length);
+    return true;
+  }
+
+  _pumpSnapshot(now) {
+    if (!this.isHost() || !this.session || !this.snapTo || !this.snapQueue.length) return;
+    let n = 0;
+    while (this.snapQueue.length && n < 4) {
+      const c = this.snapQueue.shift();
+      const ok = this.sendDraw({
+        gid: this.session.gid, op: 'snapshot',
+        sid: c.sid, fp: c.fp, c: c.c, w: c.w, pts: c.pts, idx: c.idx, n: c.n
+      }, this.snapTo);
+      if (ok === false) {
+        this.snapQueue = [];
+        this.snapTo = '';
+        return;
+      }
+      n += 1;
+    }
+    if (!this.snapQueue.length) {
+      this.sendDraw({ gid: this.session.gid, op: 'snapshot-end' }, this.snapTo);
+      this.log('game-snapshot-done->' + this.snapTo);
+      this.snapTo = '';
+    }
   }
 
   _clearStrokes(broadcast) {
@@ -634,7 +746,13 @@ class GameService {
   _syncRound() {
     if (!this.session) return;
     if (this.session.kind === 'rps') this.session.round = this.game.round;
-    else if (this.session.kind === 'draw') this.session.round = this.game.turn + 1;
+    else if (this.session.kind === 'draw') {
+      this.session.round = this.game.turn + 1;
+      if (this.game.turn !== this.lastGuessTurn) {
+        this.lastGuessTurn = this.game.turn;
+        this.guessNotes = [];
+      }
+    }
   }
 
   _broadcast(force) {
@@ -652,6 +770,31 @@ class GameService {
       this.log('game-broadcast-fail:' + String((e && e.message) || e).slice(0, 80));
       return false;
     }
+  }
+
+  /* 玩家掉线超过 90 秒：棋类判负，画猜作废当前轮，猜拳收尾。 */
+  _dropPlayer(fp, now) {
+    if (!this.session || !this.isHost()) return false;
+    const kind = this.session.kind;
+    GS.removePlayer(this.session, fp);
+    this.log('game-drop fp=' + fp + ' kind=' + kind);
+    if (kind === 'gomoku') {
+      try { Gomoku.resign(this.game, fp); } catch (e) {}
+      this._markDone(now, 'leave');
+      this._broadcast(true);
+      return true;
+    }
+    if (kind === 'draw') {
+      const r = Draw.removePlayer(this.game, fp, now);
+      this.session.rounds = Draw.totalRounds(this.game);
+      if (r.done || this.game.phase === 'done') this._markDone(now, 'leave');
+      else this._sendWord();
+      this._broadcast(true);
+      return true;
+    }
+    this._markDone(now, 'leave');
+    this._broadcast(true);
+    return true;
   }
 
   _markDone(now, reason) {
@@ -701,7 +844,14 @@ class GameService {
   tick() {
     const now = this.clock();
     if (this.invite && this.invite.expiresAt <= now) this.invite = null;
-    if (!this.session) return;
+    if (!this.session) {
+      const r = this.room();
+      if (r.joined && r.peers.length && now - this.lastSyncProbe > 15000) {
+        this.lastSyncProbe = now;
+        this.send({ s: 'sync', gid: 'probe-sync' });
+      }
+      return;
+    }
 
     const room = this.room();
     if (this.roomId && room.roomId && room.roomId !== this.roomId) {
@@ -736,6 +886,18 @@ class GameService {
     }
 
     const kind = this.session.kind;
+    const present = new Set(room.peers.map((p) => p.fp));
+    present.add(this.self().fp);
+    for (const pl of this.session.players.slice()) {
+      if (pl.fp === this.session.hostFp) continue;
+      if (present.has(pl.fp)) { delete this.goneAt[pl.fp]; continue; }
+      this.goneAt[pl.fp] = this.goneAt[pl.fp] || now;
+      if (now - this.goneAt[pl.fp] > 90 * 1000) {
+        this.goneAt[pl.fp] = 0;
+        this._dropPlayer(pl.fp, now);
+        return;
+      }
+    }
     let changed = false;
 
     if (kind === 'rps') {

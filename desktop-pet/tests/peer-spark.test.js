@@ -76,7 +76,7 @@ test('收到对方的 spark-day 后才算一天；连续两天', () => {
   st = svc.status().pairs[0];
   assert.equal(st.dayCount, 2);
   assert.equal(st.streak, 2);
-  assert.equal(st.value, 20);
+  assert.equal(st.value, 40, "两天各 10 天价值 + 两天说句话任务 10×2");
 });
 
 test('单方多记一天不会涨：交集只认双方都有', () => {
@@ -143,4 +143,82 @@ test('详情：30 天日历与今日计数', () => {
   assert.equal(d.calendar.length, 30);
   assert.equal(d.countsToday.msg, 2);
   assert.equal(d.summary.dayCount, 0);
+});
+
+/* ---------------- M4 深化：每日/每周任务与日确认 ---------------- */
+
+const { pairKey } = require('../interaction-ledger');
+
+test('每日任务：说句话 / 一起专注 / 玩一局 各发一次奖励', () => {
+  const { box, svc } = rig();
+  svc.record({ kind: 'msg', peerFp: B, sourceId: 'dm:t1', at: T0 });
+  svc.record({ kind: 'study', peerFp: B, sourceId: 'study:t1', at: T0 });
+  svc.record({ kind: 'game', peerFp: B, sourceId: 'game:t1', at: T0 });
+
+  const t = svc.status().tasks;
+  assert.equal(t.daily.find((x) => x.key === 'msg').claimed, true);
+  assert.equal(t.daily.find((x) => x.key === 'study').claimed, true);
+  assert.equal(t.daily.find((x) => x.key === 'game').claimed, true);
+  const row = svc._row(B);
+  assert.equal(row.bonus, 10 + 15 + 8, '三条任务奖励都加到火花值');
+  assert.ok(box.notes.some((x) => x.indexOf('说句话') >= 0));
+
+  const before = row.bonus;
+  svc._checkTasks();
+  assert.equal(row.bonus, before, '重复检查不重复发奖');
+});
+
+test('每周任务：同一好友 5 天给保护卡，10 轮自习给 60', () => {
+  const { box, svc } = rig();
+  const days = ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13'];
+  for (let i = 0; i < days.length; i++) {
+    box.now = Date.parse(days[i] + 'T10:00:00Z');
+    svc.record({ kind: 'msg', peerFp: B, sourceId: 'dm:w' + i, at: box.now });
+  }
+  svc._checkTasks();
+  const t = svc.status().tasks;
+  assert.equal(t.weekly.find((x) => x.key === 'meet').claimed, true);
+  assert.equal(svc._row(B).cards, 1, '常见面发一张保护卡');
+
+  for (let i = 0; i < 10; i++) {
+    box.now = Date.parse('2026-11-13T10:00:00Z') + i * 1000;
+    svc.record({ kind: 'study', peerFp: B, sourceId: 'study:w' + i, at: box.now });
+  }
+  svc._checkTasks();
+  const t2 = svc.status().tasks;
+  assert.equal(t2.weekly.find((x) => x.key === 'study').claimed, true);
+  assert.ok(svc._row(B).bonus >= 60 + 50, '周任务奖励进火花值');
+});
+
+test('跨天重置每日任务，不重置每周任务', () => {
+  const { box, svc } = rig();
+  svc.record({ kind: 'msg', peerFp: B, sourceId: 'dm:r1', at: T0 });
+  assert.equal(svc.status().tasks.daily.find((x) => x.key === 'msg').claimed, true);
+  box.now = T0 + 24 * 3600 * 1000;
+  const t = svc.status().tasks;
+  assert.equal(t.daily.find((x) => x.key === 'msg').claimed, false, '新的一天重新开始');
+  svc.record({ kind: 'msg', peerFp: B, sourceId: 'dm:r2', at: box.now });
+  assert.equal(svc._row(B).bonus, 20, '第二天的任务又能发一次');
+});
+
+test('日确认：收到 spark-day 后把当天事件标为 confirmed', () => {
+  const { svc } = rig();
+  svc.record({ kind: 'msg', peerFp: B, sourceId: 'dm:c1', at: T0 });
+  const pk = pairKey(A, B);
+  assert.equal(svc.ledger.confirmedDays(pk).length, 0);
+  svc.onMessage(B, { type: 'spark-day', data: { day: '2026-11-13' } });
+  assert.equal(svc.ledger.confirmedDays(pk).length, 1);
+  assert.equal(svc.detail(B).confirmedDays, 1);
+});
+
+test('好友一上线就补一次 spark-sync，不用等 6 小时', () => {
+  const { box, svc } = rig();
+  box.friends[0].online = false;
+  svc.record({ kind: 'msg', peerFp: B, sourceId: 'dm:on1', at: T0 });
+  box.sent.length = 0;
+  svc.tick();
+  assert.equal(box.sent.filter((x) => x.type === 'spark-sync').length, 0, '离线不发');
+  box.friends[0].online = true;
+  svc.tick();
+  assert.ok(box.sent.some((x) => x.type === 'spark-sync'), '上线补全量日期');
 });

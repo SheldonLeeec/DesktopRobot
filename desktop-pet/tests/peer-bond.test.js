@@ -375,3 +375,34 @@ test('解密失败不覆盖原档，也不崩', () => {
   assert.equal(svc.status().bonds.length, 0);
   assert.ok(fs.existsSync(file), '原档不能被清掉');
 });
+
+test('好友一上线就补发 pending 的邀请，不等 6 小时', () => {
+  const a = rig(A_FP, [[B_FP, '阿满']]);
+  const b = rig(B_FP, [[A_FP, '小星']]);
+  bus([a, b]);
+  a.box.friends.get(B_FP).online = false;
+  assert.equal(a.svc.offer(B_FP, 'cp', {}).ok, true);
+  const sent = [];
+  a.svc._send = (fp, type) => { sent.push(type); return true; };
+  a.svc.tick();
+  assert.equal(sent.length, 0, '离线时不反复发');
+  a.box.friends.get(B_FP).online = true;
+  a.svc.tick();
+  assert.deepEqual(sent, ['bond-offer'], '上线立刻补发');
+});
+
+test('好友上线时 active 关系补一个状态信标', () => {
+  const a = rig(A_FP, [[B_FP, '阿满']]);
+  const b = rig(B_FP, [[A_FP, '小星']]);
+  bus([a, b]);
+  a.svc.offer(B_FP, 'cp', {});
+  b.svc.accept(b.svc.status().incoming[0].bondId);
+  assert.equal(a.svc.status().bonds.length, 1);
+  a.box.friends.get(B_FP).online = false;
+  a.svc.tick();
+  const sent = [];
+  a.svc._send = (fp, type) => { sent.push(type); return true; };
+  a.box.friends.get(B_FP).online = true;
+  a.svc.tick();
+  assert.ok(sent.indexOf('bond-sync') >= 0, '上线补状态信标');
+});

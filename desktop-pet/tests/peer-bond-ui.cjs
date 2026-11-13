@@ -20,6 +20,7 @@ const C = 'C'.repeat(22);
 const D = 'D'.repeat(22);
 const ROOM = 'room-bond001';
 const calls = [];
+let savedPhoto = null;
 
 function ann(md, daysLeft) {
   return { md: md, daysLeft: daysLeft, isToday: daysLeft === 0, at: Date.now() + daysLeft * 86400000 };
@@ -137,6 +138,7 @@ ipcMain.handle('peer:command', (_e, a, q) => {
   if (a === 'configFull') return { ok: true, cfg: { peerNick: '阿寻', peerLastRoom: 'QC2.main' } };
   return { ok: true };
 });
+ipcMain.handle('peer:image-data-save', (_e, q) => { savedPhoto = q; return { ok: true, path: 'x.png' }; });
 ipcMain.handle('update:status', () => ({ ok: true, status: {} }));
 ipcMain.handle('appearance:get', () => ({ ok: true, appearance: {} }));
 ipcMain.handle('peer:chat-look-get', () => ({ ok: true, looks: { room: {}, friends: {} } }));
@@ -230,6 +232,13 @@ app.whenReady().then(async () => {
     assert.equal(offer.q.type, 'best');
     assert.equal(offer.q.nickname, '北北');
 
+    /* 9b. 保存合影：canvas 生成 PNG，交给主进程写盘 */
+    assert.ok(await js(`!!document.querySelector('[data-bnd="photo"]')`), '关系卡要有保存合影');
+    await js(`document.querySelector('[data-bnd="photo"]').click()`);
+    await wait(900);
+    assert.ok(savedPhoto && /^data:image\/png;base64,/.test(savedPhoto.dataUrl), '要生成 PNG dataURL');
+    assert.ok(savedPhoto.dataUrl.length > 1000, '合影不能是空图');
+
     /* 10. 解除：确认框在测试里直接放行 */
     await js(`(()=>{window.confirm=()=>true;return true;})()`);
     const beforeEnd = calls.filter((c) => c.a === 'bond-end').length;
@@ -240,7 +249,7 @@ app.whenReady().then(async () => {
     assert.ok(!body3.includes('在一起 128 天'), '解除后关系卡立刻消失');
     assert.ok(body3.includes('豆豆'), '另一段关系还在');
 
-    console.log('PASS bond UI: mini / pair-border / dm-nick / offer / card / accept / nick / day / wear / invite / end');
+    console.log('PASS bond UI: mini / pair-border / dm-nick / offer / card / accept / nick / day / wear / photo / invite / end');
     w.destroy();
     app.exit(0);
   } catch (e) {

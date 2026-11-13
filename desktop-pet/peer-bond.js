@@ -42,6 +42,7 @@ class BondService {
     this.tombstones = [];
     this.lastSyncAt = 0;
     this.lastWearCheck = 0;
+    this.wasOnline = new Set();
     this._dropTimers = new Map();
     this.load();
     this.timer = setInterval(() => this.tick(), TICK_MS);
@@ -653,9 +654,60 @@ class BondService {
 
   /* ---------------- 定时 ---------------- */
 
+  /* 对方刚上线：立刻把 pending 的 offer/accept/commit/end 补发一次，
+     再补一个状态信标；不用等 6 小时的常规重试。 */
+  _resend(b, now, friends, force) {
+    const f = friends.get(b.peerFp);
+    if (!f || (!f.online && !force)) return false;
+    if (b.state === 'offered' && !b.incoming) {
+      if (!force && now - (b.lastSentAt || 0) < RESEND_MS) return false;
+      const sent = this._send(b.peerFp, 'bond-offer', {
+        k: 'offer', bondId: b.bondId, type: b.type, since: b.since,
+        generation: b.generation, digest: b.digest,
+        nickname: b.nickname, anniversary: b.anniversary
+      });
+      b.lastSentAt = sent ? now : 0;
+      return true;
+    }
+    if (b.state === 'accepting') {
+      if (!force && now - (b.lastSentAt || 0) < RESEND_MS) return false;
+      const sent = this._send(b.peerFp, b.incoming ? 'bond-accept' : 'bond-commit',
+        { k: b.incoming ? 'accept' : 'commit', bondId: b.bondId, digest: b.digest });
+      b.lastSentAt = sent ? now : 0;
+      return true;
+    }
+    if (b.state === 'ended' && !b.endDelivered) {
+      if (!force && now - (b.lastSentAt || 0) < RESEND_MS) return false;
+      const sent = this._send(b.peerFp, 'bond-end', { k: 'end', bondId: b.bondId, reason: '解除关系' });
+      b.endDelivered = sent;
+      b.lastSentAt = sent ? now : 0;
+      return true;
+    }
+    if (b.state === 'active') {
+      let changed = false;
+      if (force) {
+        this._send(b.peerFp, 'bond-sync', {
+          k: 'sync', bondId: b.bondId, type: b.type, state: 'active',
+          since: b.since, generation: b.generation, anniversary: b.anniversary
+        });
+        changed = true;
+      }
+      if (b.shareWear && (force || now - (b.lastWearAt || 0) > WEAR_MS)) {
+        this._send(b.peerFp, 'bond-wear',
+          Object.assign({ k: 'wear', bondId: b.bondId }, BC.wearOf(this.getWear())));
+        b.lastWearAt = now;
+        changed = true;
+      }
+      return changed;
+    }
+    return false;
+  }
+
   tick() {
     const now = this.clock();
     const friends = this._friends();
+    const online = new Set();
+    for (const [fp, f] of friends) if (f && f.online) online.add(fp);
     let dirty = false;
 
     for (const b of this.bonds) {
@@ -668,35 +720,9 @@ class BondService {
         }
       }
 
-      /* 2) 补发：只发给在线好友，6 小时一次，不轰炸。 */
-      if (b.state === 'offered' && !b.incoming && now - (b.lastSentAt || 0) > RESEND_MS) {
-        if (friends.get(b.peerFp) && friends.get(b.peerFp).online) {
-          const sent = this._send(b.peerFp, 'bond-offer', {
-            k: 'offer', bondId: b.bondId, type: b.type, since: b.since,
-            generation: b.generation, digest: b.digest,
-            nickname: b.nickname, anniversary: b.anniversary
-          });
-          b.lastSentAt = sent ? now : 0;
-          dirty = true;
-        }
-      }
-      if (b.state === 'accepting' && now - (b.lastSentAt || 0) > RESEND_MS) {
-        if (friends.get(b.peerFp) && friends.get(b.peerFp).online) {
-          const sent = this._send(b.peerFp, b.incoming ? 'bond-accept' : 'bond-commit',
-            { k: b.incoming ? 'accept' : 'commit', bondId: b.bondId, digest: b.digest });
-          b.lastSentAt = sent ? now : 0;
-          dirty = true;
-        }
-      }
-      if (b.state === 'ended' && !b.endDelivered && now - (b.lastSentAt || 0) > RESEND_MS) {
-        if (friends.get(b.peerFp) && friends.get(b.peerFp).online) {
-          const sent = this._send(b.peerFp, 'bond-end',
-            { k: 'end', bondId: b.bondId, reason: '解除关系' });
-          b.endDelivered = sent;
-          b.lastSentAt = sent ? now : 0;
-          dirty = true;
-        }
-      }
+      /* 2) 补发：刚上线立即补，否则按 6 小时节流。 */
+      const just = online.has(b.peerFp) && !this.wasOnline.has(b.peerFp);
+      if (this._resend(b, now, friends, just)) dirty = true;
 
       /* 3) 纪念日提醒：提前 3 天和当天各一次，上午 9 点后。 */
       if (b.state === 'active' && this.remindOn()) {
@@ -717,16 +743,9 @@ class BondService {
         }
       }
 
-      /* 4) 同款：双方都允许才换穿搭，10 分钟最多一次。 */
-      if (b.state === 'active' && b.shareWear && now - (b.lastWearAt || 0) > WEAR_MS) {
-        if (friends.get(b.peerFp) && friends.get(b.peerFp).online) {
-          this._send(b.peerFp, 'bond-wear',
-            Object.assign({ k: 'wear', bondId: b.bondId }, BC.wearOf(this.getWear())));
-          b.lastWearAt = now;
-          dirty = true;
-        }
-      }
     }
+
+    this.wasOnline = online;
 
     /* 5) 状态信标：30 分钟一次，用于对方重装后的恢复。 */
     if (now - this.lastSyncAt > SYNC_MS) {

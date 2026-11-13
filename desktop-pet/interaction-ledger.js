@@ -111,6 +111,7 @@ class InteractionLedger {
       sourceId: sourceId,
       kind: kind,
       pairKey: pk,
+      peerFp: /^[\w-]{22}$/.test(String(q.peerFp || '')) ? String(q.peerFp) : '',
       occurredAt: at,
       calendarDay: day,
       calendarZone: 'UTC',
@@ -132,6 +133,28 @@ class InteractionLedger {
 
   days(pk) {
     return [...new Set(this.list(pk).map((e) => e.calendarDay).filter(Boolean))].sort();
+  }
+
+  /* 收到对方的 spark-day / spark-sync：把这一天该对的事件标为已确认。
+     日级确认，不是逐事件摘要；它至少证明「双方都记了这一天」。 */
+  confirmDay(pk, day, quiet) {
+    const key = String(pk || '');
+    const d = String(day || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return 0;
+    let n = 0;
+    for (const e of this.events) {
+      if (e.pairKey !== key || e.calendarDay !== d || e.confirmation === 'confirmed') continue;
+      e.confirmation = 'confirmed';
+      n += 1;
+    }
+    if (n && !quiet) this.save();
+    return n;
+  }
+
+  confirmedDays(pk) {
+    return [...new Set(this.list(pk)
+      .filter((e) => e.confirmation === 'confirmed')
+      .map((e) => e.calendarDay).filter(Boolean))].sort();
   }
 
   clear(pk) {

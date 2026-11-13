@@ -443,6 +443,7 @@
         ? (b.sameOutfit ? '你们穿着同款，好友列表里会有一圈配对边框。' : '已允许比对穿搭；两边穿同一件时才会显示同款标记。')
         : '默认不比对穿搭。只有双方都打开，才会比较 outfit / hat 的同一件单品。') +
       ' 不会把关系广播到房间或群里。</div>' +
+      '<button class="bnd-btn" data-bnd="photo" data-bid="' + esc(b.bondId) + '" type="button" style="margin-top:2px;width:100%">保存合影</button>' +
       '<button class="bnd-end" data-bnd="end" data-bid="' + esc(b.bondId) + '" type="button">解除关系</button>' +
       '</div>';
   }
@@ -589,6 +590,7 @@
     }
     if (what === 'save-nick') { saveNick(); return; }
     if (what === 'save-day') { saveDay(); return; }
+    if (what === 'photo') { savePhoto(bid); return; }
     if (what === 'wear') {
       const b = pair(bid);
       act(b && b.shareWear ? '已关闭同款比对' : '已开启同款比对',
@@ -601,6 +603,99 @@
       return;
     }
     if (what === 'invite') { sendOffer(); return; }
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function loadImg(src) {
+    return new Promise((resolve) => {
+      if (!src) { resolve(null); return; }
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  function avatarOf(fp) {
+    const inner = fp ? pickAvaInner(fp) : ((($('railAva') || {}).innerHTML) || '');
+    const m = /<img[^>]+src="([^"]+)"/i.exec(inner || '');
+    return { src: m ? m[1] : '', text: firstGrapheme((inner || '').replace(/<[^>]*>/g, '')) || '' };
+  }
+
+  async function drawPerson(ctx, x, y, r, fp, nick) {
+    const a = avatarOf(fp);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.closePath();
+    ctx.fillStyle = '#f4ece1'; ctx.fill();
+    ctx.clip();
+    if (a.src) {
+      const img = await loadImg(a.src);
+      if (img) ctx.drawImage(img, x - r, y - r, r * 2, r * 2);
+      else {
+        ctx.fillStyle = '#b98a72'; ctx.font = '600 ' + Math.round(r * 1.1) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(a.text || firstGrapheme(nick) || '友', x, y + 2);
+      }
+    } else {
+      ctx.fillStyle = '#b98a72'; ctx.font = '600 ' + Math.round(r * 1.1) + 'px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(a.text || firstGrapheme(nick) || '友', x, y + 2);
+    }
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = '#e4d3c2'; ctx.lineWidth = 3; ctx.stroke();
+  }
+
+  async function savePhoto(bondId) {
+    const b = pair(bondId);
+    if (!b) return;
+    if (!api.peerImageDataSave) { toast('当前版本不支持保存合影', true); return; }
+    const W = 720, H = 420;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    const color = TYPE_COLOR[b.type] || '#d96a8b';
+    ctx.fillStyle = '#fffaf4'; ctx.fillRect(0, 0, W, H);
+    roundRect(ctx, 18, 18, W - 36, H - 36, 22);
+    ctx.fillStyle = '#fffdf9'; ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.stroke();
+    roundRect(ctx, 32, 32, W - 64, H - 64, 16);
+    ctx.strokeStyle = color; ctx.globalAlpha = 0.35; ctx.lineWidth = 2; ctx.stroke(); ctx.globalAlpha = 1;
+
+    await drawPerson(ctx, W / 2 - 96, 150, 58, b.fp, b.display);
+    await drawPerson(ctx, W / 2 + 96, 150, 58, '', '我');
+    ctx.fillStyle = color; ctx.font = '600 30px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('♥', W / 2, 152);
+
+    const sp = sparkOf(b.fp);
+    ctx.fillStyle = '#3a3029';
+    ctx.font = '600 22px system-ui, sans-serif';
+    ctx.fillText((b.nickname || b.display) + ' · ' + (TYPE_NAME[b.type] || '关系'), W / 2, 236);
+    ctx.fillStyle = '#8a7668';
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.fillText('在一起 ' + b.days + ' 天 · 火花 ' + (sp.streak || 0) + ' 天 · 亲密度 ' + num(b.intimacy) + ' · Lv' + b.level + ' ' + (b.title || ''), W / 2, 268);
+    const ann = b.anniversary || {};
+    ctx.fillText('纪念日 ' + (b.anniversaryMd || '') + ' · ' + (ann.isToday ? '就是今天' : '还有 ' + (ann.daysLeft || 0) + ' 天'), W / 2, 294);
+    ctx.fillStyle = color;
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText([b.frame || '合照框', b.sameOutfit ? '同款' : ''].filter(Boolean).join(' · ') + ' · 只有你们两个人看得到', W / 2, 340);
+
+    const dataUrl = c.toDataURL('image/png');
+    const r = await api.peerImageDataSave({ dataUrl: dataUrl, name: '合影-' + (b.display || '') + '.png' });
+    if (r && r.ok) toast('合影已保存', false);
+    else if (r && r.reason === 'cancel') return;
+    else toast((r && r.reason) || '保存失败', true);
   }
 
   function saveNick() {

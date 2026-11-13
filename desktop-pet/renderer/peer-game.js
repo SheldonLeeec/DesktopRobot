@@ -136,6 +136,8 @@
       .qg-rps button span { display: block; font-size: 24px; margin-bottom: 2px; }
       .qg-rps button:disabled { opacity: .45; cursor: default; }
       .qg-scores { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; }
+      .qg-guesses { margin: 4px 0 6px; font-size: 10.5px; line-height: 1.6; color: var(--qc-sub, #8b95a7); word-break: break-word; }
+      .qg-guesses b { color: var(--qc-text, #dfe5ef); font-weight: 600; }
       .qg-score { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 4px 0; }
       .qg-score b { flex: 1 1 auto; font-weight: 600; }
       .qg-score span { font-variant-numeric: tabular-nums; color: var(--qc-sub, #8b95a7); }
@@ -625,6 +627,7 @@
       '<button class="qg-tool" id="qgClear" type="button">清屏</button></div>' +
       '<div class="qg-canvas-wrap"><canvas id="qgDraw" class="qg-canvas"></canvas></div>' +
       '<div class="qg-guess" id="qgGuessWrap"><input id="qgGuess" maxlength="40" placeholder="输入你猜的词" autocomplete="off"><button id="qgGuessBtn" type="button">猜</button></div>' +
+      '<div class="qg-guesses" id="qgGuesses" hidden></div>' +
       '<div class="qg-scores" id="qgDrawScores"></div>' +
       '<div class="qg-foot" id="qgDrawFoot"></div>';
     drawCanvas = $('qgDraw');
@@ -846,14 +849,35 @@
         '<span>' + (s.scores[p.fp] || 0) + '</span></div>'
       )).join('');
     }
+    const guesses = $('qgGuesses');
+    if (guesses) {
+      const list = (s.guesses || []).slice(-6);
+      guesses.hidden = !list.length;
+      guesses.innerHTML = list.map((x) => {
+        const who = (v.players || []).find((p) => p.fp === x.fp);
+        return '<b>' + esc((who && who.nick) || '有人') + '</b>「' + esc(x.text) + '」';
+      }).join(' · ');
+      if (list.length) guesses.innerHTML = '猜错：' + guesses.innerHTML;
+    }
     if (foot) {
+      const watch = Number(v.spectators) > 0 ? ' · 观战 ' + v.spectators : '';
       foot.textContent = s.phase === 'draw'
-        ? ('剩余 ' + clockText(leftOf(s)) + ' · 第 ' + (s.turn + 1) + '/' + s.total + ' 轮')
+        ? ('剩余 ' + clockText(leftOf(s)) + ' · 第 ' + (s.turn + 1) + '/' + s.total + ' 轮' + watch)
         : (s.phase === 'result' ? '本轮结束，5 秒后换下一位' : '');
     }
   }
 
   /* ---------------- 笔迹同步 ---------------- */
+
+  /* 全量快照：直接替换本地画布。快照只传笔迹，不传图片。 */
+  function applySnapshot(list) {
+    drawStrokes = (list || []).map((x) => ({
+      sid: x.sid, fp: x.fp, c: x.c, w: x.w,
+      pts: (x.pts || []).map((p) => [p[0], p[1]])
+    }));
+    selfSkip = true;
+    scheduleRedraw();
+  }
 
   function applyStrokeEvents(list, reset) {
     if (reset) {
@@ -896,7 +920,8 @@
       const turnChanged = !!(prevDraw && v.kind === 'draw' &&
         (prevDraw.gid !== v.gid || (prevDraw.state && v.state && prevDraw.state.turn !== v.state.turn)));
       const reset = !!r.needsSnapshot || !prev || !prev.view || prev.view.gid !== v.gid || turnChanged;
-      applyStrokeEvents(r.strokes, reset);
+      if (r.snapshot && r.snapshot.length) applySnapshot(r.snapshot);
+      else applyStrokeEvents(r.strokes, reset);
       if (reset && v.state.phase === 'draw' && v.state.drawerFp === v.selfFp) selfSkip = true;
     }
     seq = Number(r.strokeSeq) || 0;

@@ -57,3 +57,13 @@ test('快照分片：每片不超过上限，拼回来顺序不变', () => {
   }
   assert.deepEqual(back[0].pts, strokes[0].pts);
 });
+
+test('快照分片按 sid 拼回一条笔画', () => {
+  let list = C.appendChunk([], { sid: 's1', fp: 'A', c: 1, w: 2, pts: [[10, 10], [20, 20]], idx: 0 });
+  list = C.appendChunk(list, { sid: 's1', fp: 'A', c: 1, w: 2, pts: [[30, 30]], idx: 2 });
+  assert.equal(list.length, 1);
+  assert.deepEqual(list[0].pts, [[10, 10], [20, 20], [30, 30]]);
+  const list2 = C.appendChunk(list, { sid: 's2', fp: 'A', c: 2, w: 3, pts: [[1, 2]], idx: 0 });
+  assert.equal(list2.length, 2);
+  assert.equal(list2[1].c, 2);
+});

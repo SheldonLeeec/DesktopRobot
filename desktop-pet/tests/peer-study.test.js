@@ -92,10 +92,12 @@ test('host 收到 join：成员表加人并立即广播', () => {
 test('完成一轮：只记一次 onRound，并广播新阶段', () => {
   const { box, svc } = rig();
   svc.create({ mode: [25, 5], rounds: 2 });
+  svc.onRemote({ s: 'join', sid: svc.session.sid, nick: '阿满' }, PEER);
   box.sent.length = 0;
   box.now = T0 + 25 * 60 * 1000;
   svc.tick();
   assert.equal(box.rounds.length, 1);
+  assert.deepEqual(box.rounds[0].members, [PEER], '只记有效配对');
   assert.equal(box.rounds[0].round, 1);
   assert.equal(box.rounds[0].roundMin, 25);
   assert.equal(svc.session.phase, S.BREAK);
@@ -183,4 +185,101 @@ test('双端：发起 → 加入 → 暂停 → 结束', () => {
 
   assert.equal(a.svc.end('test').ok, true);
   assert.equal(b.svc.session, null, 'host 结束，guest 也要收起');
+});
+
+/* ---------------- M1 深化：参与度、席位、revision ---------------- */
+
+test('晚加入的人不进这一轮的火花', () => {
+  const { box, svc } = rig();
+  svc.create({ mode: [25, 5], rounds: 1 });
+  box.now = T0 + 20 * 60 * 1000;
+  svc.onRemote({ s: 'join', sid: svc.session.sid, nick: '阿满' }, PEER);
+  box.now = T0 + 25 * 60 * 1000;
+  svc.tick();
+  assert.equal(box.rounds.length, 0, '只参与了 5 分钟，不该记');
+  assert.equal(svc.session.members[1].roundsDone, 0);
+  assert.equal(svc.session.lastValidCount, 1);
+});
+
+test('非 host 看到完成状态，也记自己这一侧，重复 state 不重复记', () => {
+  const host = rig();
+  host.svc.create({ mode: [25, 5], rounds: 1 });
+  host.svc.onRemote({ s: 'join', sid: host.svc.session.sid, nick: '阿满' }, PEER);
+  host.box.now = T0 + 25 * 60 * 1000;
+  host.svc.tick();
+  const wire = host.box.sent[host.box.sent.length - 1];
+  assert.equal(wire.doneRound, 1);
+
+  const guest = rig({ self: PEER, nick: '阿满' });
+  guest.box.room = { joined: true, roomId: 'room-1', peers: [{ fp: HOST, nick: '小星' }] };
+  assert.equal(guest.svc.onRemote(wire, HOST).ok, true);
+  assert.equal(guest.box.rounds.length, 1);
+  assert.deepEqual(guest.box.rounds[0].members, [HOST]);
+  guest.svc.onRemote(wire, HOST);
+  assert.equal(guest.box.rounds.length, 1, '同一份 state 不重复记');
+});
+
+test('旧 revision 的 state 不能覆盖新状态', () => {
+  const { svc } = rig({ self: PEER });
+  const base = {
+    s: 'state', sid: 'sid-rev-1', host: HOST, rev: 5,
+    mode: [25, 5], rounds: 2, round: 1, phase: 'focus',
+    remain: 1500000, members: [[HOST, '小星'], [PEER, '阿满']],
+    auto: true, at: T0
+  };
+  assert.equal(svc.onRemote(base, HOST).ok, true);
+  assert.equal(svc.status().view.rev, 5);
+  const old = Object.assign({}, base, { rev: 4, round: 2, phase: 'break' });
+  assert.equal(svc.onRemote(old, HOST).reason, 'stale-rev');
+  assert.equal(svc.status().view.round, 1, '没有被旧状态改回去');
+});
+
+test('成员掉线保留 120 秒席位，超时才移除', () => {
+  const { box, svc } = rig();
+  svc.create({ mode: [25, 5], rounds: 2 });
+  svc.onRemote({ s: 'join', sid: svc.session.sid, nick: '阿满' }, PEER);
+  box.now = T0 + 10 * 1000;
+  box.room = { joined: true, roomId: 'room-1', peers: [] };
+  svc.tick();
+  assert.equal(svc.session.members.length, 2, '席位还在');
+  assert.equal(svc.session.members[1].online, false);
+  box.now = T0 + 10 * 1000 + 121 * 1000;
+  svc.tick();
+  assert.equal(svc.session.members.length, 1, '超时清掉');
+});
+
+test('host 睡眠：会话暂停，恢复后不把睡眠算成专注', () => {
+  const { box, svc } = rig();
+  svc.create({ mode: [25, 5], rounds: 2 });
+  svc.onRemote({ s: 'join', sid: svc.session.sid, nick: '阿满' }, PEER);
+  box.now = T0 + 10 * 60 * 1000;
+  svc.tick();
+  const before = svc.session.remainMs;
+
+  svc.onSuspend();
+  assert.equal(svc.session.phase, S.PAUSED, 'host 睡眠要暂停');
+  const frozen = svc.session.remainMs;
+  assert.ok(frozen <= before);
+
+  box.now = T0 + 8 * 3600 * 1000;
+  svc.onResume();
+  assert.equal(svc.session.phase, S.PAUSED, '醒来后仍等人点继续');
+  assert.equal(svc.session.remainMs, frozen, '睡眠时间不能吃掉剩余时长');
+  assert.equal(svc.session.members[0].activeMs, 10 * 60 * 1000, '睡眠不计入有效专注');
+
+  assert.equal(svc.resume().ok, true);
+  assert.equal(svc.session.phase, S.FOCUS);
+});
+
+test('普通成员睡眠：醒来发 study-sync 对齐', () => {
+  const { box, svc } = rig({ self: PEER });
+  const wire = {
+    s: 'state', sid: 'sid-sleep-1', host: HOST, rev: 1, mode: [25, 5], rounds: 2, round: 1,
+    phase: 'focus', remain: 1500000, members: [[HOST, '小星'], [PEER, '阿满']], auto: true, at: T0
+  };
+  svc.onRemote(wire, HOST);
+  svc.onSuspend();
+  box.sent.length = 0;
+  svc.onResume();
+  assert.ok(box.sent.some((p) => p.s === 'sync'), '醒来要请求 host 状态');
 });

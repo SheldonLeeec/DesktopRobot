@@ -7,11 +7,11 @@
  *   - 双方各记一本「活跃日」账，连续段取交集；
  *   - 单方改系统时间只能让自己多一天，对方没有，交集不变；
  *   - 保护卡补一个缺口；冻结期内不检查断签、也不涨天数；
- *   - 火花值 = 已确认活跃日 × 10（确定性，不能由单方刷）；
+ *   - 火花值 = 已确认活跃日 × 10 + 任务奖励 bonus（确定性，不能由单方刷）；
  *   - 所有日期按 UTC 结算（北京时间每天 08:00 换日）。
  *
- * 简化：深化版里的「逐事件双方确认摘要」没做，v1 用「双方日期集合交集」
- * 作为已确认事实；事件账本仍保留，等 v2 再补 confirmation。
+ * 简化：深化版里的「逐事件双方确认摘要」没做；互动账本现在维护日级
+ * confirmation（收到对方的 spark-day 就确认当天），UI 显示已确认天数。
  * ============================================================ */
 (function (root, factory) {
   const api = factory();
@@ -91,6 +91,7 @@
       grantedAt: '',
       frozenUntil: '',
       protectedDays: [],
+      bonus: 0,
       lastSyncAt: 0,
       remindAt: 0
     };
@@ -105,6 +106,7 @@
     r.grantedAt = validDay(r.grantedAt) ? r.grantedAt : '';
     r.frozenUntil = validDay(r.frozenUntil) ? r.frozenUntil : '';
     r.protectedDays = Array.isArray(r.protectedDays) ? r.protectedDays.slice() : [];
+    r.bonus = Math.max(0, Math.min(100000, Math.round(Number(r.bonus) || 0)));
     r.lastSyncAt = Number(r.lastSyncAt) || 0;
     r.remindAt = Number(r.remindAt) || 0;
     return r;
@@ -159,8 +161,30 @@
     return { level: lv, name: LEVEL_NAMES[lv - 1] || LEVEL_NAMES[0], next: VALUES[lv] || 0 };
   }
 
-  function valueOf(days) {
-    return (Array.isArray(days) ? days.length : 0) * 10;
+  function valueOf(days, bonus) {
+    return (Array.isArray(days) ? days.length : 0) * 10 + Math.max(0, Math.round(Number(bonus) || 0));
+  }
+
+  /* 任务奖励：只加值，不加天数，也不影响连续段。 */
+  function addBonus(rec, n) {
+    const r = normalizeRecord(rec);
+    const add = Math.max(0, Math.min(10000, Math.round(Number(n) || 0)));
+    r.bonus = Math.max(0, Math.min(100000, (r.bonus || 0) + add));
+    return { ok: true, bonus: r.bonus, added: add };
+  }
+
+  function weekStartDay(day) {
+    const d = String(day || '');
+    if (!validDay(d)) return '';
+    const ms = Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
+    const dow = (new Date(ms).getUTCDay() + 6) % 7;   // 周一=0
+    return addDays(d, -dow);
+  }
+
+  function weekDays(day) {
+    const start = weekStartDay(day);
+    if (!start) return [];
+    return Array.from({ length: 7 }, (_, i) => addDays(start, i));
   }
 
   function badgeOf(streak) {
@@ -339,7 +363,7 @@
     const t = validDay(today) ? today : todayUTC(Date.now());
     const days = confirmedDays(r, t);
     const st = streakInfo(days, t);
-    const value = valueOf(days);
+    const value = valueOf(days, r.bonus);
     const lv = levelOf(value);
     return {
       days: days,
@@ -350,6 +374,7 @@
       today: st.today,
       best: bestStreak(days),
       value: value,
+      bonus: r.bonus,
       level: lv.level,
       levelName: lv.name,
       next: lv.next,
@@ -389,7 +414,8 @@
     MAX_DAYS, WIRE_DAYS, VALUES, LEVEL_NAMES, BADGES, KINDS, DAILY_CAP,
     dayOf, todayUTC, validDay, addDays, diffDays, uniqSorted,
     emptyRecord, normalizeRecord, confirmedDays, streakInfo, bestStreak,
-    levelOf, valueOf, badgeOf, frozen, addOwn, addPeer, applyEvent, countOf,
+    levelOf, valueOf, addBonus, badgeOf, frozen, addOwn, addPeer, applyEvent, countOf,
+    weekStartDay, weekDays,
     syncPayload, mergeSync, autoProtect, grantCards, freeze, unfreeze,
     calendar, summary, sanitizeWire
   };

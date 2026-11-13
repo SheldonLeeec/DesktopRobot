@@ -72,19 +72,15 @@ class StudyService {
     };
   }
 
-  /* host 广播前先把「已经不在房间里的人」摘掉。
-     不这么做的话，对方直接关掉进程、来不及发 leave，会永远留在成员表里。 */
-  _prune(room) {
+  /* 掉线先保留 120 秒席位：直接关进程来不及发 leave，
+     但立刻摘掉会让对方重连后从 0 开始。超时才清。 */
+  _presence(room, now) {
     if (!this.session) return false;
     const live = new Set((room.peers || []).map((p) => p.fp));
     const me = this.self().fp;
-    let changed = false;
-    this.session.members = this.session.members.filter((m) => {
-      if (m.fp === this.session.hostFp || m.fp === me) return true;
-      if (live.has(m.fp)) return true;
-      changed = true;
-      return false;
-    });
+    live.add(me);
+    let changed = S.markPresence(this.session, live, now);
+    if (S.expireSeats(this.session, now)) changed = true;
     return changed;
   }
 
@@ -93,6 +89,7 @@ class StudyService {
     const now = this.clock();
     if (!force && now - this.lastBroadcast < BROADCAST_MS) return false;
     this.lastBroadcast = now;
+    this.session.rev = (this.session.rev || 0) + 1;
     try {
       return this.send(S.toWire(this.session, now)) !== false;
     } catch (e) {
@@ -131,6 +128,8 @@ class StudyService {
     this.session = s;
     this.roomId = room.roomId;
     this.clearedAt = 0;
+    this.hostGoneAt = 0;
+    this.lastDoneHandled = 0;
     this.log('study-create sid=' + s.sid + ' mode=' + mode.focus + '/' + mode.break + ' rounds=' + s.rounds);
     this._broadcast(true);
     return { ok: true, view: this.status().view };
@@ -143,6 +142,10 @@ class StudyService {
     if (this.isHost()) return { ok: true, view: this.status().view };
     if (!S.memberOf(this.session, me.fp)) {
       S.addMember(this.session, me.fp, me.nick, this.clock());
+    } else {
+      const m = S.memberOf(this.session, me.fp);
+      m.online = true;
+      m.leftAt = 0;
     }
     const sent = this.send({ s: 'join', sid: this.session.sid, nick: me.nick });
     this.log('study-join sid=' + this.session.sid + ' sent=' + (sent !== false));
@@ -158,6 +161,32 @@ class StudyService {
     this.session = null;
     this.clearedAt = 0;
     this.log('study-leave sid=' + sid);
+    return { ok: true };
+  }
+
+  /* 系统睡眠：host 立刻暂停并广播，避免把睡眠时间算成专注；
+     普通成员只记下时间点，醒来后发 sync 对齐。 */
+  onSuspend() {
+    const now = this.clock();
+    if (!this.session) return { ok: false };
+    this.session.lastTickAt = now;
+    if (this.isHost()) {
+      if (this.session.phase === S.FOCUS || this.session.phase === S.BREAK) {
+        S.pause(this.session, now);
+      }
+      this._broadcast(true);
+    }
+    return { ok: true };
+  }
+
+  onResume() {
+    const now = this.clock();
+    if (!this.session) return { ok: false };
+    this.session.lastTickAt = now;
+    if (this.isHost()) this._broadcast(true);
+    else {
+      try { this.send({ s: 'sync', sid: this.session.sid }); } catch (e) {}
+    }
     return { ok: true };
   }
 
@@ -208,12 +237,31 @@ class StudyService {
       if (this.session && this.session.sid !== wire.sid) return { ok: false, reason: 'other-session' };
       /* 同一个 sid 换个 host 来发 = 想抢权威。直接拒，不交给 applyState 静默忽略。 */
       if (this.session && wire.host !== this.session.hostFp) return { ok: false, reason: 'not-authority' };
+      /* 旧 revision 不能把新状态覆盖回去。 */
+      if (this.session && (wire.rev || 0) < (this.session.rev || 0)) return { ok: false, reason: 'stale-rev' };
       const before = this.session;
+      const prevDone = before ? (before.doneRound || 0) : 0;
       this.session = S.applyState(this.session, wire, now, me, 0);
       if (!this.session) return { ok: false, reason: 'bad-state' };
       if (!before) {
         this.roomId = this.room().roomId;
         this.log('study-adopt sid=' + this.session.sid + ' host=' + wire.host);
+      }
+      /* 非 host：看到新的一轮完成，按 host 的参与位图核对「我」的配对，
+         只记自己这一侧的账。重复 state 不会重复记。 */
+      const done = this.session.doneRound || 0;
+      if (done > prevDone && done > (this.lastDoneHandled || 0)) {
+        this.lastDoneHandled = done;
+        const peers = S.validPeersFor(this.session, me);
+        if (peers.length) {
+          try {
+            this.onRound({
+              sid: this.session.sid, round: done,
+              roundMin: this.session.mode.focus,
+              hostFp: this.session.hostFp, members: peers
+            });
+          } catch (e) {}
+        }
       }
       this.clearedAt = 0;
       return { ok: true };
@@ -230,7 +278,7 @@ class StudyService {
     if (!host || !this.session) return { ok: false, reason: 'not-authority' };
     if (wire.sid !== this.session.sid) return { ok: false, reason: 'stale' };
     if (wire.s === 'join') {
-      this._prune(this.room());
+      this._presence(this.room(), now);
       if (S.addMember(this.session, fromFp, wire.nick, now)) {
         this.log('study-join-in fp=' + fromFp);
         this._broadcast(true);
@@ -273,7 +321,7 @@ class StudyService {
            120 秒后仍没回来，本地收尾，避免永远挂着一个「待确认」。 */
         this.hostGoneAt = this.hostGoneAt || now;
         if (now - this.hostGoneAt > 120 * 1000) {
-          S.finish(this.session, now);
+          S.finish(this.session, now, 'host-leave');
         }
       } else {
         this.hostGoneAt = 0;
@@ -289,6 +337,12 @@ class StudyService {
       return;
     }
 
+    if (this.isHost()) {
+      this._presence(room, now);
+      const live = new Set(room.peers.map((p) => p.fp));
+      live.add(this.self().fp);
+      S.track(this.session, now, live);
+    }
     const r = S.tick(this.session, now);
     if (!r.changed) {
       this._broadcast(false);
@@ -297,19 +351,20 @@ class StudyService {
 
     if (r.completedRound) {
       const me = this.self();
-      const m = S.memberOf(this.session, me.fp);
-      if (m) m.roundsDone = (m.roundsDone || 0) + 1;
-      /* 只有真正走完的一轮才记账；skip 返回 0，不算。 */
-      try {
-        this.onRound({
-          sid: this.session.sid,
-          round: r.completedRound,
-          roundMin: this.session.mode.focus,
-          hostFp: this.session.hostFp,
-          members: this.session.members.map((m) => m.fp)
-        });
-      } catch (e) {}
-      this.log('study-round-done round=' + r.completedRound + ' min=' + this.session.mode.focus);
+      /* 只记「和我有有效配对」的人：加入太晚、离线太久都不算。 */
+      const peers = S.validPeersFor(this.session, me.fp);
+      if (peers.length) {
+        try {
+          this.onRound({
+            sid: this.session.sid,
+            round: r.completedRound,
+            roundMin: this.session.mode.focus,
+            hostFp: this.session.hostFp,
+            members: peers
+          });
+        } catch (e) {}
+      }
+      this.log('study-round-done round=' + r.completedRound + ' valid=' + r.valid.length);
     }
     if (r.ended) this.log('study-done sid=' + this.session.sid);
     this._broadcast(true);

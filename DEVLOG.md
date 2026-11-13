@@ -49,6 +49,19 @@ node tools/devlog.js check              # 对比 git 提交，找有没有改了
 
 <!-- 新条目插在下面这一行之后，最新的在最上面 -->
 
+### 2026-11-14 · WorkBuddy · 联机 M1–M5 全量补齐：参与度、快照、任务、合影
+
+- **改了什么**：
+  自习室补有效参与（80% + 至少 5 分钟 + 配对重叠）、120 秒掉线席位、自定义 5–120/1–30、revision、非 host 也能记火花、睡眠暂停；
+  小游戏补画布快照（120 笔分片）、玩家离场只作废本轮/棋类判负、90 秒掉线保留、观战人数、猜错列表、断线 sync 探针；
+  火花补每日（说句话/一起专注/玩一局）与每周任务（常见面/专注周）、任务奖励与保护卡、日级确认、好友上线补同步；
+  关系补好友上线立即补发 pending 包、关系卡「保存合影」canvas 导出；合影保存 IPC 抽到 `peer-photo-save.js`。
+- **用户看到什么**：自习室显示每人有效分钟与达标线，晚加入不会白拿火花；画猜中途加入能看到之前的画，有人离开局还能继续；火花面板多了今日/本周任务与「已确认 N 天」；关系卡可以把两人合影存成 PNG。
+- **为什么**：把规格里「已写但没做」的判定和体验补齐，避免功能看起来有、结算时却按错的规则走。
+- **影响面**：`npm test` 696 → **726**；新增/扩充 `study-session`、`peer-study`、`game-draw`、`peer-game`、`peer-spark`、`peer-bond`、`peer-photo-save` 与四个面板 UI 验收；`main.js` 6231/6250，`peer-panel.js` 0 行。
+- **详见**：`docs/peer-study-spec.md` §13、`docs/peer-game-spec.md` §12、`docs/peer-spark-bond-plan.md` §10；截图 `docs/study-m1-start.png`、`docs/game-m3-draw.png`、`docs/spark-m4.png`、`docs/bond-m5.png`
+
+
 ### 2026-11-14 · WorkBuddy · 亲密关系 M5：给火花起个名字
 
 - **改了什么**：新增 `bond-calc.js`（类型额度/等级称号/亲密度日上限/随机 bondId/纪念日/同款）、`peer-bond.js` + `bond-host.js`（四步绑定事务/邀请补发/解除墓碑/穿搭同步）、`renderer/peer-bond.js`（侧栏入口/邀请卡/关系卡/合照框/称呼与纪念日编辑）；火花和关系共用同一种已验签互动事实，但各自落盘、互不调用。

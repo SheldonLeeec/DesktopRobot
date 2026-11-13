@@ -43,7 +43,18 @@ ipcMain.handle('peer:command', (_e, a, q) => {
       peers: [], chat: [], unread: 0, roomPersist: false } };
   }
   if (a === 'spark-status') {
-    return { ok: true, today: '2026-11-13', remind: remind, pairs: [pairB(), pairC()], zone: 'UTC' };
+    return { ok: true, today: '2026-11-13', remind: remind, pairs: [pairB(), pairC()], zone: 'UTC',
+      tasks: {
+        daily: [
+          { key: 'msg', label: '说句话', target: 1, progress: 1, reward: 10, done: true, claimed: true },
+          { key: 'study', label: '一起专注', target: 1, progress: 0, reward: 15, done: false, claimed: false },
+          { key: 'game', label: '玩一局', target: 1, progress: 0, reward: 8, done: false, claimed: false }
+        ],
+        weekly: [
+          { key: 'meet', label: '常见面', target: 5, progress: 2, reward: 50, card: 1, done: false, claimed: false },
+          { key: 'study', label: '专注周', target: 10, progress: 3, reward: 60, done: false, claimed: false }
+        ]
+      } };
   }
   if (a === 'spark-detail') {
     const cal = [];
@@ -52,7 +63,7 @@ ipcMain.handle('peer:command', (_e, a, q) => {
       cal.push({ day: d, state: i < 12 ? 'active' : 'empty', dow: 0 });
     }
     return { ok: true, fp: q.fp, today: '2026-11-13', summary: q.fp === B ? pairB() : pairC(),
-      calendar: cal, countsToday: { msg: 1 } };
+      calendar: cal, countsToday: { msg: 1 }, confirmedDays: 9 };
   }
   if (a === 'spark-freeze' || a === 'spark-unfreeze' || a === 'spark-sync') return { ok: true };
   if (a === 'spark-remind') { remind = q.on !== false; return { ok: true, on: remind }; }
@@ -108,10 +119,14 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.getElementById('sparkMask').hidden`), false, '面板要打开');
     assert.equal(await js(`document.querySelectorAll('#sparkList [data-spk-fp]').length`), 2, '两个好友都在');
     assert.equal(await js(`document.querySelectorAll('#sparkDetail .spk-cell').length`), 30, '30 天日历');
+    const tasks = await js(`document.getElementById('sparkTasks').textContent`);
+    assert.ok(tasks.includes('说句话'), '要有每日任务');
+    assert.ok(tasks.includes('2/5'), '要有每周进度');
     const detail = await js(`document.getElementById('sparkDetail').textContent`);
     assert.ok(detail.includes('火花值 300'), '详情要显示火花值');
     assert.ok(detail.includes('保护卡 1'), '详情要显示保护卡');
     assert.ok(detail.includes('今天已续'), '今天已续要写出来');
+    assert.ok(detail.includes('已确认 9 天'), '已确认天数来自日级确认');
 
     /* 4. 切到 C：显示待续，没有保护卡 */
     await js(`document.querySelector('#sparkList [data-spk-fp="${C}"]').click()`);
@@ -143,7 +158,7 @@ app.whenReady().then(async () => {
     const dmBadge = await js(`(()=>{const b=document.querySelector('.spk-dm');return b?b.textContent:'';})()`);
     assert.equal(dmBadge, '🔥12');
 
-    console.log('PASS spark UI: mini / badges / calendar / freeze / remind / dm head');
+    console.log('PASS spark UI: mini / badges / tasks / confirmed / calendar / freeze / remind / dm head');
     w.destroy();
     app.exit(0);
   } catch (e) {

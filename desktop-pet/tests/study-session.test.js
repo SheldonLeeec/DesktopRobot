@@ -145,3 +145,94 @@ test('toWire → sanitizeWire 往返保持关键字段', () => {
   assert.equal(back.remain, 22 * 60 * 1000);
   assert.equal(back.members.length, 2);
 });
+
+/* ---------------- M1 深化：有效参与 ---------------- */
+
+function two(now) {
+  return S.create({
+    sid: 'sid-two-1', hostFp: HOST, selfFp: HOST, now: now || T0,
+    mode: [25, 5], rounds: 1,
+    members: [[PEER, '阿满']]
+  });
+}
+
+test('有效参与：两人都满一轮才算完成，加入太晚只记自己', () => {
+  const s = two(T0);
+  S.track(s, T0 + 25 * 60 * 1000, new Set([PEER]));
+  const r = S.tick(s, T0 + 25 * 60 * 1000);
+  assert.equal(r.completedRound, 1);
+  assert.deepEqual(r.valid, [HOST, PEER]);
+  assert.equal(s.members[0].roundsDone, 1);
+  assert.equal(s.members[1].roundsDone, 1);
+
+  const late = S.create({
+    sid: 'sid-late-1', hostFp: HOST, selfFp: HOST, now: T0,
+    mode: [25, 5], rounds: 1
+  });
+  S.addMember(late, PEER, '阿满', T0 + 20 * 60 * 1000);
+  S.track(late, T0 + 25 * 60 * 1000, new Set([PEER]));
+  const r2 = S.tick(late, T0 + 25 * 60 * 1000);
+  assert.deepEqual(r2.valid, [HOST], '后 5 分钟加入不算完成');
+  assert.equal(late.members[0].roundsDone, 1);
+  assert.equal(late.members[1].roundsDone, 0);
+});
+
+test('配对重叠不足：各自 80% 也不记双人', () => {
+  const s = two(T0);
+  const MIN = 60 * 1000;
+  s.members[0].segs = [[T0, T0 + 20 * MIN]];
+  s.members[0].activeMs = 20 * MIN;
+  s.members[1].segs = [[T0 + 5 * MIN, T0 + 25 * MIN]];
+  s.members[1].activeMs = 20 * MIN;
+  const done = S.completeFocus(s, T0 + 25 * MIN);
+  assert.deepEqual(done.valid, [HOST, PEER], '个人都达到 80%');
+  assert.equal(done.pairMask, 0, '重叠只有 15 分钟，不够 20 分钟');
+  assert.deepEqual(S.validPeersFor(s, HOST), []);
+});
+
+test('5 分钟轮需要完整参与', () => {
+  const s = S.create({
+    sid: 'sid-five-1', hostFp: HOST, selfFp: HOST, now: T0,
+    mode: [5, 1], rounds: 1, members: [[PEER, '阿满']]
+  });
+  S.track(s, T0 + 5 * 60 * 1000 - 5000, new Set([PEER]));
+  assert.deepEqual(S.completeFocus(s, T0 + 5 * 60 * 1000).valid, [], '差 5 秒不算完整');
+  const ok = S.create({
+    sid: 'sid-five-2', hostFp: HOST, selfFp: HOST, now: T0,
+    mode: [5, 1], rounds: 1, members: [[PEER, '阿满']]
+  });
+  S.track(ok, T0 + 5 * 60 * 1000, new Set([PEER]));
+  assert.deepEqual(S.completeFocus(ok, T0 + 5 * 60 * 1000).valid, [HOST, PEER]);
+});
+
+test('掉线保留 120 秒席位，期间不累计有效时长', () => {
+  const s = two(T0);
+  S.track(s, T0 + 10 * 1000, new Set([PEER]));
+  assert.equal(s.members[1].activeMs, 10 * 1000);
+  S.markPresence(s, new Set(), T0 + 10 * 1000);
+  assert.equal(s.members[1].online, false);
+  assert.equal(s.members[1].leftAt, T0 + 10 * 1000);
+  S.track(s, T0 + 60 * 1000, new Set());
+  assert.equal(s.members[1].activeMs, 10 * 1000, '离线期间不再增加');
+  assert.equal(S.expireSeats(s, T0 + 60 * 1000), 0, '还没到 120 秒');
+  assert.equal(S.expireSeats(s, T0 + 10 * 1000 + 121 * 1000), 1, '超时清席位');
+  assert.equal(s.members.length, 1);
+});
+
+test('state 载荷携带参与度、完成位图与 revision', () => {
+  const s = two(T0);
+  S.track(s, T0 + 25 * 60 * 1000, new Set([PEER]));
+  S.tick(s, T0 + 25 * 60 * 1000);
+  const w = S.toWire(s, T0 + 25 * 60 * 1000);
+  assert.equal(w.rev, 1);
+  assert.equal(w.doneRound, 1);
+  assert.equal(w.valid, 3);
+  assert.equal(w.pairs, '1');
+  assert.equal(w.members[0].length, 7);
+  assert.ok(w.members[0][4] >= 25 * 60 * 1000 - 1000);
+  const back = S.sanitizeWire(w);
+  assert.equal(back.doneRound, 1);
+  assert.equal(back.valid, 3);
+  assert.equal(back.pairs, 1);
+  assert.equal(back.members[1].online, true);
+});

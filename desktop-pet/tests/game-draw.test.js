@@ -122,3 +122,40 @@ test('单词清洗：空白、标点、大小写、全角都不影响判定', ()
   assert.equal(W.matches('猫', '猫!'), true);
   assert.equal(W.matches('可乐', '可 乐'), true);
 });
+
+/* ---------------- M3 深化：有人离开只作废本轮 ---------------- */
+
+test('猜的人离开：局继续，轮次下标重新对齐', () => {
+  const s = make(3);
+  s.choices = ['猫', '狗', '兔子'];
+  D.pickWord(s, A, 0, T0);
+  assert.equal(s.order.length, 3);
+  const r = D.removePlayer(s, C, T0 + 5000);
+  assert.equal(r.done, false);
+  assert.equal(s.order.length, 2);
+  assert.ok(s.scores[C] === undefined, '离开的人不计分');
+  assert.equal(s.drawerFp, A);
+  assert.equal(s.phase, 'draw');
+});
+
+test('画的人离开：本轮作废，下一位接着画', () => {
+  const s = make(3);
+  s.choices = ['猫', '狗', '兔子'];
+  D.pickWord(s, A, 0, T0);
+  const r = D.removePlayer(s, A, T0 + 10000);
+  assert.equal(r.aborted, true);
+  assert.equal(r.done, false);
+  assert.equal(s.order.length, 2);
+  assert.equal(s.drawerFp, B, '下一位接手');
+  assert.equal(s.phase, 'pick');
+  assert.ok(s.lastAborted && s.lastAborted.fp === A);
+});
+
+test('只剩一个人时直接结束，不再开新轮', () => {
+  const s = make(2);
+  s.choices = ['猫', '狗', '兔子'];
+  D.pickWord(s, A, 0, T0);
+  const r = D.removePlayer(s, B, T0 + 1000);
+  assert.equal(r.done, true);
+  assert.equal(s.phase, 'done');
+});
