@@ -55,3 +55,7 @@ desktop-pet/tools/*.local.json
 # 系统
 .DS_Store
 Thumbs.db
+
+# 临时解包目录（打包校验用），不进仓库
+.tmp-z/
+desktop-pet/.tmp-z/
