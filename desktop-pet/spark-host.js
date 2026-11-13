@@ -32,16 +32,8 @@ function createSparkHost(opts) {
       notify: o.notify || (() => {}),
       log: o.log || (() => {})
     });
-    try {
-      const f = o.getFriends();
-      if (f) {
-        f.onMsg = (fp, m) => {
-          if (m && /^spark-/.test(String(m.type || ''))) {
-            try { get().onMessage(fp, m); } catch (e) {}
-          }
-        };
-      }
-    } catch (e) {}
+    /* onMsg 由 main.js 统一分发（spark-* 和 bond-* 都走好友通道）。
+       这里不再覆盖，否则后建的服务会把前一个的处理器顶掉。 */
     return svc;
   }
 

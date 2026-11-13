@@ -33,6 +33,7 @@ const { RoomChat } = require('./peer-room-chat');
 const { PeerGroups } = require('./peer-groups');
 const { AvatarStore } = require('./peer-avatar');
 const { createSparkHost } = require('./spark-host');
+const { createBondHost } = require('./bond-host');
 const { LOBBY, chooseBoot } = require('./peer-lobby');
 const { state: peerVersionState, menuTitle: peerMenuTitle } = require('./peer-version');
 const autoStart = require('./autostart');
@@ -1079,12 +1080,22 @@ function makeDm(f) {
   f.onDm = (fp, m) => {
     try { dm.receive(fp, m); } catch (e) {}
     /* 收到一条已验签的私聊正文：记一次互动（回执/撤回不算） */
-    try { if (m && m.type === 'dm') getSpark().onInboundDm(fp, m); } catch (e) {}
+    try {
+      if (m && m.type === 'dm') {
+        getSpark().onInboundDm(fp, m);
+        bondHost.note('msg', [fp], 'dm:' + String((m.data && m.data.mid) || m.id || ''));
+      }
+    } catch (e) {}
   };
-  /* 火花的 spark-day / spark-sync 也走好友通道，但不是私聊，不能进 Dm */
+  /* 火花的 spark-day / spark-sync 也走好友通道，但不是私聊，不能进 Dm。
+     关系包同理：bond-* 只在这里分发，绝不广播到房间。 */
   f.onMsg = (fp, m) => {
-    if (m && /^spark-/.test(String(m.type || ''))) {
+    const mt = String((m && m.type) || '');
+    if (/^spark-/.test(mt)) {
       try { getSpark().onMessage(fp, m); } catch (e) {}
+    }
+    if (/^bond-/.test(mt)) {
+      try { getBond().onMessage(fp, m); } catch (e) {}
     }
   };
   f.onPulse = (fp) => { try { dm.kick(fp); } catch (e) {} };
@@ -2652,6 +2663,8 @@ function getStudy() {
             roundMin: info.roundMin
           });
         } catch (e) {}
+        /* 关系订阅同一个事实：一场自习的同一轮只加一次亲密度。 */
+        try { bondHost.note('study', info.members, 'study:' + info.sid + ':' + info.round); } catch (e) {}
       },
       log: (line) => peerTrace('[study] ' + line)
     });
@@ -2671,7 +2684,25 @@ const sparkHost = createSparkHost({
   log: (line) => peerTrace('[spark] ' + line)
 });
 function getSpark() { return sparkHost.get(); }
-function noteSparkDm(fp, id) { sparkHost.noteDm(fp, id); }
+
+/* 亲密关系：和火花共用「已验签的互动事实」，但各自落盘、互不调用。 */
+const bondHost = createBondHost({
+  app: app,
+  safeStorage: safeStorage,
+  getIdentity: () => peerIdentity,
+  getFriends: getFriends,
+  getConfig: loadConfig,
+  saveConfig: saveConfig,
+  notify: (text) => send({ type: 'say', text: String(text).slice(0, 80), ms: 6500 }),
+  getWear: () => currentWear,
+  log: (line) => peerTrace('[bond] ' + line)
+});
+function getBond() { return bondHost.get(); }
+
+function noteSparkDm(fp, id) {
+  sparkHost.noteDm(fp, id);
+  bondHost.note('msg', [fp], 'dm:' + id);
+}
 
 /* 小游戏服务：懒建，和自习室共用同一套房间状态。
    笔迹走单独的 sendDraw，因为 peer-net 里它是独立限流桶。 */
@@ -2701,6 +2732,7 @@ function getGame() {
             game: info.kind
           });
         } catch (e) {}
+        try { bondHost.note('game', info.players, 'game:' + info.gid + ':end'); } catch (e) {}
       },
       log: (line) => peerTrace('[game] ' + line)
     });
@@ -2721,6 +2753,35 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     return { ok: false, reason: 'not-allowed' };
   }
 
+  /* 亲密关系：bond-in 只收桌宠窗口（peer-net 验过签的好友消息）。
+     面板只能发起/同意/解除/改称呼，不能伪造「远端发来一条 accept」。 */
+  if (a.startsWith('bond-')) {
+    const bd = getBond();
+    if (!bd) return { ok: false, reason: '仍在初始化，请稍后重试' };
+    const q = arg || {};
+    if (a === 'bond-in') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      return bd.onMessage(String(q.fp || ''), q.message || {});
+    }
+    if (!fromPanel && !fromMain && !fromSettings) return { ok: false, reason: 'bad-sender' };
+    if (a === 'bond-status') return bd.status();
+    if (a === 'bond-detail') return bd.detail(q.bondId);
+    if (a === 'bond-offer') {
+      const r = bd.offer(q.fp, q.type, { nickname: q.nickname, anniversary: q.anniversary });
+      return r;
+    }
+    if (a === 'bond-accept') return bd.accept(q.bondId);
+    if (a === 'bond-decline') return bd.decline(q.bondId, q.reason);
+    if (a === 'bond-end') return bd.end(q.bondId, q.reason);
+    if (a === 'bond-nick') return bd.setNickname(q.bondId, q.nickname);
+    if (a === 'bond-anniversary') return bd.setAnniversary(q.bondId, q.day);
+    if (a === 'bond-wear-share') return bd.setShareWear(q.bondId, q.on === true);
+    if (a === 'bond-wear-push') return bd.pushWear(q.bondId);
+    if (a === 'bond-remind') return bd.setRemind(q.on === true);
+    if (a === 'bond-sync') return bd.sync(q.bondId);
+    return { ok: false, reason: 'unknown-action' };
+  }
+
   /* 火花：spark-note 只收桌宠窗口（peer-net 验过签的互动）；
      面板只能查详情、冻结、手动同步。 */
   if (a.startsWith('spark-')) {
@@ -2730,6 +2791,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     if (a === 'spark-note') {
       if (!fromMain) return { ok: false, reason: 'bad-sender' };
       const day = new Date().toISOString().slice(0, 10);
+      try { bondHost.note('interact', [String(q.fp || '')], 'act:' + day + ':' + String(q.fp || '')); } catch (e) {}
       return sp.record({
         kind: String(q.kind || 'interact'),
         peerFp: String(q.fp || ''),
@@ -2822,7 +2884,12 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       if (a === 'friends-decide') return f.decideFriend(q.fp,q.accept===true);
       if (a === 'friends-join') return f.requestJoin(q.fp);
       if (a === 'friends-answer') return f.decideJoin(q.id,q.accept===true);
-      if (a === 'friends-remove') return f.remove(q.fp);
+      if (a === 'friends-remove') {
+        const r = f.remove(q.fp);
+        /* 删除好友是关系结束，不是静默消失：留 ended + 墓碑。 */
+        try { const bd = getBond(); if (bd) bd.onFriendRemoved(q.fp); } catch (e) {}
+        return r;
+      }
       if (a === 'friends-alias') return f.setAlias(q.fp, q.alias);
       if (a === 'friends-pin') return f.setPin(q.fp, q.on !== false);
       if (a === 'friends-reco') return f.recommend(q.fp, q.to);
