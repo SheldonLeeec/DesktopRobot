@@ -1508,6 +1508,20 @@
     const chatOpen = !$('tab-chat').hidden && $('tab-dm').hidden && !browsing;
     $('chatMore').hidden = !chatOpen;
     renderChatHead();
+    /* 已经进群的人从「已邀请」里摘掉：否则他退出去以后又变成「待加入」，
+       看起来像从没进来过。 */
+    {
+      const g = groupRows.find((x) => x.roomId === String((st && st.roomId) || ''));
+      const peersNow = (st && st.peers) || [];
+      if (g && (g.invited || []).length && peersNow.length) {
+        const inRoom = new Set(peersNow.map((p) => String(p.fp)));
+        const hit = g.invited.filter((x) => inRoom.has(String(x.fp))).map((x) => String(x.fp));
+        if (hit.length) {
+          g.invited = g.invited.filter((x) => !inRoom.has(String(x.fp)));
+          cmd('groups-invite-clear', { roomId: g.roomId, fps: hit }).catch(() => {});
+        }
+      }
+    }
     /* 抽屉开着时也要跟着房间状态刷新：好友刚被拉进来、或者有人退出，
        不重画的话会一直停在打开那一刻的成员表。 */
     if (!$('groupInfo').hidden) renderGroupInfo();
