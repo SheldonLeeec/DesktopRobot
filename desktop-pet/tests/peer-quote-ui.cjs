@@ -154,6 +154,15 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('#sideFriends [data-dm-fp="${PEER}"]').click()`);
     await wait(800);
     assert.equal(await js(`document.getElementById('tab-dm').hidden`), false, '应进入私聊');
+    /* 私聊的 ＋ 必须是输入行那颗，别和标题栏的 ⋯ 撞 id */
+    assert.equal(await js(`document.querySelector('#dmComposer .inputrow').lastElementChild.id`), 'dmPlus',
+      '私聊最右是 ＋');
+    await js(`document.getElementById('dmPlus').click()`);
+    await wait(150);
+    assert.equal(await js(`document.getElementById('dmMorePop').hidden`), false, '私聊 ＋ 也要打开收纳面板');
+    assert.equal(await js(`document.querySelectorAll('#dmMorePop [data-more]').length`), 3, '同样三项');
+    await js(`document.getElementById('dmPlus').click()`);
+    await wait(100);
     await js(`document.querySelector('#dmLog .msg[data-dmid="d1"]')
       .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 220, clientY: 320 }))`);
     await wait(120);

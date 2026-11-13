@@ -4092,21 +4092,21 @@
     closeMore();
     closeMsgMenu();
     $('dmMorePop').hidden = false;
-    $('dmMore').setAttribute('aria-expanded', 'true');
-    $('dmMore').classList.add('on');
+    $('dmPlus').setAttribute('aria-expanded', 'true');
+    $('dmPlus').classList.add('on');
     syncMoreOpen();
   }
   function closeDmMore() {
     $('dmMorePop').hidden = true;
-    $('dmMore').setAttribute('aria-expanded', 'false');
-    $('dmMore').classList.remove('on');
+    $('dmPlus').setAttribute('aria-expanded', 'false');
+    $('dmPlus').classList.remove('on');
     syncMoreOpen();
   }
   $('btnMore').addEventListener('click', (e) => {
     e.stopPropagation();
     if ($('morePop').hidden) openMore(); else closeMore();
   });
-  $('dmMore').addEventListener('click', (e) => {
+  $('dmPlus').addEventListener('click', (e) => {
     e.stopPropagation();
     if ($('dmMorePop').hidden) openDmMore(); else closeDmMore();
   });
@@ -4142,7 +4142,7 @@
     if (!$('morePop').hidden &&
       !e.target.closest('#morePop') && !e.target.closest('#btnMore')) closeMore();
     if (!$('dmMorePop').hidden &&
-      !e.target.closest('#dmMorePop') && !e.target.closest('#dmMore')) closeDmMore();
+      !e.target.closest('#dmMorePop') && !e.target.closest('#dmPlus')) closeDmMore();
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
