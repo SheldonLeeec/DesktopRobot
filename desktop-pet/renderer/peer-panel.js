@@ -224,6 +224,8 @@
     /* 备注优先：好友列表里叫什么，私聊标题就叫什么；真昵称留在资料卡副标题 */
     const nick = f.display || f.alias || (dmInfo && dmInfo.nick) || f.nick || '好友';
     $('dmName').textContent = nick;
+    /* 火花徽章用：面板不暴露 dmFp 变量，给标题挂一个只读属性即可。 */
+    $('dmName').dataset.fp = dmFp;
     const ava = $('dmAva');
     if (ava) {
       ava.innerHTML = avatarInner({ fp: dmFp, nick: nick, av: f.av }, firstGrapheme(nick || '友'));

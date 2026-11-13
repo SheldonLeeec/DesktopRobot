@@ -661,7 +661,10 @@ class GameService {
     this.session.reason = String(reason || '').slice(0, 24);
     this.clearAt = now + KEEP_DONE_MS;
     try {
-      this.onEnd({ gid: this.session.gid, kind: this.session.kind, reason: this.session.reason });
+      this.onEnd({
+        gid: this.session.gid, kind: this.session.kind, reason: this.session.reason,
+        players: this.session.players.map((p) => p.fp)
+      });
     } catch (e) {}
   }
 

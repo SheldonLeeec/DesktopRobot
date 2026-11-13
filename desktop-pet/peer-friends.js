@@ -334,6 +334,9 @@ class Friends {
         this.note=r.nick+'：'+why;
       }
     }
+    /* 通用钩子：火花这类「不改变好友关系、但需要收消息」的子系统走这里。
+       放在所有类型处理之后，未知类型也能到；调用方自己按 type 过滤。 */
+    if(typeof this.onMsg==='function'){try{this.onMsg(fp,m);}catch(e){}}
     return true;
   }
   pulse(fp) {

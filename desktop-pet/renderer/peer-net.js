@@ -223,6 +223,13 @@
     receiptNote(text);
   }
 
+  /* 互动记账：只报「和谁」，不报动作内容。主进程按天去重，
+     一天最多算一次 interact。 */
+  function noteInteract(fp) {
+    if (!fp) return;
+    try { api.peerCommand('spark-note', { kind: 'interact', fp: String(fp) }).catch(() => {}); } catch (e) {}
+  }
+
   function interactive(type, payload, to, localEvent, opts) {
     const peers = Array.from(S.peerIds.keys())
       .filter(fp => (!to || fp === to) && S.verified.has(S.peerIds.get(fp)));
@@ -1209,10 +1216,11 @@
 
       case 'action':
         S.events.push({ k: 'action', fp: fp, id: String(env.payload.id || 'hello').slice(0, 24) });
+        noteInteract(fp);
         break;
 
       case 'effect':
-        if (env.payload.k === 'pat') { S.events.push({ k: 'pat', fp: fp }); receipt(env, fp, { ok: true }); }
+        if (env.payload.k === 'pat') { S.events.push({ k: 'pat', fp: fp }); noteInteract(fp); receipt(env, fp, { ok: true }); }
         /* 「他那边有提醒」：只有信号，没有文字 */
         else if (env.payload.k === 'notice') S.events.push({ k: 'notice', fp: fp });
         /* 叮：对方点铃铛，我这边响一声。声音在主窗放 —— 访客层可能因为
@@ -1220,6 +1228,7 @@
         else if (env.payload.k === 'ding') {
           if (!S.allowDing) { receipt(env, fp, { ok: false, why: 'off' }); break; }
           try { if (Q.peerExtra) Q.peerExtra.playDing(); } catch (e) {}
+          noteInteract(fp);
           try { api.sayLocal('🔔 ' + String(snap.nick || '朋友').slice(0, 24) + ' 叮了你一下', 5200); } catch (e) {}
           S.events.push({ k: 'ding', fp: fp });
           receipt(env, fp, { ok: true, kind: 'ding' });
@@ -1245,6 +1254,7 @@
 
       case 'duo':
         S.events.push({ k: 'duo', fp: fp, id: String(env.payload.id || 'duo_wave').slice(0, 24) });
+        noteInteract(fp);
         receipt(env, fp, { ok: true });
         break;
 
@@ -1806,7 +1816,9 @@
     if (action === 'act') {
       const id = String(cmd.id || '').slice(0, 24);
       if (!id || !Q.motion.actions[id]) return { ok: false, reason: 'bad-action' };
-      return { ok: send('action', { id: id }, { to: cmd.to || '', eventId: eid() }) };
+      const ok = send('action', { id: id }, { to: cmd.to || '', eventId: eid() });
+      if (ok) noteInteract(cmd.to);
+      return { ok: ok };
     }
 
     /* 我这边有提醒响了。只发一个信号，不带标题 ——
@@ -1816,7 +1828,9 @@
     }
 
     if (action === 'pat') {
-      return { ok: interactive('effect', { k: 'pat' }, cmd.to, { k: 'pat' }) };
+      const ok = interactive('effect', { k: 'pat' }, cmd.to, { k: 'pat' });
+      if (ok) noteInteract(cmd.to);
+      return { ok: ok };
     }
 
     /* 提醒对方更新：只带一个版本号，不带聊天内容，也不打断对方。
@@ -1832,7 +1846,9 @@
       // 主窗没有 scene-registry（那是访客层的），所以只校验命名规则，
       // 具体场景是否存在由访客层自己兜底。
       if (!/^duo_[a-z]{2,16}$/.test(id)) return { ok: false, reason: 'bad-duo' };
-      return { ok: interactive('duo', { id: id }, cmd.to, { k: 'duo', id: id }) };
+      const ok = interactive('duo', { id: id }, cmd.to, { k: 'duo', id: id });
+      if (ok) noteInteract(cmd.to);
+      return { ok: ok };
     }
 
     if (action === 'prank') {

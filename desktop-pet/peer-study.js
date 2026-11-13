@@ -305,7 +305,8 @@ class StudyService {
           sid: this.session.sid,
           round: r.completedRound,
           roundMin: this.session.mode.focus,
-          hostFp: this.session.hostFp
+          hostFp: this.session.hostFp,
+          members: this.session.members.map((m) => m.fp)
         });
       } catch (e) {}
       this.log('study-round-done round=' + r.completedRound + ' min=' + this.session.mode.focus);

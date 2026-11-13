@@ -32,6 +32,7 @@ const { Dm } = require('./peer-dm');
 const { RoomChat } = require('./peer-room-chat');
 const { PeerGroups } = require('./peer-groups');
 const { AvatarStore } = require('./peer-avatar');
+const { createSparkHost } = require('./spark-host');
 const { LOBBY, chooseBoot } = require('./peer-lobby');
 const { state: peerVersionState, menuTitle: peerMenuTitle } = require('./peer-version');
 const autoStart = require('./autostart');
@@ -1075,7 +1076,17 @@ function makeDm(f) {
   });
   if (peerIdentity) dm.setOwner(peerIdentity.fp);
   try { send({ type: 'badge', dm: Math.max(0, Number(dm.status().unread) || 0) }); } catch (e) {}
-  f.onDm = (fp, m) => { try { dm.receive(fp, m); } catch (e) {} };
+  f.onDm = (fp, m) => {
+    try { dm.receive(fp, m); } catch (e) {}
+    /* 收到一条已验签的私聊正文：记一次互动（回执/撤回不算） */
+    try { if (m && m.type === 'dm') getSpark().onInboundDm(fp, m); } catch (e) {}
+  };
+  /* 火花的 spark-day / spark-sync 也走好友通道，但不是私聊，不能进 Dm */
+  f.onMsg = (fp, m) => {
+    if (m && /^spark-/.test(String(m.type || ''))) {
+      try { getSpark().onMessage(fp, m); } catch (e) {}
+    }
+  };
   f.onPulse = (fp) => { try { dm.kick(fp); } catch (e) {} };
   return dm;
 }
@@ -2631,12 +2642,36 @@ function getStudy() {
       /* M4 火花系统的接点：现在只落诊断，等 peer-spark 就绪后改成
          ledger.record({ kind: 'study', roundMin, roundId, pairKey })。
          这里刻意不写 sparks.json —— 自习室不该自己发明记账格式。 */
-      onRound: (info) => peerTrace('[study] round ' + info.round + ' ' + info.roundMin + 'min'),
+      onRound: (info) => {
+        peerTrace('[study] round ' + info.round + ' ' + info.roundMin + 'min');
+        /* 同一轮里的每个参与者各记一次；sourceId 用 session+round，
+           重发/重连不会重复记。 */
+        try {
+          const sp = getSpark();
+          if (sp) sp.recordAll('study', info.members, 'study:' + info.sid + ':' + info.round, {
+            roundMin: info.roundMin
+          });
+        } catch (e) {}
+      },
       log: (line) => peerTrace('[study] ' + line)
     });
   }
   return study;
 }
+
+/* 火花的启动胶水放在 spark-host.js：main 只留两个别名，
+   不把文件路径 / safeStorage / 好友回调这一坨堆回来。 */
+const sparkHost = createSparkHost({
+  app: app,
+  safeStorage: safeStorage,
+  getIdentity: () => peerIdentity,
+  getFriends: getFriends,
+  getConfig: loadConfig,
+  notify: (text) => send({ type: 'say', text: String(text).slice(0, 80), ms: 6500 }),
+  log: (line) => peerTrace('[spark] ' + line)
+});
+function getSpark() { return sparkHost.get(); }
+function noteSparkDm(fp, id) { sparkHost.noteDm(fp, id); }
 
 /* 小游戏服务：懒建，和自习室共用同一套房间状态。
    笔迹走单独的 sendDraw，因为 peer-net 里它是独立限流桶。 */
@@ -2658,7 +2693,15 @@ function getGame() {
       sendDraw: (payload, to) => peerSend({ action: 'game-draw-out', payload: payload, to: to || '' }),
       /* 火花接点：一局结束（不论输赢）产生一次 game 事件。
          现在只写诊断，等 M4 账本就绪再记账。 */
-      onEnd: (info) => peerTrace('[game] end ' + info.kind + ' ' + info.reason),
+      onEnd: (info) => {
+        peerTrace('[game] end ' + info.kind + ' ' + info.reason);
+        try {
+          const sp = getSpark();
+          if (sp) sp.recordAll('game', info.players, 'game:' + info.gid + ':end', {
+            game: info.kind
+          });
+        } catch (e) {}
+      },
       log: (line) => peerTrace('[game] ' + line)
     });
   }
@@ -2676,6 +2719,36 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
   }
   if (fromOverlay && !fromMain && !OVERLAY_ALLOWED.has(a)) {
     return { ok: false, reason: 'not-allowed' };
+  }
+
+  /* 火花：spark-note 只收桌宠窗口（peer-net 验过签的互动）；
+     面板只能查详情、冻结、手动同步。 */
+  if (a.startsWith('spark-')) {
+    const sp = getSpark();
+    if (!sp) return { ok: false, reason: '仍在初始化，请稍后重试' };
+    const q = arg || {};
+    if (a === 'spark-note') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      const day = new Date().toISOString().slice(0, 10);
+      return sp.record({
+        kind: String(q.kind || 'interact'),
+        peerFp: String(q.fp || ''),
+        sourceId: 'act:' + day + ':' + String(q.fp || '')
+      });
+    }
+    if (!fromPanel && !fromMain && !fromSettings) return { ok: false, reason: 'bad-sender' };
+    if (a === 'spark-status') return sp.status();
+    if (a === 'spark-detail') return sp.detail(q.fp);
+    if (a === 'spark-sync') return sp.sync(q.fp, true);
+    if (a === 'spark-freeze') return sp.freeze(q.fp, q.days);
+    if (a === 'spark-unfreeze') return sp.unfreeze(q.fp);
+    if (a === 'spark-remind') {
+      const cfg = loadConfig();
+      cfg.peerSparkRemind = q.on !== false;
+      saveConfig(cfg);
+      return { ok: true, on: cfg.peerSparkRemind };
+    }
+    return { ok: false, reason: 'unknown-action' };
   }
 
   /* 小游戏：game-in / game-draw-in 只收桌宠窗口（peer-net 验过签）。
@@ -2918,11 +2991,16 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
             const r = mailService.mailDm.send(q.fp, q.text, { emoji: q.emoji === true });
             if (r && r.ok) {
               if (r.via === 'mail') { try { mailService.inbox.flush().catch(() => {}); } catch (e) {} }
+              noteSparkDm(q.fp, r.id);
               return r;
             }
           } catch (e) {}
         }
-        return d.sendText(q.fp, q.text, { emoji: q.emoji === true, card: card, quote: quote });
+        {
+          const r = d.sendText(q.fp, q.text, { emoji: q.emoji === true, card: card, quote: quote });
+          if (r && r.ok) noteSparkDm(q.fp, r.id);
+          return r;
+        }
       }
       if (a === 'dm-image') {
         if (String(q.data || '').length > 520 * 1024) return { ok: false, reason: 'too-big' };

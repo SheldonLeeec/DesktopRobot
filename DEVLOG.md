@@ -49,6 +49,14 @@ node tools/devlog.js check              # 对比 git 提交，找有没有改了
 
 <!-- 新条目插在下面这一行之后，最新的在最上面 -->
 
+### 2026-11-14 · WorkBuddy · 火花系统 M4：双方各记一本账
+
+- **改了什么**：新增 `spark-calc.js`（UTC 日界/交集/连续段/保护卡/冻结/等级）、`interaction-ledger.js`（稳定 eventId + 加密账本）、`peer-spark.js` + `spark-host.js`（记账/同步/提醒）、`renderer/peer-spark.js`（侧栏入口/好友行与私聊头徽章/30 天日历）；私聊、自习一轮、游戏一局、房间互动四个源接进记账。
+- **用户看到什么**：好友行和私聊头出现 🔥 连续天数；点侧栏「火花」看每位好友的连续段、火花值/等级、保护卡和 30 天日历；可冻结 7 天、手动同步、关掉 21:00 提醒。
+- **为什么**：路线图 M4；把「每天一起做点什么」变成双方都能验证的连续记录，而不是单方自增的数字。
+- **影响面**：`npm test` 639 → **668**；新增 3 个逻辑测试 + 1 个真窗口 UI 测试；`main.js` +78（预算 +80），`peer-panel.js` +2（给私聊标题挂 data-fp），`peer-friends.js` +2（通用 onMsg）；真机双实例同步未验。
+- **详见**：`docs/peer-spark-bond-plan.md` §8（含「日期交集替代逐事件确认」等差距清单）
+
 ### 2026-11-14 · WorkBuddy · 房间小游戏 M2/M3：猜拳 / 五子棋 / 你画我猜
 
 - **改了什么**：新增 `game-session.js`、`game-rps.js`、`game-gomoku.js`、`game-draw.js`、`game-words.js`（200 词）、`draw-codec.js`、`peer-game.js`、`renderer/peer-game.js`；协议加 `game`（≤1024 B）与 `draw`（≤2048 B，独立限流桶）。
