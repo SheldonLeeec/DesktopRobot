@@ -78,6 +78,10 @@ let welcomeWin = null;   // 首次运行向导
 let peerHub = null;      // 联机访客层
 let peerIdentity = null; // 联机身份（私钥只在主进程）
 let peerPanelWin = null; // 好友与联机（独立面板）
+/* 摄像头只在用户明确点了「拍摄」之后放行一小段：默认一律拒绝。
+   不这么做的话，聊天面板里任何一段第三方脚本都能悄悄开摄像头。 */
+let cameraAllowUntil = 0;
+const CAMERA_GRACE_MS = 60000;
 let peerConnectResult = null; // 渲染层真正的 connect 结果（主进程 joinRoom 只负责发指令）
 let prank = null;        // 恶作剧执行器
 let updater = null;      // 自动更新
@@ -2799,10 +2803,13 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
         /* 名片没有离线意义（对方点开时人可能已经改名/换头像），
            直接走 P2P，不排进信箱队列。 */
         const card = q.card && typeof q.card === 'object' ? q.card : null;
+        /* 引用是纯 P2P 的补充字段：信箱的 dm 信封有固定字段表（改表要升版本），
+           带引用的消息直接走 P2P，不带引用的仍然享受离线信箱。 */
+        const quote = q.quote && typeof q.quote === 'object' ? q.quote : null;
         /* 信箱开着且已连上：交给 MailDm 走「先 P2P、未确认再排队」。
            它内部仍然先调 d.sendText，所以在线路径的行为完全不变；
            没信箱/没地址时返回 p2p 结果，不会假装离线送达。 */
-        if (!card && mailService && mailService.mailDm && mailService.state === 'ready') {
+        if (!card && !quote && mailService && mailService.mailDm && mailService.state === 'ready') {
           try {
             const r = mailService.mailDm.send(q.fp, q.text, { emoji: q.emoji === true });
             if (r && r.ok) {
@@ -2811,7 +2818,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
             }
           } catch (e) {}
         }
-        return d.sendText(q.fp, q.text, { emoji: q.emoji === true, card: card });
+        return d.sendText(q.fp, q.text, { emoji: q.emoji === true, card: card, quote: quote });
       }
       if (a === 'dm-image') {
         if (String(q.data || '').length > 520 * 1024) return { ok: false, reason: 'too-big' };
@@ -3117,6 +3124,21 @@ ipcMain.on('peer:connect-result', (e, r) => {
     room: String(q.room || '').slice(0, 24),
     at: Number(q.at) || Date.now()
   };
+});
+
+/* 面板点了「拍摄」才允许摄像头。只认面板这个 webContents，
+   其它窗口（桌宠浮层、设置页）即使在这 60 秒里也拿不到。 */
+function cameraWanted(wc) {
+  return Date.now() < cameraAllowUntil &&
+    !!peerPanelWin && !peerPanelWin.isDestroyed() && wc === peerPanelWin.webContents;
+}
+
+ipcMain.handle('peer:camera-allow', (e) => {
+  if (!peerPanelWin || peerPanelWin.isDestroyed() || e.sender !== peerPanelWin.webContents) {
+    return { ok: false, reason: 'bad-sender' };
+  }
+  cameraAllowUntil = Date.now() + CAMERA_GRACE_MS;
+  return { ok: true, ms: CAMERA_GRACE_MS };
 });
 
 /* 自己在面板里发出的消息，也要在本机桌宠头顶冒一次泡。
@@ -4709,16 +4731,30 @@ if (!gotLock) {
     app.setAppUserModelId('com.quizcopilot.pet');
 
     // file:// 页面默认拿不到通知权限，这里放行
-    // 语音消息要录音：media 只放行麦克风，摄像头一律拒绝
+    // 语音消息要录音：麦克风放行；摄像头只在点了「拍摄」后的 60 秒内放行
     try {
       session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
         if (permission === 'notifications') { callback(true); return; }
         if (permission === 'media') {
           const types = (details && details.mediaTypes) || [];
-          callback(!types.length || (types.indexOf('audio') >= 0 && types.indexOf('video') < 0));
+          const wantsVideo = types.indexOf('video') >= 0;
+          const wantsAudio = types.indexOf('audio') >= 0;
+          if (wantsVideo) { callback(cameraWanted(wc) && !wantsAudio); return; }
+          callback(!types.length || wantsAudio);
           return;
         }
         callback(false);
+      });
+      /* 某些 Electron 版本只问 check 不问 request：两条路都要给出一致的答案。 */
+      session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) => {
+        if (permission === 'notifications') return true;
+        if (permission === 'media') {
+          const kind = String((details && details.mediaType) || '');
+          /* 摄像头单独卡；音频交给 request handler 放行。
+             这里返回 true 只是「允许发起请求」，最终仍由上面那道处理。 */
+          return kind === 'video' ? cameraWanted(wc) : true;
+        }
+        return true;
       });
     } catch (e) {}
 

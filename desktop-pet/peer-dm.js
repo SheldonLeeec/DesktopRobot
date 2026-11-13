@@ -87,6 +87,9 @@ function toStored(m) {
     self: m.self === true,
     text: String(m.text || ''),
     emoji: m.emoji === true,
+    /* 名片和引用都要落盘：不然重启后名片卡和「回复的是哪条」全丢了 */
+    card: m.card ? P.sanitizeCard(m.card) : null,
+    quote: m.quote ? P.sanitizeQuote(m.quote) : null,
     voice: m.voice ? { id: m.voice.id, dur: m.voice.dur, pk: m.voice.pk || '' } : null,
     img: m.img ? { id: m.img.id, w: m.img.w || 0, h: m.img.h || 0 } : null,
     recalled: m.recalled === true,
@@ -107,6 +110,7 @@ function fromStored(m) {
     emoji: m.emoji === true,
     /* 名片消息：正文是兜底文案，真正的展示靠这张卡 */
     card: P.sanitizeCard(m.card),
+    quote: P.sanitizeQuote(m.quote),
     voice: cleanVoice(m.voice),
     img: cleanImg(m.img),
     recalled: m.recalled === true,
@@ -500,10 +504,11 @@ class Dm {
     if (!who || bad) return { ok: false, reason: bad || 'bad-fp' };
     const body = cleanText(text);
     const card = P.sanitizeCard(opt && opt.card);
+    const quote = P.sanitizeQuote(opt && opt.quote);
     if (!body && !card) return { ok: false, reason: 'empty' };
     const msg = {
       id: rid(), at: Date.now(), self: true, text: body,
-      emoji: !!(opt && opt.emoji), card: card, voice: null, img: null,
+      emoji: !!(opt && opt.emoji), card: card, quote: quote, voice: null, img: null,
       recalled: false, st: 'queued'
     };
     this.push(who, msg);
@@ -579,6 +584,7 @@ class Dm {
     if (msg.text) {
       const body = { mid: msg.id, text: msg.text, at: msg.at, emoji: msg.emoji === true };
       if (msg.card) body.card = msg.card;
+      if (msg.quote) body.quote = msg.quote;
       this.friends.send(fp, 'dm', body);
     } else if (msg.voice) {
       if (!this.sendVoiceChunks(fp, msg)) return false;
@@ -692,12 +698,13 @@ class Dm {
     if (!ID_RE.test(mid)) return false;
     const text = cleanText(q.text);
     const card = P.sanitizeCard(q.card);
+    const quote = P.sanitizeQuote(q.quote);
     if (!text && !card) return false;
     if (this.has(fp, mid)) { this.ack(fp, mid, true); return true; }
     const msg = {
       id: mid,
       at: Math.max(0, Math.min(Date.now() + 60000, Number(q.at) || Date.now())),
-      self: false, text: text, emoji: q.emoji === true, card: card,
+      self: false, text: text, emoji: q.emoji === true, card: card, quote: quote,
       voice: null, img: null, recalled: false,
       unread: this.reading !== fp
     };
@@ -904,12 +911,14 @@ class Dm {
     msg.text = '';
     msg.voice = null;
     msg.img = null;
+    msg.card = null;
+    msg.quote = null;
     msg.emoji = false;
     msg.rd = undefined;
     this.pending.delete(msg.id);
     if (this.prefOf(who)) this.markDisk(who);
     else this.markDiskRow(who, msg.id, (x) => {
-      x.recalled = true; x.text = ''; x.voice = null; x.img = null; x.emoji = false; delete x.rd;
+      x.recalled = true; x.text = ''; x.voice = null; x.img = null; x.card = null; x.quote = null; x.emoji = false; delete x.rd;
     });
     this.save();
     this.emitStatus();
@@ -927,12 +936,14 @@ class Dm {
     hit.text = '';
     hit.voice = null;
     hit.img = null;
+    hit.card = null;
+    hit.quote = null;
     hit.emoji = false;
     hit.unread = false;
     hit.rd = undefined;
     if (this.prefOf(fp)) this.markDisk(fp);
     else this.markDiskRow(fp, ref, (x) => {
-      x.recalled = true; x.text = ''; x.voice = null; x.img = null; x.emoji = false;
+      x.recalled = true; x.text = ''; x.voice = null; x.img = null; x.card = null; x.quote = null; x.emoji = false;
     });
     this.save();
     this.emitStatus();

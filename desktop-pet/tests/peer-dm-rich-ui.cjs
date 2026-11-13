@@ -52,7 +52,7 @@ app.whenReady().then(async () => {
     await wait(700);
 
     /* 新按钮与三种状态 */
-    assert.equal(await w.webContents.executeJavaScript(`!!document.getElementById('dmPhoto') && !!document.getElementById('dmEmoji') && !!document.getElementById('dmMore') && !!document.getElementById('dmFile')`), true);
+    assert.equal(await w.webContents.executeJavaScript(`!!document.getElementById('dmMore') && !!document.getElementById('dmEmoji') && !!document.getElementById('dmSend') && !!document.getElementById('dmFile')`), true);
     const texts = await w.webContents.executeJavaScript(`[...document.querySelectorAll('#dmLog .delivery')].map(e=>e.textContent)`);
     assert.ok(texts.includes('未读'), '应有红色未读');
     assert.ok(texts.includes('已读'), '应有灰色已读');

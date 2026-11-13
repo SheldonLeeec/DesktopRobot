@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Friends } = require('../peer-friends');
-const { PeerTable, sanitizeAvatar, sanitizeTags, sanitizeCard, AVATAR_PRESETS, MAX_BYTES, TYPES, VERSION, validateEnvelope } = require('../peer-proto');
+const { PeerTable, sanitizeAvatar, sanitizeTags, sanitizeCard, sanitizeQuote, AVATAR_PRESETS, MAX_BYTES, TYPES, VERSION, validateEnvelope } = require('../peer-proto');
 const { fingerprintOf } = require('../peer-identity');
 
 function identity() {
@@ -263,6 +263,19 @@ test('名片：只认合法指纹，公钥对不上就不要', () => {
   /* 公钥长度不对只丢公钥，名片还能看 —— 只是加不了好友 */
   assert.equal(sanitizeCard({ fp, pub: 'x' }).pub, '');
   assert.equal(sanitizeCard({ fp, nick: '' }).nick, '朋友');
+});
+
+test('引用：只留摘要和 id，空引用直接丢', () => {
+  const q = sanitizeQuote({ id: 'm-123', nick: '阿满', text: '今晚一起看电影？', kind: 'text' });
+  assert.deepEqual(q, { id: 'm-123', nick: '阿满', text: '今晚一起看电影？', kind: 'text' });
+
+  assert.equal(sanitizeQuote(null), null);
+  assert.equal(sanitizeQuote({ id: 'm1', nick: '阿满', text: '' }), null, '没有摘要的引用没有意义');
+  assert.equal(sanitizeQuote({ id: 'm1', nick: '阿满', text: 'x', kind: 'hack' }).kind, 'text',
+    '未知类型退回 text');
+  /* 摘要上限 80 字：引用不该比原消息还长 */
+  assert.equal(Array.from(sanitizeQuote({ id: 'm1', text: '字'.repeat(200) }).text).length, 80);
+  assert.equal(sanitizeQuote({ text: '只有摘要' }).id, '', '没有 id 也能显示，只是跳不回原消息');
 });
 
 test('凭名片加好友：公钥必须与指纹一致', t => {

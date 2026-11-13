@@ -50,6 +50,12 @@ ipcMain.handle('peer:command', (_e, a, q) => {
   };
   if (a === 'joinRoom') return { ok: true, roomId: ROOM2 };
   if (a === 'friends-invite-group') return { ok: true };
+  /* 撤回要真的从列表里消失，测试才验得到「已过期删不掉」这件事 */
+  if (a === 'groups-invite-cancel') {
+    const g = groups.find((x) => x.roomId === q.roomId);
+    if (g) g.invited = (g.invited || []).filter((x) => x.fp !== q.fp);
+    return { ok: true };
+  }
   if (a === 'friends-group-invite-dismiss') return { ok: true };
   if (a === 'groups-touch') return { ok: true };
   if (a === 'groups-join') return { ok: true, roomId: q.roomId };
@@ -162,12 +168,6 @@ app.whenReady().then(async () => {
     await wait(420);
     assert.ok(calls.some((c) => c.a === 'friends-invite-group' && c.q.fp === FRIEND),
       '点「待加入」应重新发邀请');
-    await jsx(`document.querySelector('#groupInfo [data-pending-fp="${FRIEND}"]')
-      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`);
-    await wait(320);
-    assert.ok(calls.some((c) => c.a === 'groups-invite-cancel' && c.q.fp === FRIEND),
-      '右键应撤回邀请');
-
     /* 6.2 ＋ 直接邀请好友，不再只给邀请码 */
     await jsx(`document.querySelector('#groupInfo [data-invite]').click()`);
     await wait(250);
@@ -188,6 +188,19 @@ app.whenReady().then(async () => {
     assert.ok(calls.some((c) => c.a === 'groups-invite-mark' && c.q.roomId === ROOM),
       '应记下「已邀请」');
     assert.equal(await jsx(`document.getElementById('inviteFriendsMask').hidden`), true);
+    await jsx(`document.querySelector('#groupInfo [data-pending-fp="${FRIEND}"]')
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`);
+    await wait(200);
+    assert.ok(await jsx(`!!document.querySelector('#msgMenu [data-act="invite-cancel"]')`),
+      '右键「待加入」应弹出撤回菜单');
+    await jsx(`document.querySelector('#msgMenu [data-act="invite-cancel"]').click()`);
+    await wait(320);
+    assert.ok(calls.some((c) => c.a === 'groups-invite-cancel' && c.q.fp === FRIEND),
+      '菜单里点「撤回邀请」应真的撤回');
+    await wait(300);
+    assert.equal(await jsx(`!!document.querySelector('#groupInfo [data-pending-fp="${FRIEND}"]')`), false,
+      '撤回后这一行要立刻从抽屉里消失，不能继续挂「已过期」');
+
     await jsx(`document.getElementById('giMute').click()`);
     await wait(250);
     assert.ok(calls.some((c) => c.a === 'groups-mute' && c.q.roomId === ROOM), '免打扰应可切换');
@@ -278,8 +291,10 @@ app.whenReady().then(async () => {
       '消息里的头像也应能点开资料卡');
     await jsx(`document.getElementById('cardMask').hidden = true`);
 
-    /* 发名片：点工具栏 → 选好友 → 发出去 */
-    await jsx(`document.getElementById('btnCard').click()`);
+    /* 发名片：＋ → 个人名片 → 选好友 → 发出去 */
+    await jsx(`document.getElementById('btnMore').click()`);
+    await wait(180);
+    await jsx(`document.querySelector('#morePop [data-more="card"]').click()`);
     await wait(300);
     assert.equal(await jsx(`document.getElementById('cardPickMask').hidden`), false,
       '名片按钮应打开好友选择器');

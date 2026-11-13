@@ -69,6 +69,8 @@ contextBridge.exposeInMainWorld('petAPI', {
   peerMail: (action, arg) => ipcRenderer.invoke('peer:mail', action, arg),
   /* 自己发出去的话在本机桌宠头顶冒一次泡（对面由对方那边负责） */
   sayLocal: (text, ms) => ipcRenderer.invoke('peer:say-local', { text: text, ms: ms }),
+  /* 点「拍摄」时申请 60 秒摄像头许可；不调用就永远拿不到摄像头 */
+  peerCameraAllow: () => ipcRenderer.invoke('peer:camera-allow'),
   /* 撤回时把还挂着的那句泡收掉 */
   clearSay: () => ipcRenderer.send('peer:clear-say'),
   /* 当前前台软件：进房时补一次，不然要等用户切换软件才有活动 */

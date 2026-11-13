@@ -32,7 +32,8 @@ ipcMain.handle('peer:command', (_e, a, q) => {
       ],
       chat: [
         { id: 'm1', at: Date.now() - 60000, fp: PEER, nick: '阿满', text: '晚上一起看电影？', sys: false },
-        { id: 'm2', at: Date.now() - 30000, fp: 'self', nick: '阿寻', text: '好呀，我把作业写完就来', self: true, sys: false },
+        { id: 'm2', at: Date.now() - 30000, fp: 'self', nick: '阿寻', text: '好呀，我把作业写完就来', self: true, sys: false,
+          quote: { id: 'm1', nick: '阿满', text: '晚上一起看电影？', kind: 'text' } },
         /* 名片消息：截图里要能看到那张卡 */
         { id: 'm3', at: Date.now() - 12000, fp: PEER, nick: '阿满', text: '[名片] 小星', self: false,
           card: { fp: FRIEND, nick: '小星', bio: '跑完再写代码', tags: ['跑步', '代码'],
@@ -91,6 +92,27 @@ app.whenReady().then(async () => {
 
   await shot('groups-real-joined');
 
+  /* 右键菜单 + 引用条 */
+  await js(`document.querySelector('#log .msg[data-mid="m1"]')
+    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 620, clientY: 430 }))`);
+  await wait(220);
+  await shot('groups-real-msgmenu');
+  await js(`document.querySelector('#msgMenu [data-act="quote"]').click()`);
+  await wait(220);
+  await shot('groups-real-quote');
+  await js(`document.getElementById('quoteClose').click()`);
+  await wait(150);
+
+  /* 有字时输入框右端露出发送键 */
+  await js(`(()=>{const t=document.getElementById('text');
+    t.value='明天八点在大厅集合，我带上相机';
+    t.dispatchEvent(new Event('input',{bubbles:true}));t.focus();})()`);
+  await wait(220);
+  await shot('groups-real-typing');
+  await js(`(()=>{const t=document.getElementById('text');t.value='';
+    t.dispatchEvent(new Event('input',{bubbles:true}));t.blur();})()`);
+  await wait(150);
+
   await js(`document.querySelector('[data-group="${ROOM2}"]').click()`);
   await wait(400);
   await shot('groups-real-browse');
@@ -119,8 +141,11 @@ app.whenReady().then(async () => {
   await shot('groups-real-card');
 
   await js(`document.getElementById('cardMask').hidden = true`);
-  /* ＋ 先弹「新建 / 加入」选择 */
-  await js(`document.getElementById('btnCard').click()`);
+  /* ＋ 里的「个人名片」 */
+  await js(`document.getElementById('btnMore').click()`);
+  await wait(200);
+  await shot('groups-real-more');
+  await js(`document.querySelector('#morePop [data-more="card"]').click()`);
   await wait(400);
   await shot('groups-real-cardpick');
   await js(`document.getElementById('cardPickMask').hidden = true`);

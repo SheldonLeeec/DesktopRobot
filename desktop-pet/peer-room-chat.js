@@ -12,6 +12,7 @@
  * ============================================================ */
 const fs = require('fs');
 const path = require('path');
+const P = require('./peer-proto');
 
 const MAX_MSGS = 200;
 const MAX_ROOMS = 20;
@@ -61,6 +62,9 @@ function cleanRow(m) {
     self: m.self === true,
     img: cleanImg(m.img),
     voice: cleanVoice(m.voice),
+    /* 名片和引用也要活过重启：不然「回复的是哪条」一重启就没了 */
+    card: P.sanitizeCard(m.card),
+    quote: P.sanitizeQuote(m.quote),
     recalled: m.recalled === true
   };
   if (!row.text && !row.img && !row.voice && !row.recalled) return null;
@@ -157,6 +161,8 @@ class RoomChat {
     hit.text = '';
     hit.img = null;
     hit.voice = null;
+    hit.card = null;
+    hit.quote = null;
     hit.emoji = false;
     this.save(true);
     return { ok: true };

@@ -63,6 +63,27 @@ test('打开后落盘、重启读回；文件里看不到明文', () => {
   }
 });
 
+test('引用和名片也能落盘再读回', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-rc-'));
+  try {
+    const rc = mk(dir);
+    rc.setPref(ROOM, true);
+    const m = msg(1, '八点行');
+    m.quote = { id: 'm0000000', nick: '阿蓝', text: '今晚看片吗', kind: 'text' };
+    m.card = { fp: 'B'.repeat(22), nick: '小星', bio: '跑步', tags: ['观星'], av: null, pub: '' };
+    assert.equal(rc.put(ROOM, m).ok, true);
+    rc.flush();
+
+    const again = mk(dir);
+    const h = again.history(ROOM)[0];
+    assert.equal(h.quote.text, '今晚看片吗', '引用不能因为重启丢掉');
+    assert.equal(h.quote.id, 'm0000000');
+    assert.equal(h.card.nick, '小星', '名片也要一起活下来');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('关闭后只停写：新消息不进盘，旧记录还在', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-rc-'));
   try {

@@ -165,6 +165,29 @@ test('记录能落盘再读回来（含未读）', () => {
   }
 });
 
+test('引用：发送带摘要，收到保留，落盘后还在', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-dm-quote-'));
+  const file = path.join(dir, 'dm.json');
+  try {
+    const quote = { id: 'Q'.repeat(22), nick: '阿蓝', text: '今晚看片吗', kind: 'text' };
+    const a = makeDm({ file });
+    const r = a.dm.sendText(FP, '八点行', { quote });
+    assert.equal(r.ok, true);
+    const sent = a.friends.sent.find((x) => x.type === 'dm');
+    assert.deepEqual(sent.data.quote, quote, '发送参数里要带引用');
+
+    const b = makeDm();
+    assert.equal(b.dm.receive(FP2, { type: 'dm', data: sent.data }), true);
+    assert.deepEqual(b.dm.history(FP2)[0].quote, quote, '收到的一方也要保留引用');
+
+    a.dm.save();
+    const again = new Dm({ file, friends: makeFriends(), voice: makeVoice(), autoFlush: false });
+    assert.deepEqual(again.history(FP)[0].quote, quote, '重启后引用不能丢');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('协议登记了 voice，且超长分片会被拒', () => {
   const base = { v: P.VERSION, roomEpoch: 'e', sessionId: 's', seq: 1 };
   const ok = P.validateEnvelope(Object.assign({}, base, {

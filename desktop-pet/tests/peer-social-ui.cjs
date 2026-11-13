@@ -137,7 +137,9 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelector('#log .msg[data-mid="m1"]')`), null, '删除后本机看不到');
     assert.ok(calls.some((c) => c.a === 'chat-hide' && c.q.id === 'm1'), '删除只在本机处理');
 
-    assert.ok(await js(`!!document.getElementById('btnPhoto')`), '输入区要有照片按钮');
+    assert.ok(await js(`!!document.getElementById('btnMore')`), '输入区要有 ＋（相册 / 拍摄 / 名片）');
+    assert.equal(await js(`document.querySelectorAll('#morePop [data-more]').length`), 3,
+      '＋ 里应收纳相册、拍摄、名片三项');
 
     /* 粘贴一张图：走完整的 canvas 压缩 → image 命令 */
     await js(`(async()=>{

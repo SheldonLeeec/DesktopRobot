@@ -125,6 +125,26 @@
     };
   }
 
+  /* 引用：微信式「回复某条消息」。
+     只带展示需要的四样东西 —— 原消息 id、说话人昵称、一段摘要、类型。
+     正文不带原消息全文：一条 1200 字的消息被引用一次就翻倍，
+     而且引用块本来就只显示一行。原消息在本地找不到时，
+     这段摘要仍然能把上下文说清楚。 */
+  const QUOTE_KINDS = ['text', 'img', 'voice', 'card'];
+  function sanitizeQuote(q) {
+    if (!isPlainObject(q)) return null;
+    const kind = QUOTE_KINDS.indexOf(String(q.kind || '')) >= 0 ? String(q.kind) : 'text';
+    const nick = sanitizeText(q.nick, 24) || '有人';
+    const text = sanitizeChatText(q.text, 80);
+    if (!text) return null;
+    return {
+      id: String(q.id || '').slice(0, 64),
+      nick: nick,
+      text: text,
+      kind: kind
+    };
+  }
+
   function sanitizeAvatar(v) {
     if (!v || typeof v !== 'object') return null;
     const k = v.k === 'photo' ? 'photo' : (v.k === 'preset' ? 'preset' : '');
@@ -623,7 +643,7 @@
     packPeaks, unpackPeaks, PK_ALPHABET,
     parseRelayUrls, parseTurnServers, MAX_RELAYS, MAX_TURNS,
     isPlainObject, clamp, clampNum, str, graphemes, sanitizeText, sanitizeChatText,
-    AVATAR_PRESETS, sanitizeAvatar, sanitizeTags, sanitizeCard,
+    AVATAR_PRESETS, sanitizeAvatar, sanitizeTags, sanitizeCard, sanitizeQuote,
     validateEnvelope, SeqWindow, EventDeduper, RateLimiter, PeerTable,
     sanitizeWear, normalizeAnchor, denormalizePoint, parseVersion, compareVersion
   };

@@ -401,6 +401,8 @@
       sys: !!entry.sys,
       /* 名片消息：正文只是兜底，真正的展示靠这张卡 */
       card: entry.card || null,
+      /* 引用：只留摘要，原消息全文不随每条消息复制一遍 */
+      quote: P.sanitizeQuote(entry.quote),
       img: entry.img ? {
         id: String(entry.img.id || '').slice(0, 64),
         w: Number(entry.img.w) || 0,
@@ -1117,6 +1119,7 @@
            老版本没有 mid，就退回信封的 eventId（它本来就是这条消息的 id）。 */
         const mid = String(env.payload.mid || env.eventId || '').slice(0, 64);
         const inCard = P.sanitizeCard(env.payload.card);
+        const inQuote = P.sanitizeQuote(env.payload.quote);
         S.events.push({
           k: 'chat',
           fp: fp,
@@ -1125,6 +1128,7 @@
           text: P.sanitizeChatText(env.payload.text, 1200),
           emoji: !!env.payload.emoji,
           card: inCard,
+          quote: inQuote,
           ms: P.clampNum(env.payload.ms, 1200, 8000, 4200)
         });
         pushChat({
@@ -1133,7 +1137,8 @@
           nick: String(env.payload.nick || snap.nick || '有人'),
           text: P.sanitizeChatText(env.payload.text, 1200),
           emoji: !!env.payload.emoji,
-          card: inCard
+          card: inCard,
+          quote: inQuote
         }, true);
         break;
       }
@@ -1152,6 +1157,7 @@
             m.text = '';
             m.img = null;
             m.voice = null;
+            m.quote = null;
             hit = true;
             break;
           }
@@ -1712,6 +1718,7 @@
       row.text = '';
       row.img = null;
       row.voice = null;
+      row.quote = null;
       persistRoom('recall', { id: id });
       /* 自己头顶的气泡如果还挂着，一起收掉 */
       try { api.clearSay(); } catch (e) {}
@@ -1730,6 +1737,8 @@
     if (action === 'say') {
       const text = P.sanitizeChatText(cmd.text, 1200);
       const card = P.sanitizeCard(cmd.card);
+      /* 引用只跟着「真正的一条文字消息」走；表情快捷发送不挂引用 */
+      const quote = cmd.emoji ? null : P.sanitizeQuote(cmd.quote);
       if (!text && !card) return { ok: false, reason: 'empty' };
       /* 消息 id 由发送方生成：撤回时发送方和接收方都要靠它对上号。 */
       const mid = eid();
@@ -1737,11 +1746,12 @@
       /* 名片消息：正文兜底成「[名片] 昵称」，
          老版本收到只显示这行字，不会变成一条空消息。 */
       if (card) payload.card = card;
+      if (quote) payload.quote = quote;
       const ok = send('chat', payload, { to: cmd.to || '', eventId: mid });
       if (ok) {
         pushChat({
           id: mid, fp: 'self', nick: S.nick || '我', text: text,
-          emoji: !!cmd.emoji, self: true, card: card
+          emoji: !!cmd.emoji, self: true, card: card, quote: quote
         });
         /* 发的是表情：自己这边也播同一个动作。
            以前只有对面会反应，发的人只看到一句气泡，像对着墙说话。 */
