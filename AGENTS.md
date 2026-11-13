@@ -1,7 +1,24 @@
 # AGENTS.md — 交接给下一个 AI 的维护说明
 
 > 新开任务时先读这一页，能省掉半小时翻代码。
-> 最后更新：2026-11-09（0.25.1 发布后）
+> 最后更新：2026-11-11（建立 DEVLOG 登记制度）
+
+---
+
+## 动手之前先看这一条
+
+**任何改动——代码、文案、配置、修 bug、只动文档——做完必须在仓库根目录
+`DEVLOG.md` 的「待发布」区最上面加一条。** 格式见该文件顶部：
+一次改动一条，写清「改了什么 / 为什么 / 影响面」；有详细设计或排查文档的，
+在「详见」里给仓库相对路径，没写就写「无」。
+
+发版时**不要手写版本标题**，跑 `node tools/devlog.js release`，它会自己把
+「待发布」落成「桌宠 x.y.z · 日期 · 已发布」并插好分割线。
+`CHANGELOG.md` 那一节从 DEVLOG 的条目改写，不要凭空回忆。
+
+为什么要这么严：改动记录以前散在三处、没有署名、版本归属靠手写，
+已经出过两次事故——0.27.2 整节没写进 CHANGELOG、0.14.0 写了两节导致
+下载页历史丢了一整条。
 
 ---
 
@@ -40,7 +57,10 @@ pet-release-site/       ← 下载页 + 所有安装包 + 索引（会被整个�
 - **必须大于线上 `pet-release-site/releases.json` 里的版本**，
   同版本重打包客户端会当成「已是最新」，永远收不到更新
 
-### 1.2 改 CHANGELOG（这一步别省）
+### 1.2 写 CHANGELOG（材料来自 DEVLOG）
+
+顺序固定：先在 `DEVLOG.md` 登记 → 发版时 `node tools/devlog.js digest` 吐出条目 →
+再改写成本节。**不要跳过 DEVLOG 直接凭记忆写**，那就是 0.27.2 缺节的原因。
 
 在 `CHANGELOG.md` 顶部加一节，格式**必须**是：
 
@@ -72,15 +92,20 @@ cd desktop-pet
 npm test                                  # 期望 251 通过
 ./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 期望 11 项 PASS
 
-# ② 增量包（几百 KB，带 Ed25519 签名）
-node tools/release-pet.js "一句话更新说明（用；分隔，网页会拆成条目）"
+# ② 落版（DEVLOG 落成分割线）并取一句话说明
+node tools/devlog.js pending    # 发版前先看一眼：这一版装了哪些改动
+node tools/devlog.js release    # 版本号取自 package.json，对不上会拒绝执行
+node tools/devlog.js digest     # 输出「；」分隔的一句话，粘到下面 ③
+
+# ③ 增量包（几百 KB，带 Ed25519 签名）
+node tools/release-pet.js "<粘贴 digest 的输出>"
 # → desktop-pet/dist/desktop-pet-<ver>.zip / .json / .sig
 
-# ③ 整包（约 156 MB，给新用户）
+# ④ 整包（约 156 MB，给新用户）
 node tools/pack-dist.js
 # → 仓库根 dist/quizcopilot-pet-<ver>-win-x64.zip   ← 注意输出在根目录，不在 desktop-pet/dist
 
-# ④ 产物搬进站点 + 写索引（一次性做完，别手抄版本号）
+# ⑤ 产物搬进站点 + 写索引（一次性做完，别手抄版本号）
 cd ..
 node -e "
 const fs=require('fs'),path=require('path');
@@ -97,10 +122,10 @@ fs.writeFileSync(path.join(S,'releases'),JSON.stringify(rel,null,2)+'\n');
 console.log('index ->', rel[0].tag_name);
 "
 
-# ⑤ 重建历史索引（同时把 index.html 里写死的兜底版本号改成最新）
+# ⑥ 重建历史索引（同时把 index.html 里写死的兜底版本号改成最新）
 cd desktop-pet && node tools/sync-site-history.js && cd ..
 
-# ⑥ 站点瘦身：整包只保留最近两个版本
+# ⑦ 站点瘦身：整包只保留最近两个版本
 ls -t pet-release-site/quizcopilot-pet-*-win-x64.zip | tail -n +3 | xargs -r rm -f
 du -sh pet-release-site     # 正常在 300～320 MB
 ```
@@ -167,11 +192,15 @@ done
 
 | 内容 | 写在哪 | 要求 |
 | --- | --- | --- |
-| 每个版本改了什么 | `CHANGELOG.md` | 格式见 1.2；会直接变成网页历史 |
-| 开发过程、排查思路、踩坑 | `docs/peer-dev-log.md` | 按日期追加，写"现象 → 根因 → 试过什么 → 结论" |
+| **每次改动（唯一必写）** | `DEVLOG.md` 的「待发布」区 | 一次一条，四行：改了什么 / 为什么 / 影响面 / 详见。**改完立刻写，别等发版** |
+| 面向用户的版本说明 | `CHANGELOG.md` | 从 DEVLOG 条目改写，不凭记忆；格式见 1.2，会变成网页历史 |
+| 开发过程、排查思路、踩坑 | `docs/peer-dev-log.md` | 按日期追加，写"现象 → 根因 → 试过什么 → 结论"；被 DEVLOG 的「详见」指向 |
 | 某个子系统的原理 | `docs/*.md` | 例：`window-frames.md` 讲九宫格边框 |
 | 长期有效的约定 | 本文件 或 `README.md` | 能落到规则的就写规则 |
-| 当天做过什么 | `.workbuddy/memory/YYYY-MM-DD.md` | 追加，不覆盖；只写有长期价值的 |
+| 当天做过什么（个人速记） | `.workbuddy/memory/YYYY-MM-DD.md` | 追加，不覆盖；**不能替代 DEVLOG** |
+
+这六个去处里**只有 `DEVLOG.md` 是必写**，其余是它的下游或补充。
+拿不准写哪时，先写 DEVLOG，再决定要不要展开成 `docs/` 里的长文。
 
 **不要记**：临时脚本路径、一次性的调试输出、被推翻的方案细节、token/密钥。
 
@@ -249,6 +278,7 @@ QC_SKIN=garden QC_PAL=grape ./node_modules/electron/dist/electron.exe tools/shot
 
 | 想干什么 | 命令 / 文件 |
 | --- | --- |
+| 这次改了什么 / 每个版本包含什么 | `DEVLOG.md`；`cd desktop-pet && node tools/devlog.js pending` |
 | 本地跑桌宠 | `cd desktop-pet && npm start`（或双击 `desktop-pet/launch.vbs`） |
 | 临时档案跑，不碰真实配置 | 先设环境变量 `PET_TMP_PROFILE=test` 再 `npm start` |
 | 看某个配色/皮肤 | 窗口地址加 `?qcp=grape&qcs=garden` |
@@ -263,6 +293,8 @@ QC_SKIN=garden QC_PAL=grape ./node_modules/electron/dist/electron.exe tools/shot
 ## 6. 交付前的自检清单
 
 - [ ] `package.json` 版本 > 线上 `releases.json`
+- [ ] `DEVLOG.md` 的「待发布」里有这一版的全部改动，且已跑过 `devlog.js release`
+- [ ] `devlog.js check` 没有残留的「✗ 没找到」
 - [ ] `CHANGELOG.md` 顶部有对应版本小节，写的是现象 + 根因 + 改法
 - [ ] `npm test` 全过；改过 UI 的话 `settings-ui` / `audit-ui` 也过
 - [ ] 增量包签名 OK、zip 哈希 OK、逐文件哈希 OK

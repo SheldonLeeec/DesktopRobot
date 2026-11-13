@@ -56,6 +56,10 @@
   let readingSent = false;
   let chatToastTimer = 0;
   let lastStatus = null;
+  /* 房间卡与入房申请的渲染签名：轮询 900ms 一次，没变就别重写 DOM */
+  let roomCardKey = '';
+  let roomReqKey = '';
+  let roomRequests = [];
 
   /* ---------------- 私聊 / 语音 ---------------- */
   let friendRows = [];        // 好友列表（含在线状态），侧栏和私聊页头都用它
@@ -67,6 +71,10 @@
   let dmKey = '';
   let dmStatus = { unread: 0, byFp: {} };
   let dmSending = false;
+  let dmPersist = true;       // 当前私聊是否保存到本机（私聊默认开）
+  let roomPersist = false;    // 当前房间是否保存到本机（房间默认关）
+  let convCtx = null;         // 三个点菜单当前对应 dm / room
+  let sendingDmPhoto = false;
   let sideKey = '';           // 侧栏好友列表的渲染签名：没变就别重写 DOM
   /* 语音：播放缓存 + 当前播放器 + 正在录音的会话 */
   const voiceCache = new Map();
@@ -160,7 +168,7 @@
        所以先算一个签名：人数、在线、未读、预览都没变就原样不动。 */
     const sig = dmFp + '|' + rows.map((f) => {
       const st = dmStatus.byFp[f.fp] || {};
-      return [f.fp, f.nick, f.state, f.online ? 1 : 0,
+      return [f.fp, f.nick, f.state, f.online ? 1 : 0, f.lastSeenText || '',
         st.unread || 0, st.lastText || '', st.lastSelf ? 1 : 0].join('~');
     }).join('|');
     if (sig === sideKey) return;
@@ -172,13 +180,16 @@
     el.innerHTML = rows.map((f) => {
       const st = dmStatus.byFp[f.fp] || {};
       const unread = Math.max(0, Number(st.unread) || 0);
+      /* 离线的人把「最后在线」带上：刚刚 / 12 分钟前 / 3 小时前 / 2 天前 */
+      const seen = !f.online && f.lastSeenText ? ' · ' + f.lastSeenText + '在线' : '';
+      const queued = Math.max(0, Number(st.queued) || 0);
       let sub;
       if (f.state === 'outgoing') sub = '等待对方同意';
-      else if (!f.online) sub = st.lastText ? '离线 · 上线后补发' : '离线';
+      else if (!f.online) sub = '离线' + seen + (queued ? ' · ' + queued + ' 条待送达' : '');
       else sub = st.lastText ? ((st.lastSelf ? '我：' : '') + st.lastText) : '在线 · 可以私聊';
       return '<div class="fmini' + (dmFp === f.fp ? ' on' : '') + '" data-dm-fp="' + esc(f.fp) + '"' +
         ' data-online="' + (f.online ? '1' : '0') + '" tabindex="0"' +
-        ' title="' + esc((f.nick || '好友') + (f.online ? '：在线' : '：离线')) + '">' +
+        ' title="' + esc((f.nick || '好友') + (f.online ? '：在线' : (f.lastSeenText ? '：' + f.lastSeenText + '在线' : '：离线'))) + '">' +
         '<span class="dot ' + (f.online ? 'on' : '') + '"></span>' +
         '<span class="fbody"><b>' + esc(f.nick || '好友') + '</b><small>' + esc(sub) + '</small></span>' +
         (unread ? '<span class="fmini-badge">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
@@ -205,9 +216,19 @@
     const nick = (dmInfo && dmInfo.nick) || f.nick || '好友';
     $('dmName').textContent = nick;
     const online = dmInfo ? !!dmInfo.online : !!f.online;
-    const pending = Math.max(0, Number((dmStatus.byFp[dmFp] || {}).queued) || 0);
-    $('dmSub').textContent = (online ? '在线' : '离线 · 上线后自动补发') +
-      (pending ? ' · ' + pending + ' 条待送达' : '');
+    const st = dmStatus.byFp[dmFp] || {};
+    const pending = Math.max(0, Number(st.queued) || 0);
+    /* 对方根本不回已读，还写「在线」会让人一直等那两个小字。
+       在标题下面直接说明，比让用户猜强。 */
+    const oldTag = st.peerOld === true ? ' · 对方旧版（无已读/照片）' : '';
+    /* 离线时把「最后在线」带上，不用再去好友列表里猜他多久没来了 */
+    const seen = online ? '' : String(f.lastSeenText || '');
+    /* 离线时要说清「消息去哪了」：
+       开着信箱是存到本机队列、由中继送达；没开只是等对方上线补发。 */
+    const offlineHow = dmStatus.mail ? ' · 消息会存到信箱，上线后送达' : ' · 上线后自动补发';
+    $('dmSub').textContent = (online ? '在线'
+      : '离线' + (seen ? ' · ' + seen + '在线' : '') + offlineHow) +
+      (pending ? ' · ' + pending + ' 条待送达' : '') + oldTag;
     const inRoom = !!(lastStatus && (lastStatus.peers || []).some((p) => p.fp === dmFp));
     $('dmJoin').hidden = inRoom || !online;
   }
@@ -222,18 +243,22 @@
     }
     dmFp = fp;
     dmInfo = { nick: f.nick, online: !!f.online };
+    dmPersist = true;
     dmMsgs = [];
     dmKey = '';
     dmIndex.clear();
+    closeDmEmoji();
     /* 私聊不算页签：它挂在「聊天」页下面，切到别的页签就回房间聊天 */
     for (const b of document.querySelectorAll('.tabs button')) {
       b.classList.toggle('on', b.dataset.tab === 'chat');
     }
-    for (const id of ['chat', 'friends', 'play', 'set']) {
+    for (const id of ['chat', 'friends', 'mail', 'play', 'set']) {
       const el = $('tab-' + id);
       if (el) el.hidden = true;
     }
     $('tab-dm').hidden = false;
+    $('dmMore').hidden = false;
+    $('chatMore').hidden = true;
     $('dmText').value = '';
     autoGrowEl($('dmText'));
     renderSideFriends();
@@ -241,6 +266,8 @@
     refreshDm();
     cmd('dm-read', { fp: fp, on: true });
     syncDmReading();
+    /* 私聊有自己的背景：切进来立刻换成这个人的 */
+    applyLook(cfg);
     setTimeout(() => { try { $('dmText').focus(); } catch (e) {} }, 80);
   }
 
@@ -252,8 +279,13 @@
     dmKey = '';
     dmIndex.clear();
     $('tab-dm').hidden = true;
+    $('dmMore').hidden = true;
+    $('convMenu').hidden = true;
+    closeDmEmoji();
+    closeBgPop();
     syncDmReading();
     renderSideFriends();
+    applyLook(cfg);
     showTab('chat');
   }
 
@@ -263,6 +295,7 @@
     const r = await cmd('dm-history', { fp: fp });
     if (!r || !r.ok || dmFp !== fp) return;
     dmInfo = { nick: r.nick, online: !!r.online };
+    dmPersist = r.persist !== false;
     dmMsgs = Array.isArray(r.msgs) ? r.msgs : [];
     renderDm();
     updateDmHead();
@@ -271,7 +304,7 @@
   async function refreshDmStatus() {
     const r = await cmd('dm-status');
     if (!r || !r.ok) return;
-    dmStatus = { unread: r.unread || 0, byFp: r.byFp || {} };
+    dmStatus = { unread: r.unread || 0, byFp: r.byFp || {}, mail: r.mail === true };
     renderSideFriends();
     paintFriendBadge();
     if (dmFp) updateDmHead();
@@ -339,31 +372,64 @@
       '<span class="v-dur">' + fmtDur(dur) + '</span></div>';
   }
 
+  function dmDeliveryHtml(m, online, peerOld) {
+    if (!m.self || m.recalled) return '';
+    if (m.st === 'failed') return '<div class="delivery">发送失败</div>';
+    if (m.st !== 'sent') {
+      return '<div class="delivery">' + (online ? '发送中…' : '未送达 · 等 TA 上线后补发') + '</div>';
+    }
+    if (m.rd === true) return '<div class="delivery" data-rd="1">已读</div>';
+    /* 对方是 0.27.3 及以前：它根本不会回已读。写「未读」等于说谎，
+       写「已送达」并把原因挂在 title 上，用户才知道去让对方升级。 */
+    if (m.rd === false && peerOld) {
+      return '<div class="delivery" data-rd="0" title="对方桌宠版本较旧，没有已读回执；升级到 0.27.4 后才看得到">已送达 · 对方旧版</div>';
+    }
+    if (m.rd === false) return '<div class="delivery" data-rd="0">未读</div>';
+    return '';
+  }
+
   function renderDm(force) {
     if (!dmFp) return;
     const log = $('dmLog');
-    const key = dmMsgs.length + '|' + (dmInfo && dmInfo.online ? '1' : '0') + '|' +
-      dmMsgs.map((m) => (m.id || '') + (m.st || '') + (m.unread ? 'u' : '')).join(',');
+    const curStat = dmStatus.byFp[dmFp] || {};
+    const peerOld = curStat.peerOld === true;
+    const key = dmMsgs.length + '|' + (dmInfo && dmInfo.online ? '1' : '0') + '|' + (peerOld ? 'O' : '') + '|' +
+      dmMsgs.map((m) => (m.id || '') + (m.st || '') + (m.unread ? 'u' : '') +
+        (m.rd === true ? 'R' : m.rd === false ? 'r' : '') +
+        (m.recalled ? 'X' : '') + (m.img ? 'i' + m.img.id : '') +
+        (m.emoji ? 'e' : '')).join(',');
     if (!force && key === dmKey) return;
     dmKey = key;
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const oldTop = log.scrollTop;
     const online = !!(dmInfo && dmInfo.online);
+    const nick = (dmInfo && dmInfo.nick) || '好友';
     dmIndex.clear();
     let html = '';
     for (const m of dmMsgs) {
-      if (!m || (!m.text && !m.voice)) continue;
+      if (!m || (!m.text && !m.voice && !m.img && !m.recalled)) continue;
+      if (m.recalled) {
+        html += '<div class="msg sys recalled"><div class="bubble">' +
+          esc(m.self ? '你' : nick) + '撤回了一条消息</div></div>';
+        continue;
+      }
       dmIndex.set(String(m.id), m);
-      const who = esc(m.self ? '我' : ((dmInfo && dmInfo.nick) || '好友')) + ' · ' + hhmm(m.at);
+      const who = esc(m.self ? '我' : nick) + ' · ' + hhmm(m.at);
       const attrs = ' data-dmid="' + esc(m.id) + '"' + (m.self ? ' data-self="1"' : '');
-      html += '<div class="msg' + (m.self ? ' self' : '') + '"' + attrs + '>' +
-        '<div class="who">' + who + '</div>' +
-        (m.voice ? voiceBubbleHtml(m) : '<div class="bubble">' + esc(m.text) + '</div>') +
-        (m.self && m.st !== 'sent'
-          ? '<div class="delivery">' + (m.st === 'failed'
-            ? '发送失败'
-            : (online ? '发送中…' : '未送达 · 等 TA 上线后补发')) + '</div>'
-          : '') +
+      let body;
+      if (m.voice) {
+        body = voiceBubbleHtml(m);
+      } else if (m.img) {
+        const ar = (m.img.w > 0 && m.img.h > 0)
+          ? ' style="aspect-ratio:' + Math.round(m.img.w) + '/' + Math.round(m.img.h) + '"'
+          : '';
+        body = '<div class="bubble media"><img class="thumb" data-img="' + esc(m.img.id) +
+          '" alt="照片"' + ar + '></div>';
+      } else {
+        body = '<div class="bubble">' + esc(m.text) + '</div>';
+      }
+      html += '<div class="msg' + (m.self ? ' self' : '') + (m.emoji ? ' emoji' : '') + '"' + attrs + '>' +
+        '<div class="who">' + who + '</div>' + body + dmDeliveryHtml(m, online, peerOld) +
         '</div>';
     }
     if (!html) {
@@ -374,28 +440,63 @@
         '</div></div>';
     }
     log.innerHTML = html;
+    hydrateThumbs(log);
     if (nearBottom || dmMsgs.length <= 1) log.scrollTop = log.scrollHeight;
     else log.scrollTop = oldTop;
   }
 
-  async function sendDm() {
+  async function sendDm(emojiText) {
+    const viaEmoji = typeof emojiText === 'string';
     const el = $('dmText');
-    const text = el.value.trim();
+    const text = viaEmoji ? String(emojiText) : el.value.trim();
     if (!text || dmSending || !dmFp) return;
-    if (chatCharCount(text) > CHAT_MAX_CHARS) {
+    if (!viaEmoji && chatCharCount(text) > CHAT_MAX_CHARS) {
       chatToast('这条消息有 ' + chatCharCount(text) + ' 字，最多 ' + CHAT_MAX_CHARS + ' 字', 'bad');
       return;
     }
     dmSending = true;
     const fp = dmFp;
-    const r = await cmd('dm-send', { fp: fp, text: text });
+    const r = await cmd('dm-send', { fp: fp, text: text, emoji: viaEmoji });
     dmSending = false;
     if (r && r.ok) {
-      if (el.value.trim() === text) { el.value = ''; autoGrowEl(el); }
+      if (!viaEmoji && el.value.trim() === text) { el.value = ''; autoGrowEl(el); }
       refreshDm();
       setTimeout(refreshDm, 400);
     } else {
       chatToast(r && r.reason === 'not-friend' ? 'TA 已经不在好友列表里了' : '没发出去，稍后再试', 'bad');
+    }
+  }
+
+  /* 私聊照片：先在本地压到 ~380KB base64，再交给主进程走好友通道分片。 */
+  async function sendDmPhoto(file) {
+    if (sendingDmPhoto || !file || !dmFp) return;
+    const fp = dmFp;
+    sendingDmPhoto = true;
+    chatToast('正在处理照片…');
+    try {
+      const p = await preparePhoto(file, 380 * 1024);
+      const r = await cmd('dm-image', { fp: fp, data: p.data, w: p.w, h: p.h });
+      if (!r || !r.ok) {
+        if (r && r.reason === 'peer-old') {
+          /* 对方 0.27.3 不认识照片分片，发过去只会一直转圈。
+             直说清楚，别让用户以为是自己的网坏了。 */
+          chatToast('TA 的桌宠还是 ' + (r.ver ? 'v' + r.ver : '旧版本') +
+            '，收不了照片。让 TA 升级到 0.27.4 再发', 'bad');
+          return;
+        }
+        chatToast(r && (r.reason === 'too-big' || r.reason === 'size')
+          ? '这张照片太大，换一张再试'
+          : '照片没发出去，检查一下连接', 'bad');
+        return;
+      }
+      chatToast('照片已发出', 'ok');
+      refreshDm();
+      setTimeout(refreshDm, 500);
+    } catch (e) {
+      console.warn('[dm-photo] 处理失败', e);
+      chatToast(failText(e, '这张图片读不出来，换一张试试'), 'bad');
+    } finally {
+      sendingDmPhoto = false;
     }
   }
 
@@ -594,9 +695,10 @@
     const dur = Math.max(1, Math.round(ms / 1000));
     const peaks = downsample(r.peaks, 48);
     const target = r.target;
-    if (target === 'dm' && !dmFp) return;
+    const fp = r.fp || dmFp;
+    if (target === 'dm' && !fp) return;
     const out = target === 'dm'
-      ? await cmd('dm-voice', { fp: dmFp, data: data, dur: dur, peaks: peaks })
+      ? await cmd('dm-voice', { fp: fp, data: data, dur: dur, peaks: peaks })
       : await cmd('voice', { data: data, dur: dur, peaks: peaks });
     if (!out || !out.ok) {
       chatToast(out && (out.reason === 'too-big' || out.reason === 'size')
@@ -664,7 +766,8 @@
     } catch (e) {}
 
     const session = {
-      target: target, mr: mr, stream: stream, ac: ac, an: an, buf: buf,
+      target: target, fp: target === 'dm' ? dmFp : '',
+      mr: mr, stream: stream, ac: ac, an: an, buf: buf,
       chunks: [], peaks: [], startedAt: performance.now(),
       cancelled: false, tick: 0, timer: 0
     };
@@ -812,13 +915,22 @@
       dmKey = '';
       dmIndex.clear();
       $('tab-dm').hidden = true;
+      $('dmMore').hidden = true;
+      closeDmEmoji();
+      $('convMenu').hidden = true;
       renderSideFriends();
       syncDmReading();
+      /* 退出私聊 = 回到房间聊天，背景要跟着换回房间那份 */
+      applyLook(cfg);
     }
     for (const b of document.querySelectorAll('.tabs button')) {
       b.classList.toggle('on', b.dataset.tab === name);
     }
-    for (const id of ['chat', 'friends', 'play', 'set']) {
+    $('chatMore').hidden = name !== 'chat';
+    $('convMenu').hidden = true;
+    closeEmoji();
+    closeDmEmoji();
+    for (const id of ['chat', 'friends', 'mail', 'play', 'set']) {
       const el = $('tab-' + id);
       if (el) el.hidden = id !== name;
     }
@@ -831,10 +943,11 @@
       const b = $('chatBadge');
       if (b) { b.hidden = true; b.textContent = ''; }
     }
+    if (name === 'mail') refreshMail();
     syncReading(true);
   }
 
-  for (const b of document.querySelectorAll('.tabs button')) {
+  for (const b of document.querySelectorAll('.tabs button[data-tab]')) {
     b.addEventListener('click', () => showTab(b.dataset.tab));
   }
 
@@ -845,6 +958,9 @@
     const r = await cmd('friends-status');
     if (!r || !r.ok) { $('friendNotice').textContent = r && r.reason || '好友列表加载失败'; return; }
     const rows = r.friends || [], requests = r.requests || [], peers = st && st.peers || [];
+    /* 入房申请是房间级事件：侧栏房间卡下面要立刻出现，不能只躺在好友页里 */
+    roomRequests = requests;
+    renderRoomRequests();
     friendData = rows;
     /* 侧栏好友列表要跟着在线状态和未读走：这两个数字每轮都可能变，
        所以放在 key 比较之前，不能因为「申请没变」就整段跳过 */
@@ -869,7 +985,10 @@
     const onlineRows = accepted.filter(f=>f.online && f.state!=='outgoing');
     const offlineRows = accepted.filter(f=>!f.online || f.state==='outgoing');
     const rowOf = (f) => row(f.nick,
-      f.state==='outgoing'?'等待对方同意好友申请':f.pending?'入房申请已发送，等待同意':f.online?'在线 · 可申请加入':'离线 · 等对方打开桌宠',
+      f.state==='outgoing'?'等待对方同意好友申请'
+        :f.pending?'入房申请已发送，等待同意'
+        :f.online?'在线 · 可申请加入'
+        :'离线' + (f.lastSeenText ? ' · ' + f.lastSeenText + '在线' : '') + ' · 等对方打开桌宠',
       (f.state==='accepted'?friendButton('join',f.fp,f.pending?'等待同意':'申请加入',!f.online||f.pending):'')+friendButton('remove',f.fp,f.state==='outgoing'?'取消申请':'移除'),
       'data-friend-fp="'+esc(f.fp)+'" data-online="'+(f.online?'1':'0')+'" tabindex="0"');
     $('friendList').innerHTML = accepted.length ? (
@@ -892,7 +1011,24 @@
     $('friendNotice').textContent = r && r.ok ? (action==='join'?'申请已发送，等待对方同意':'已处理') : (r && r.reason==='room-full'?'房间已满，请先让一位成员离开':r && r.reason || '操作失败，请重试');
     if (!r || !r.ok) { friendError=$('friendNotice').textContent; friendErrorUntil=Date.now()+10000; }
     else friendErrorUntil=0;
-    friendKey=''; b.disabled=false;
+    friendKey='';
+    /* 入房申请可能是在侧栏点的：那里面板在聊天页，看不到好友页的提示，
+       所以这里补一个全局 toast，并立刻把申请从侧栏拿掉。 */
+    if (action === 'allow' || action === 'deny') {
+      const q = roomRequests.find((x) => x.id === id);
+      if (r && r.ok) {
+        roomRequests = roomRequests.filter((x) => x.id !== id);
+        /* 置 null 而不是空串：空列表的签名就是 ''，置空串会被当成「没变化」 */
+        roomReqKey = null;
+        renderRoomRequests();
+        toast(action === 'allow'
+          ? '已同意 ' + ((q && q.nick) || '对方') + ' 加入房间'
+          : '已拒绝这条入房申请', action === 'allow' ? 'ok' : '');
+      } else {
+        toast((r && r.reason) || '处理失败，请重试', 'bad');
+      }
+    }
+    b.disabled=false;
   });
   function openFriendMenu(e) {
     const row=e.target.closest('[data-friend-fp]'); if(!row)return;
@@ -908,11 +1044,138 @@
   $('friendList').addEventListener('keydown',e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))openFriendMenu(e);});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')$('friendMenu').hidden=true;});
 
+  /* ---------------- 房间卡 / 入房申请 ----------------
+   * 侧栏先回答「我在哪间房、还有谁、还能进几个人」，再列好友。
+   * 人数上限是本机设置（peerMaxPeople），不是房主签发的权威容量，
+   * 所以只在「快满 / 已满」时显示，并且文案写「你这边」。
+   */
+  const graphemeSeg = (typeof Intl !== 'undefined' && Intl.Segmenter)
+    ? new Intl.Segmenter('zh', { granularity: 'grapheme' }) : null;
+  function firstGrapheme(s) {
+    const str = String(s == null ? '' : s);
+    if (!str) return '';
+    try {
+      if (graphemeSeg) {
+        const it = graphemeSeg.segment(str)[Symbol.iterator]().next();
+        if (!it.done) return it.value.segment;
+      }
+    } catch (e) {}
+    return Array.from(str)[0] || '';
+  }
+
+  function roomTotal(st) {
+    const joined = !!(st && st.joined);
+    return (st && Array.isArray(st.peers) ? st.peers.length : 0) + (joined ? 1 : 0);
+  }
+
+  function renderRoomCard() {
+    const el = $('roomCard');
+    if (!el) return;
+    const st = lastStatus || {};
+    const joined = !!st.joined;
+    const total = roomTotal(st);
+    const cap = Number(cfg && cfg.peerMaxPeople) || 0;
+    const name = String(st.room || (st.roomId || '').slice(0, 6) || '');
+    const peers = Array.isArray(st.peers) ? st.peers : [];
+    const key = [joined, name, st.roomId || '', total, cap,
+      peers.map((p) => (p.nick || '') + ':' + (p.owner ? 1 : 0)).join(',')].join('|');
+    if (key === roomCardKey) return;
+    roomCardKey = key;
+
+    if (!joined) {
+      el.classList.add('off');
+      el.innerHTML = '<div class="rc-empty"><b>还没进房间</b>在右边创建，或粘贴邀请码。</div>';
+      return;
+    }
+    el.classList.remove('off');
+
+    const names = peers.map((p) => String(p.nick || '').trim()).filter(Boolean);
+    let sub;
+    if (!names.length) sub = '等朋友加入';
+    else if (names.length === 1) sub = '和 ' + names[0] + ' 在一起';
+    else sub = '和 ' + names.slice(0, 2).join('、') +
+      (names.length > 2 ? ' 等 ' + total + ' 人' : '') + ' 在一起';
+
+    /* 人数用 3/4 这种紧凑写法：房间号必须完整可见，不能被人名或上限挤掉。
+       上限是本机设置，tooltip 里说清楚，避免被当成房主签发的容量。 */
+    let capHtml = '';
+    if (cap > 1) {
+      const full = total >= cap;
+      capHtml = '<span class="rc-cap' + (full ? ' full' : '') + '" title="你这边看到 ' + total +
+        ' 人，本机上限 ' + cap + ' 人；房间实际人数以每台电脑的设置为准">' +
+        total + '/' + cap + '</span>';
+    }
+
+    el.innerHTML =
+      '<div class="rc-top">' +
+        '<span class="rc-ico" aria-hidden="true">🏠</span>' +
+        '<span class="rc-name" title="房间号 ' + esc(name || '未知') + '">' + esc(name || '房间') + '</span>' +
+        capHtml +
+      '</div>' +
+      '<div class="rc-sub" title="' + esc(sub) + '">' + esc(sub) + '</div>';
+  }
+
+  /* 入房申请放在房间区域，不放好友页签：
+     它是「有人要进这间房」，不是「有人要加你好友」。 */
+  function renderRoomRequests() {
+    const el = $('roomReqs');
+    if (!el) return;
+    const joined = !!(lastStatus && lastStatus.joined);
+    const list = Array.isArray(roomRequests) ? roomRequests : [];
+    const key = joined ? list.map((q) => q.id + '~' + q.nick).join('|') : '';
+    if (key === roomReqKey) return;
+    roomReqKey = key;
+    if (!joined || !list.length) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    const q = list[0];
+    el.hidden = false;
+    /* 一条申请压成一行：名字 + 两个图标按钮。
+       侧栏只有 186px，用「拒绝 / 同意」两个文字按钮会占掉两行，
+       把下面的成员列表挤到只剩一行。图标按钮有 title 和 aria-label。 */
+    el.innerHTML =
+      '<div class="rr-main">' +
+        '<span class="rr-head"><b>' + esc(q.nick || '有人') + '</b> 申请加入</span>' +
+        '<button class="rr-btn yes" type="button" data-friend-action="allow" data-id="' + esc(q.id) + '"' +
+        ' title="同意加入" aria-label="同意加入">✓</button>' +
+        '<button class="rr-btn no" type="button" data-friend-action="deny" data-id="' + esc(q.id) + '"' +
+        ' title="拒绝" aria-label="拒绝">✕</button>' +
+      '</div>' +
+      (list.length > 1
+        ? '<div class="rr-more">还有 ' + (list.length - 1) + ' 条申请</div>'
+        : '');
+  }
+
+  /* 昵称首字 + 稳定色相：同一个人每次重绘颜色不变。
+     用指纹而不是昵称算色相 —— 改名字不该换头像颜色。 */
+  function avatarHtml(p, dot) {
+    const nick = String((p && p.nick) || '朋友');
+    const first = firstGrapheme(nick) || '友';
+    const seed = String((p && p.fp) || nick);
+    /* FNV-1a + 一次雪崩：只差一两个字符的指纹也要落到很远的色相上。
+       以前用 h*31 累加，同前缀的名字（阿寻/阿满）会算出相近的颜色。 */
+    let h = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+      h ^= seed.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    h ^= h >>> 13;
+    h = Math.imul(h, 2246822507);
+    h ^= h >>> 16;
+    const hue = Math.round(((h >>> 0) * 137.508) % 360);
+    return '<span class="mava" style="--av-h:' + hue + '" aria-hidden="true"><i>' +
+      esc(first) + '</i><span class="dot ' + dot + '"></span></span>';
+  }
+
   /* ---------------- 状态渲染 ---------------- */
 
   function renderStatus(st) {
     const joined = !!(st && st.joined);
     lastJoined = joined;
+    lastStatus = st || null;
+    roomPersist = !!(st && st.roomPersist);
     const count = (st && st.peers ? st.peers.length : 0) + (joined ? 1 : 0);
     /* 房间对象是本地建的，joined=true 不代表中继通。近一分钟内报过错就直说。 */
     const conn = st && st.conn;
@@ -922,6 +1185,10 @@
       ? '连接异常：' + connText(conn.reason)
       : (joined ? (count > 1 ? count + ' 人在线' : '已进房，等朋友') : '未连接');
     $('memberCount').textContent = joined ? String(count) : '0';
+    /* 侧栏的房间身份和入房申请跟着状态一起刷新：
+       它们和「几个人在线」是同一份事实，不能等下一轮好友列表 */
+    renderRoomCard();
+    renderRoomRequests();
 
     /* 页签红圈：跟桌宠头顶那颗是同一份数字 */
     const unread = Math.max(0, Number(st && st.unread) || 0);
@@ -941,6 +1208,9 @@
     $('btnLeave').disabled = !joined;
     for (const b of document.querySelectorAll('#tab-play .card, #emojiPop button')) b.disabled = !hasPeers;
     $('btnInvite').disabled = !joined;
+    /* 三个点只在「聊天页、且没打开私聊」时出现 */
+    const chatOpen = !$('tab-chat').hidden && $('tab-dm').hidden;
+    $('chatMore').hidden = !chatOpen;
     if (!joined) {
       /* 传输层 connect 失败会由主进程带在 status.conn 里，立刻说清楚，
          不用干等 12 秒超时。 */
@@ -997,34 +1267,52 @@
     if (!joined) {
       selectedFp = '';
       lastMembersKey = '';
-      list.innerHTML = '<div class="tip" style="padding:8px">还没有进房间</div>';
+      list.innerHTML = '<div class="m-empty">进房后会显示成员</div>';
       return;
     }
     const nick = (cfg && cfg.peerNick) || '我';
     const peers = (st && st.peers) || [];
+    const selfFp = String((st && st.selfFp) || '');
+    const selfOwner = !!(st && st.ownerFp && selfFp && st.ownerFp === selfFp);
     /* 活动/留言变化也要重画：成员行第二行就是「他现在在干嘛」 */
-    const key = JSON.stringify([nick, peers.map((p) => [p.fp, p.nick, p.lost, p.state, p.act, p.actn])]);
+    const key = JSON.stringify([nick, selfFp, selfOwner,
+      peers.map((p) => [p.fp, p.nick, p.lost, p.state, p.act, p.actn, p.note, p.owner])]);
     if (key === lastMembersKey) { paintSelection(); return; }
     lastMembersKey = key;
 
     if (selectedFp && !peers.some((p) => p.fp === selectedFp)) selectedFp = '';
 
     let html = '<div class="mrow" data-me="1" title="这是你">' +
-      '<span class="dot on"></span>' +
-      '<div class="mbody"><div class="mname me">' + esc(nick) + ' <span class="msub">（你）</span></div>' +
-      '<div class="msub">在线</div></div></div>';
+      avatarHtml({ fp: selfFp || 'self', nick: nick }, 'on') +
+      '<div class="mbody"><div class="mname"><span class="mnick me">' + esc(nick) + '</span>' +
+      '<span class="mrole me">你</span>' +
+      (selfOwner ? '<span class="mrole">房主</span>' : '') +
+      '</div><div class="msub">在线</div></div></div>';
 
     for (const p of peers) {
       const lost = p.lost || p.conn === 'failed';
       const dot = lost ? 'lost' : (p.state === 'suspect' ? 'away' : 'on');
       /* 只到软件这一层：「正在哔哩哔哩」「正在文件管理器」 */
       const act = actText(p);
-      const sub = lost ? '连接不稳' : (p.state === 'suspect' ? '暂时没响应' : (act || '在线'));
+      const note = String(p.note || '').trim();
+      /* 一行只放得下一个状态：先用「正在用什么」，没有活动再退回留言。
+         两条都显示会互相挤掉（成员行只有 100px 出头），
+         留言仍然在 title 里，桌面上也有木牌。 */
+      const sub = lost ? '连接不稳'
+        : (p.state === 'suspect' ? '暂时没响应'
+          : (act || note || '在线'));
+      const title = (p.nick || '朋友') +
+        (note ? '：' + note : '') +
+        (act ? '（' + act + '）' : '') +
+        '（点一下：互动只对他）';
       html += '<div class="mrow' + (selectedFp === p.fp ? ' sel' : '') + '"' +
         ' data-peer-fp="' + esc(p.fp) + '" tabindex="0"' +
-        ' title="' + esc((p.nick || '朋友') + (p.note ? '：' + p.note : '') + '（点一下：互动只对他）') + '">' +
-        '<span class="dot ' + dot + '"></span>' +
-        '<div class="mbody"><div class="mname">' + esc(p.nick || String(p.fp || '').slice(0, 4)) + '</div>' +
+        ' title="' + esc(title) + '">' +
+        avatarHtml(p, dot) +
+        '<div class="mbody"><div class="mname"><span class="mnick">' +
+        esc(p.nick || String(p.fp || '').slice(0, 4)) + '</span>' +
+        (p.owner ? '<span class="mrole">房主</span>' : '') +
+        '</div>' +
         '<div class="msub">' + esc(sub) + '</div></div>' +
         '<button class="md-bell" data-ding="' + esc(p.fp) + '" title="叮他一下：对方电脑会响铃" aria-label="叮一下">🔔</button>' +
         '</div>';
@@ -1081,6 +1369,12 @@
 
   $('dmBack').addEventListener('click', closeDm);
   $('dmSend').addEventListener('click', sendDm);
+  $('dmPhoto').addEventListener('click', () => { try { $('dmFile').click(); } catch (e) {} });
+  $('dmFile').addEventListener('change', () => {
+    const f = $('dmFile').files && $('dmFile').files[0];
+    $('dmFile').value = '';
+    if (f) sendDmPhoto(f);
+  });
   $('dmText').addEventListener('input', () => autoGrowEl($('dmText')));
   $('dmText').addEventListener('keydown', (e) => {
     /* 和房间聊天一致：回车发、Shift+回车换行、输入法组合中的回车不拦 */
@@ -1232,6 +1526,10 @@
     const im = e.target.closest('img[data-img]');
     if (im) { openLightbox(im.dataset.img); return; }
   });
+  $('dmLog').addEventListener('click', (e) => {
+    const im = e.target.closest('img[data-img]');
+    if (im) { openLightbox(im.dataset.img); return; }
+  });
 
   /* ---------------- 消息右键菜单 ----------------
    * 微信那套：右键消息 →「撤回 / 删除」。撤回只对自己的、2 分钟内的；
@@ -1280,6 +1578,192 @@
     return items;
   }
 
+  /* ---------------- 会话设置（三个点） ----------------
+   * 分两级目录：第一级只有「聊天记录 / 聊天外观」，点进去才是具体项。
+   * 以前一展开就是把皮肤格子、背景、滑块、字号全堆上来，
+   * 菜单比聊天区还高，反而把「保存记录 / 清空」这些常用项挤没了。 */
+  const SKIN_NAMES = {"plain": "简洁", "cat": "猫", "dog": "狗", "cloud": "云", "pixel": "像素", "linen": "信笺", "jade": "青玉", "rose": "玫瑰", "noir": "曜石", "frost": "冰糖"};
+  const BG_NAMES = {"": "无", "dusk": "暮色", "mint": "薄荷", "paper": "纸纹", "stars": "星空", "sakura": "夜樱", "aurora": "极光", "ocean": "深海", "sand": "沙丘", "lavender": "雾紫", "rain": "雨窗", "forest": "林间", "moon": "月白", "peach": "桃雾", "ink": "水墨", "glacier": "冰川"};
+  const FONT_NAMES = { s: '小', m: '中', l: '大' };
+  let convAnchor = null;
+
+  function convMenuPane(pane) {
+    const kind = convCtx.kind;
+    const key = kind === 'dm' ? dmFp : 'room';
+    const lk = lookFor(key);
+    const persist = kind === 'dm' ? dmPersist : roomPersist;
+    const back = '<button type="button" data-act="back">‹ 返回</button><div class="sep"></div>';
+    if (pane === 'log') {
+      return back +
+        '<button type="button" data-act="persist">' + (persist ? '✓ ' : '') + '保存聊天记录' +
+        '<span class="menu-val">' + (persist ? '已开' : '已关') + '</span></button>' +
+        '<div class="sep"></div>' +
+        '<button type="button" data-act="clear" class="danger">清空本地聊天记录</button>';
+    }
+    if (pane === 'look') {
+      const bgName = isCustomBg(lk.bg) ? '自定义' : (BG_NAMES[lk.bg] || '无');
+      return back +
+        '<button type="button" data-act="skin">气泡皮肤<span class="menu-val">' +
+          (SKIN_NAMES[lk.skin] || '简洁') + ' ›</span></button>' +
+        '<button type="button" data-act="bg">聊天背景<span class="menu-val">' + bgName + ' ›</span></button>' +
+        '<button type="button" data-act="font">聊天字号<span class="menu-val">' +
+          (FONT_NAMES[lk.font] || '中') + ' ›</span></button>';
+    }
+    if (pane === 'skin') {
+      return back + SKINS.map((s) =>
+        '<button type="button" data-act="pick-skin" data-v="' + s + '">' +
+        (lk.skin === s ? '✓ ' : '') + (SKIN_NAMES[s] || s) + '</button>').join('');
+    }
+    if (pane === 'font') {
+      return back + ['s', 'm', 'l'].map((f) =>
+        '<button type="button" data-act="pick-font" data-v="' + f + '">' +
+        (lk.font === f ? '✓ ' : '') + FONT_NAMES[f] + '</button>').join('');
+    }
+    /* 第一级：目录本身，不铺具体项 */
+    return '<button type="button" data-act="pane" data-to="log">聊天记录' +
+      '<span class="menu-val">' + (persist ? '已保存' : '') + ' ›</span></button>' +
+      '<button type="button" data-act="pane" data-to="look">聊天外观' +
+      '<span class="menu-val">' + (SKIN_NAMES[lk.skin] || '简洁') + ' ›</span></button>';
+  }
+
+  function renderConvMenu(pane) {
+    const menu = $('convMenu');
+    convCtx.pane = pane;
+    menu.innerHTML = convMenuPane(pane);
+    menu.hidden = false;
+    /* 换页后高度会变，位置跟着重新夹一次，别顶出窗口 */
+    const a = convAnchor;
+    if (!a) return;
+    const r = a.getBoundingClientRect();
+    const b = menu.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(r.right - b.width, window.innerWidth - b.width - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - b.height - 8)) + 'px';
+  }
+
+  function openConvMenu(anchor, kind) {
+    convCtx = { kind: kind, pane: 'root' };
+    convAnchor = anchor;
+    renderConvMenu('root');
+  }
+
+  function askConfirm(title, text) {
+    return new Promise((resolve) => {
+      $('confirmTitle').textContent = title;
+      $('confirmText').textContent = text;
+      $('confirmModal').hidden = false;
+      const done = (v) => {
+        $('confirmModal').hidden = true;
+        $('confirmOk').onclick = null;
+        $('confirmCancel').onclick = null;
+        resolve(v);
+      };
+      $('confirmOk').onclick = () => done(true);
+      $('confirmCancel').onclick = () => done(false);
+    });
+  }
+
+  $('chatMore').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openConvMenu($('chatMore'), 'room');
+  });
+  $('dmMore').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openConvMenu($('dmMore'), 'dm');
+  });
+  $('convMenu').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn || !convCtx) return;
+    /* 换目录会重写 innerHTML，点击目标随即从 DOM 上摘掉；
+       冒泡到 document 时 closest('#convMenu') 已经是 null，菜单会被当成
+       「点了外面」直接关掉。这里截断，只让菜单自己处理。 */
+    e.stopPropagation();
+    const act = btn.dataset.act;
+    const kind = convCtx.kind;
+    const key = kind === 'dm' ? dmFp : 'room';
+
+    /* 目录跳转：菜单留着，只换内容。返回按层级回上一级，不是一律回根 */
+    if (act === 'pane') { renderConvMenu(btn.dataset.to); return; }
+    if (act === 'back') {
+      renderConvMenu({ skin: 'look', font: 'look', look: 'root', log: 'root' }[convCtx.pane] || 'root');
+      return;
+    }
+    if (act === 'skin' || act === 'font') { renderConvMenu(act); return; }
+    if (act === 'pick-skin' || act === 'pick-font') {
+      const patch = act === 'pick-skin' ? { skin: btn.dataset.v } : { font: btn.dataset.v };
+      await saveChatLook(key, patch);
+      renderConvMenu(act === 'pick-skin' ? 'skin' : 'font');
+      return;
+    }
+
+    $('convMenu').hidden = true;
+    if (act === 'bg') { openBgPop(key, convAnchor); return; }
+    if (kind === 'dm') {
+      if (!dmFp) return;
+      if (act === 'persist') {
+        const on = !dmPersist;
+        const r = await cmd('dm-pref', { fp: dmFp, on: on });
+        if (r && r.ok) {
+          dmPersist = r.on === true;
+          chatToast(dmPersist ? '已开启：这段私聊会保存在本机' : '已关闭保存，旧记录还在');
+        } else chatToast('保存设置失败，稍后再试', 'bad');
+        return;
+      }
+      if (act === 'clear') {
+        const ok = await askConfirm('清空私聊记录',
+          '清空和 ' + ((dmInfo && dmInfo.nick) || 'TA') + ' 的本地聊天记录？此操作不可撤销，对方那边不受影响。');
+        if (!ok) return;
+        const r = await cmd('dm-clear', { fp: dmFp });
+        if (r && r.ok) {
+          dmMsgs = [];
+          dmKey = '';
+          dmIndex.clear();
+          renderDm(true);
+          refreshDmStatus();
+          chatToast('已清空本地记录', 'ok');
+        }
+        return;
+      }
+      return;
+    }
+    const roomId = (lastStatus && lastStatus.roomId) || '';
+    if (act === 'persist') {
+      const on = !roomPersist;
+      /* 房间号可能还没上报（刚启动 / 老渲染层）：照样发，主进程会用
+         「上次的房间」补上。持久化是本地开关，不该拿连接状态当门槛。 */
+      const r = await cmd('chat-log-pref', { roomId: roomId, on: on });
+      if (r && r.ok) {
+        roomPersist = r.on === true;
+        if (r.roomId && lastStatus) lastStatus.roomId = r.roomId;
+        chatToast(roomPersist
+          ? (lastJoined ? '已开启：这个房间的聊天会保存在本机' : '已开启：下次进这个房间时开始保存')
+          : '已关闭保存，旧记录还在');
+      } else if (r && r.reason === 'no-room') {
+        chatToast('还没有可保存的房间，先进一次房间', 'bad');
+      } else chatToast('保存设置失败，稍后再试', 'bad');
+      return;
+    }
+    if (act === 'clear') {
+      const ok = await askConfirm('清空房间聊天记录', '清空这个房间的本地记录？对方和其他人不受影响，此操作不可撤销。');
+      if (!ok) return;
+      const r = await cmd('chat-log-clear', { roomId: roomId });
+      if (r && r.ok) {
+        if (r.roomId && lastStatus) lastStatus.roomId = r.roomId;
+        lastChatKey = '';
+        poll();
+        chatToast('已清空本地记录', 'ok');
+      } else if (r && r.reason === 'no-room') {
+        chatToast('还没有可保存的房间', 'bad');
+      } else {
+        chatToast('清空失败，稍后再试', 'bad');
+      }
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if ($('convMenu').hidden) return;
+    if (e.target.closest('#convMenu') || e.target.closest('#chatMore') || e.target.closest('#dmMore')) return;
+    $('convMenu').hidden = true;
+  });
+
   $('log').addEventListener('contextmenu', (e) => {
     const node = e.target.closest('.msg');
     if (!node || node.classList.contains('sys') || node.classList.contains('recalled')) return;
@@ -1290,18 +1774,14 @@
     openMsgMenu(e.clientX, e.clientY, msgMenuItems(m), { mid: mid });
   });
 
-  /* 私聊的右键菜单：语音可播放、文字可复制，删除只在这台电脑上生效 */
+  /* 私聊的右键菜单：和房间一致（播放/查看/下载/复制/撤回/删除） */
   $('dmLog').addEventListener('contextmenu', (e) => {
     const node = e.target.closest('.msg');
-    if (!node) return;
+    if (!node || node.classList.contains('sys') || node.classList.contains('recalled')) return;
     const m = dmIndex.get(node.dataset.dmid || '');
     if (!m) return;
     e.preventDefault();
-    const items = [];
-    if (m.voice) items.push({ act: 'play', label: '播放语音' });
-    if (m.text) items.push({ act: 'copy', label: '复制文字' });
-    items.push({ act: 'delete', label: '删除', sep: items.length > 0 });
-    openMsgMenu(e.clientX, e.clientY, items, { dm: true, mid: m.id });
+    openMsgMenu(e.clientX, e.clientY, msgMenuItems(m), { dm: true, mid: m.id });
   });
 
   $('msgMenu').addEventListener('click', (e) => {
@@ -1315,6 +1795,8 @@
     if (ctx.dm) {
       const d = ctx.mid ? dmIndex.get(ctx.mid) : null;
       if (act === 'play' && d && d.voice) { playVoice(d.voice.id); return; }
+      if (act === 'open' && d && d.img) { openLightbox(d.img.id); return; }
+      if (act === 'download' && d && d.img) { downloadImage(d.img.id); return; }
       if (act === 'copy' && d && d.text) {
         try {
           navigator.clipboard.writeText(d.text).then(
@@ -1322,6 +1804,17 @@
             () => chatToast('复制失败，选中文字按 Ctrl+C', 'bad')
           );
         } catch (err) { chatToast('复制失败，选中文字按 Ctrl+C', 'bad'); }
+        return;
+      }
+      if (act === 'recall' && ctx.mid) {
+        cmd('dm-recall', { fp: dmFp, id: ctx.mid }).then((r) => {
+          if (!r || !r.ok) {
+            chatToast(r && r.reason === 'offline' ? 'TA 不在线，撤不回来'
+              : (r && r.reason === 'late' ? '超过 2 分钟了' : '这条已经撤不回来了'), 'bad');
+            return;
+          }
+          refreshDm();
+        }).catch(() => chatToast('撤回失败，检查一下连接', 'bad'));
         return;
       }
       if (act === 'delete' && ctx.mid) {
@@ -1377,8 +1870,9 @@
     const log = $('log');
     const chat = (st && Array.isArray(st.chat)) ? st.chat : [];
 
-    /* 换房间就把「本地删除」清掉：上一间房的消息 id 不再有意义 */
-    const room = String((st && st.room) || '');
+    /* 换房间就把「本地删除」清掉：上一间房的消息 id 不再有意义。
+       用完整 roomId，别用 6 位显示名，否则两间房可能撞键。 */
+    const room = String((st && (st.roomId || st.room)) || '');
     if (room && lastRoomKey && room !== lastRoomKey && hiddenIds.size) {
       hiddenIds.clear();
       saveHidden();
@@ -1388,9 +1882,17 @@
     /* 已删除的（本地隐藏 / 联机层标记）不参与渲染，也不参与「最后一条」判断 */
     const shown = chat.filter((m) => !(m && (m.hidden || (m.id && hiddenIds.has(String(m.id))))));
     const last = shown[shown.length - 1];
+    /* 昵称以「当前」为准：对方改了名字，历史消息也跟着显示新名字。
+       房间成员比好友列表更及时（改完名字会立刻重播 hello），
+       两处都没有这个人（已经离开房间、也不是好友）才退回消息里的快照。 */
+    const liveNick = new Map();
+    for (const f of friendRows) if (f && f.fp && f.nick) liveNick.set(String(f.fp), String(f.nick));
+    for (const p of (st && st.peers) || []) if (p && p.fp && p.nick) liveNick.set(String(p.fp), String(p.nick));
+    const nameOf = (m) => (m.self ? '我' : (liveNick.get(String(m.fp || '')) || m.nick || ''));
+    const nickKey = Array.from(liveNick).map(([fp, n]) => fp + ':' + n).join(',');
     const key = shown.length + '|' + shown.map((m) => (m.id || '') + (m.recalled ? 'R' : '')).join(',') +
       '|' + (last ? last.at + '|' + (last.text || '') + '|' + (last.img ? last.img.id : '') +
-        '|' + (last.voice ? last.voice.id : '') : '');
+        '|' + (last.voice ? last.voice.id : '') : '') + '|' + nickKey;
     if (key === lastChatKey) return;
     lastChatKey = key;
 
@@ -1403,10 +1905,10 @@
         html += '<div class="msg sys"><div class="bubble">' + esc(m.text) + '</div></div>';
         continue;
       }
-      const who = esc(m.self ? '我' : (m.nick || '')) + ' · ' + hhmm(m.at);
+      const who = esc(nameOf(m)) + ' · ' + hhmm(m.at);
       if (m.recalled) {
         html += '<div class="msg sys recalled"><div class="bubble">' +
-          (m.self ? '你撤回了一条消息' : esc(m.nick || '对方') + ' 撤回了一条消息') +
+          (m.self ? '你撤回了一条消息' : esc(nameOf(m) || '对方') + ' 撤回了一条消息') +
           '</div></div>';
         continue;
       }
@@ -1451,12 +1953,17 @@
      聊天页可见 + 窗口有焦点才算。切到别的页签 / 切到别的软件都会继续记未读。
      每轮轮询都发一次，兼当心跳：面板被强杀后 4 秒，联机层自动恢复计数。 */
   function syncReading(force) {
+    /* 私聊已读和房间已读是两套状态，必须各自更新。
+       以前这一行在下面的提前 return 之后：没进房间 / 不在聊天页时，
+       私聊的「我在看」永远发不出去，对方那边一直停在「已送达」。 */
+    syncDmReading();
     const on = !!(lastJoined && !$('tab-chat').hidden && document.hasFocus());
     if (!on && !force && readingSent === false) return;
     readingSent = on;
     if (!api.peerCommand) return;
-    api.peerCommand('chat-reading', { on: on }).catch(() => {});
-    syncDmReading();
+    /* 带上房间号：切房后才到的旧心跳不能把新房间的未读清零 */
+    const roomId = (lastStatus && lastStatus.roomId) || '';
+    api.peerCommand('chat-reading', { on: on, roomId: roomId }).catch(() => {});
   }
   window.addEventListener('focus', () => syncReading(true));
   window.addEventListener('blur', () => syncReading(true));
@@ -1464,6 +1971,269 @@
   window.addEventListener('beforeunload', () => {
     try { api.peerCommand('chat-reading', { on: false }); } catch (e) {}
     try { api.peerCommand('dm-read', { on: false }); } catch (e) {}
+  });
+
+  /* ---------------- 信箱 ---------------- */
+  let mailStatus = null;
+  let mailList = [];
+  let mailAt = 0;
+  let mailBusy = false;
+  let mailKey = '';
+
+  function mailStateText(st) {
+    if (!st) return '状态读取失败';
+    if (st.state === 'ready') {
+      const ok = (st.relays || []).filter((r) => r.state === 'ready').length;
+      return '已连接 ' + ok + '/' + (st.relays || []).length + ' 个中继 · 别人可以用这个信箱号加你';
+    }
+    if (st.state === 'starting') return '正在连接中继…';
+    if (st.state === 'degraded') {
+      return st.reason === 'no-relay' ? '没有配置中继：只能本机查看，收发不可用'
+        : '中继暂时连不上：已排队，恢复后自动重试';
+    }
+    if (st.state === 'off') return '在设置里打开「离线信箱」后生成';
+    return '已停止';
+  }
+
+  async function refreshMail() {
+    if (typeof api.peerMail !== 'function' || mailBusy) return;
+    mailBusy = true;
+    try {
+      const st = await api.peerMail('status');
+      if (st && st.ok) mailStatus = st.status || null;
+      if (mailStatus && mailStatus.state !== 'off') {
+        const r = await api.peerMail('inbox');
+        if (r && r.ok) mailList = r.list || [];
+      } else {
+        mailList = [];
+      }
+      renderMail();
+    } catch (e) {
+    } finally {
+      mailBusy = false;
+    }
+  }
+
+  function renderMail() {
+    const st = mailStatus;
+    const on = !!(st && st.state !== 'off');
+    const id = on && st.shortId ? (st.display || st.shortId) : '未开启';
+    $('mailId').textContent = id;
+    $('mailSub').textContent = mailStateText(st);
+    $('mailCopy').disabled = !on || !st.shortId;
+    $('mailAva').textContent = on ? '✉' : '·';
+    $('mailTip').hidden = on;
+    if (!on) {
+      $('mailTip').textContent = '打开后，对方不在线也能把好友申请送到。信箱只在中继上存密文，正文不上传；关掉时不会创建任何文件。';
+    }
+    $('mailCount').textContent = String(mailList.length);
+    /* 没有排队邮件时不显示「重试」：一个永远点不出结果的按钮只会让人怀疑坏了 */
+    const queued = Number(st && st.counts && st.counts.outbox) || 0;
+    $('mailRetry').hidden = queued <= 0;
+    $('mailRotate').hidden = !on;
+    /* 第几代放在副标题里：换过钥匙的人要能看出自己在哪一代 */
+    if (on && st && Number(st.boxGeneration) > 1) {
+      $('mailSub').textContent += ' · 第 ' + st.boxGeneration + ' 代钥匙';
+    }
+    $('mailRetry').textContent = queued > 0 ? '重试未送达（' + queued + '）' : '重试未送达';
+    const badge = $('mailBadge');
+    const n = mailList.length;
+    badge.textContent = n ? String(n) : '';
+    badge.hidden = !n;
+
+    const key = JSON.stringify([on, n, mailList.map((x) => [x.id, x.nick, x.at])]);
+    if (key === mailKey) return;
+    mailKey = key;
+
+    if (!on) {
+      $('mailList').innerHTML = '<div class="mail-empty">信箱关着的时候，收件箱是空的。<br>打开「离线信箱」后，这里的申请会自己出现。</div>';
+      return;
+    }
+    if (!mailList.length) {
+      $('mailList').innerHTML = '<div class="mail-empty">还没有待处理的好友申请。<br>把你的信箱号发给朋友，他们就能加你。</div>';
+      return;
+    }
+    const now = Date.now();
+    $('mailList').innerHTML = mailList.map((x) => {
+      const when = new Date(Number(x.at) || now);
+      const today = new Date(now).toDateString() === when.toDateString();
+      const time = today
+        ? when.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+        : (when.getMonth() + 1) + '/' + when.getDate();
+      const sub = (x.comment ? esc(x.comment) : '想加你为好友') + ' · ' + time;
+      /* 三行式：名字 / 说明 / 按钮。横向排三个按钮会把说明挤成一条竖线，
+         560px 宽的面板里只剩 50px 给文字。 */
+      return '<div class="mail-row" data-mail-fp="' + esc(x.from) + '">' +
+        '<span class="mail-ava" aria-hidden="true">' + esc(String(x.nick || '?').slice(0, 1)) + '</span>' +
+        '<div class="mail-who"><b>' + esc(x.nick || '有人') + '</b><small>' + sub + '</small>' +
+        '<div class="mail-acts">' +
+        '<button class="btn ghost" data-mail-act="deny" data-id="' + esc(x.id) + '">拒绝</button>' +
+        '<button class="btn" data-mail-act="block" data-id="' + esc(x.id) + '" data-fp="' + esc(x.from) + '">拉黑</button>' +
+        '<button class="btn primary" data-mail-act="allow" data-id="' + esc(x.id) + '">同意</button>' +
+        '</div></div></div>';
+    }).join('');
+  }
+
+  async function mailDecide(id, accept) {
+    if (typeof api.peerMail !== 'function') return;
+    const r = await api.peerMail('decide', { id: id, accept: accept === true });
+    if (!r || !r.ok) {
+      chatToast(r && r.reason === 'gone' ? '这条申请已经失效' : '处理失败，请重试', 'bad');
+      await refreshMail();
+      return;
+    }
+    chatToast(accept ? '已同意，正在建立好友通道' : '已拒绝', accept ? 'ok' : '');
+    await refreshMail();
+    await renderFriends(lastStatus);
+  }
+
+  /* 收件箱按钮：一个委托就够。拒绝/拉黑/同意都只发一次请求，
+     成功后立刻重画，不等下一轮轮询。 */
+  document.getElementById('mailList').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-mail-act]');
+    if (!b) return;
+    b.disabled = true;
+    const act = b.dataset.mailAct;
+    if (act === 'allow') return mailDecide(b.dataset.id, true);
+    if (act === 'deny') return mailDecide(b.dataset.id, false);
+    if (act === 'block') {
+      const fp = b.dataset.fp;
+      const r1 = await api.peerMail('decide', { id: b.dataset.id, accept: false });
+      const r2 = await api.peerMail('block', { fp: fp });
+      chatToast(r2 && r2.ok ? '已拉黑，之后他发来的申请会直接丢弃' : '拉黑失败，请重试', r2 && r2.ok ? '' : 'bad');
+      await refreshMail();
+      return;
+    }
+  });
+
+  /* 按信箱号加人：查询目录 → 核对指纹 → 发申请。
+     不自动选第一条：60 bit 碰撞虽然罕见，但选错人就是把申请发给陌生人。 */
+  function mailTip(text, html) {
+    const el = $('mailAddTip');
+    el.hidden = false;
+    if (html) el.innerHTML = text; else el.textContent = text;
+  }
+
+  async function sendMailRequest(c) {
+    const ok = await askConfirm('加为好友',
+      '信箱号 ' + (mailStatus && mailStatus.display ? mailStatus.display : '') +
+      '\n身份指纹 ' + String(c.fp || '').slice(0, 8) + '…\n\n同意后会把你的昵称和申请发到对方信箱；对方的昵称要等他同意后才知道。');
+    if (!ok) return;
+    const r = await api.peerMail('send-request', {
+      fp: c.fp, pub: c.pub, boxPub: c.boxPub, binding: c.binding
+    });
+    if (r && r.ok) {
+      mailTip('申请已发出，等对方上线后处理。状态会显示在下面的收件箱里（对方同意后会出现在好友列表）。');
+    } else {
+      mailTip('没发出去：' + (r && r.reason === 'no-relay' ? '中继没连上，稍后重试' : '请检查信箱号后重试'));
+    }
+  }
+
+  document.getElementById('mailAddBtn').addEventListener('click', async () => {
+    const input = $('mailAddInput');
+    const raw = input.value.trim();
+    if (!raw) { mailTip('先把对方的信箱号贴进来'); input.focus(); return; }
+    const btn = $('mailAddBtn');
+    btn.disabled = true;
+    try {
+      /* 名片链接：自带完整签名绑定，不查目录。
+         不想被短 ID 搜到的人只发这个。 */
+      if (raw.slice(0, 7).toLowerCase() === 'qc://ad') {
+        const c = await api.peerMail('import-card', { text: raw });
+        if (!c || !c.ok) {
+          mailTip(c && c.reason === 'expired' ? '这张名片过期了，让对方重新复制一张'
+            : c && c.reason === 'sig' ? '名片签名不对，可能被改过'
+              : '名片读不出来，检查有没有复制完整');
+          return;
+        }
+        await sendMailRequest(c.candidate);
+        return;
+      }
+      mailTip('正在目录里查这个信箱号…');
+      const r = await api.peerMail('lookup', { shortId: raw });
+      if (!r || !r.ok) {
+        mailTip(r && r.reason === 'check' ? '信箱号校验位不对，检查有没有抄错'
+          : r && (r.reason === 'length' || r.reason === 'alphabet') ? '信箱号格式不对，应该是 13 位'
+            : '查询失败：中继没连上，稍后重试');
+        return;
+      }
+      if (!r.candidates || !r.candidates.length) {
+        mailTip('没找到这个信箱号。可能对方没打开「允许通过信箱号找到我」，或者还没发布绑定。');
+        return;
+      }
+      /* 同代两个信箱 = 冲突。别自动选，先让人核对完整指纹。 */
+      if (r.candidates.some((c) => c.conflict)) {
+        mailTip('这个信箱号下出现了同一代的两个不同地址，可能有人在伪造成换钥。' +
+          '先别加；让对方把「名片链接」直接发给你，导入时能看到完整签名。');
+        return;
+      }
+      if (r.candidates.length === 1) {
+        await sendMailRequest(r.candidates[0]);
+        return;
+      }
+      /* 多条：把选择权交给人，别默认取第一条 */
+      mailTip('这个号对应 ' + r.candidates.length + ' 个身份，选一个：' +
+        r.candidates.map((c, i) => '<button class="btn ghost" data-mail-pick="' + i + '">' +
+          esc(String(c.fp || '').slice(0, 8)) + '…</button>').join(''), true);
+      $('mailAddTip').querySelectorAll('[data-mail-pick]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const c = r.candidates[Number(b.dataset.mailPick)];
+          if (c) sendMailRequest(c);
+        });
+      });
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('mailCopy').addEventListener('click', async () => {
+    const st = mailStatus;
+    if (!st || !st.shortId) return;
+    const text = st.display || st.shortId;
+    try {
+      await navigator.clipboard.writeText(text);
+      chatToast('信箱号已复制：' + text, 'ok');
+    } catch (e) {
+      chatToast('复制失败，请手动选中：' + text, 'bad');
+    }
+  });
+
+  document.getElementById('mailRotate').addEventListener('click', async () => {
+    const ok = await askConfirm('换一把信箱钥匙',
+      '新钥匙立即生效；旧钥匙还会保留 9 天，用来接收这段时间里寄到旧地址的信。\n\n好友会收到一条签名通知，自动换成新地址。如果通知没送到，他们下次查你的信箱号也能找到新钥匙。');
+    if (!ok) return;
+    const r = await api.peerMail('rotate');
+    if (r && r.ok) {
+      chatToast('已换到第 ' + r.generation + ' 代钥匙', 'ok');
+      mailTip('换好了：新钥匙第 ' + r.generation + ' 代，已通知 ' + (r.notified || 0) + ' 位好友。旧钥匙保留到 ' +
+        new Date(Number(r.oldUntil) || Date.now()).toLocaleDateString('zh-CN') + '。');
+    } else {
+      const why = r && r.reason;
+      mailTip(why === 'rot-publish' ? '换钥失败：换钥声明没发出去，旧钥匙仍然有效，稍后重试'
+        : why === 'binding-publish' ? '换钥声明已发出，但新地址没发布成功；再点一次会复用同一把新钥匙'
+          : why === 'busy' ? '已经有一次换钥在进行'
+            : '换钥失败，旧钥匙仍然有效');
+    }
+    await refreshMail();
+  });
+
+  document.getElementById('mailCardCopy').addEventListener('click', async () => {
+    const r = await api.peerMail('card-link');
+    if (!r || !r.ok) { mailTip('名片链接生成失败：' + ((r && r.reason) || '未知')); return; }
+    try {
+      await navigator.clipboard.writeText(r.link);
+      chatToast('名片链接已复制', 'ok');
+      mailTip('名片链接已复制。它不需要对方能搜到你，适合直接发在聊天里。');
+    } catch (e) {
+      mailTip('复制失败，手动选中下面这段：' + r.link);
+    }
+  });
+
+  document.getElementById('mailRetry').addEventListener('click', async () => {
+    if (typeof api.peerMail !== 'function') return;
+    const r = await api.peerMail('retry');
+    chatToast(r && r.ok ? '已重试队列里的邮件' : '重试失败，检查中继连接', r && r.ok ? 'ok' : 'bad');
+    await refreshMail();
   });
 
   async function poll() {
@@ -1477,6 +2247,12 @@
       await renderFriends(r.status);
       await refreshDmStatus();
       if (dmFp) await refreshDm();
+      /* 收件箱：看着这一页时勤一点，否则只为红点更新。
+         900ms 一次 IPC 太浪费，按间隔节流。 */
+      {
+        const gap = $('tab-mail').hidden ? 5000 : 2500;
+        if (Date.now() - mailAt > gap) { mailAt = Date.now(); await refreshMail(); }
+      }
     } finally {
       polling = false;
       syncReading();
@@ -1626,10 +2402,18 @@
   });
 
   $('btnLeave').addEventListener('click', async () => {
+    /* 离开是不可逆的社交动作：屏幕上的聊天会清掉，而且这次启动不会再自动回来
+       （peerJoinIntent 已清）。成熟软件都会先确认一次，别让人手滑。 */
+    const ok = await askConfirm('离开房间',
+      '离开后屏幕上的聊天会清掉（保存到本机的记录还在）。下次启动不会自动回到这个房间，需要用邀请码再进。');
+    if (!ok) return;
     await cmd('leave');
     clearJoinWait();
     obState('', '');
     lastChatKey = '';
+    roomCardKey = '';
+    roomReqKey = '';
+    roomRequests = [];
     poll();
   });
 
@@ -1689,9 +2473,30 @@
     }
   }
 
+  /* 私聊也有一份表情：复用同一份 emojiList，点击直接发到当前会话 */
+  for (const g of emojiList) {
+    if (!g || !Array.isArray(g.list) || !g.list.length) continue;
+    if (g.label) {
+      const h = document.createElement('div');
+      h.className = 'emoji-group';
+      h.textContent = g.label;
+      $('dmEmojiPop').appendChild(h);
+    }
+    for (const e of g.list) {
+      const b = document.createElement('button');
+      b.textContent = e;
+      b.type = 'button';
+      b.title = '发这个表情';
+      b.setAttribute('aria-label', '发送 ' + e);
+      b.addEventListener('click', () => { closeDmEmoji(); sendDm(e); });
+      $('dmEmojiPop').appendChild(b);
+    }
+  }
+
   /* 表情面板：点 😊 开关，点空白处或 Esc 收起 */
   function openEmoji() {
     closeMsgMenu();
+    closeDmEmoji();
     $('emojiPop').hidden = false;
     document.body.classList.add('emoji-open');
     $('btnEmoji').setAttribute('aria-expanded', 'true');
@@ -1703,16 +2508,40 @@
     $('btnEmoji').setAttribute('aria-expanded', 'false');
     $('btnEmoji').classList.remove('on');
   }
+  function openDmEmoji() {
+    closeEmoji();
+    closeMsgMenu();
+    $('dmEmojiPop').hidden = false;
+    $('dmEmoji').setAttribute('aria-expanded', 'true');
+    $('dmEmoji').classList.add('on');
+  }
+  function closeDmEmoji() {
+    $('dmEmojiPop').hidden = true;
+    $('dmEmoji').setAttribute('aria-expanded', 'false');
+    $('dmEmoji').classList.remove('on');
+  }
   $('btnEmoji').addEventListener('click', (e) => {
     e.stopPropagation();
     if ($('emojiPop').hidden) openEmoji(); else closeEmoji();
   });
-  document.addEventListener('click', (e) => {
-    if ($('emojiPop').hidden) return;
-    if (e.target.closest('#emojiPop') || e.target.closest('#btnEmoji')) return;
-    closeEmoji();
+  $('dmEmoji').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if ($('dmEmojiPop').hidden) openDmEmoji(); else closeDmEmoji();
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeEmoji(); });
+  document.addEventListener('click', (e) => {
+    if (!$('emojiPop').hidden &&
+      !e.target.closest('#emojiPop') && !e.target.closest('#btnEmoji')) closeEmoji();
+    if (!$('dmEmojiPop').hidden &&
+      !e.target.closest('#dmEmojiPop') && !e.target.closest('#dmEmoji')) closeDmEmoji();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if ($('emojiPop').hidden && $('dmEmojiPop').hidden) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeEmoji();
+    closeDmEmoji();
+  });
 
   /* 输入框从单行 input 换成可自增高的 textarea：
      以前 maxlength=60 会在第 60 个字符直接截断（中文 + 标点很容易提前撞到），
@@ -1777,18 +2606,61 @@
   const PHOTO_EDGE = 1600;
   const PHOTO_MAX_B64 = 620 * 1024;
 
-  function fileToBitmap(file) {
-    return createImageBitmap(file).catch(() => new Promise((res, rej) => {
+  /* 三条解码路径依次试：createImageBitmap 最快；失败退回 blob <img>；
+     再不行用 FileReader 转 dataURL 再 decode —— 有的机器上 blob 通道被
+     安全软件拦了，但 dataURL 能过（背景图和聊天照片都吃这条链）。 */
+  function blobToImage(file) {
+    return new Promise((res, rej) => {
       const url = URL.createObjectURL(file);
       const im = new Image();
       im.onload = () => { URL.revokeObjectURL(url); res(im); };
-      im.onerror = (e) => { URL.revokeObjectURL(url); rej(e); };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('decode')); };
       im.src = url;
-    }));
+    });
   }
 
-  async function preparePhoto(file) {
-    if (!file || !/^image\//.test(String(file.type || ''))) throw new Error('not-image');
+  function dataUrlToImage(file) {
+    return new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const im = new Image();
+        im.onload = () => res(im);
+        im.onerror = () => rej(new Error('decode'));
+        im.src = String(fr.result || '');
+      };
+      fr.onerror = () => rej(new Error('decode'));
+      fr.readAsDataURL(file);
+    });
+  }
+
+  async function fileToBitmap(file) {
+    try { return await createImageBitmap(file); } catch (e) {}
+    try { return await blobToImage(file); } catch (e) {}
+    return await dataUrlToImage(file);
+  }
+
+  /* 失败提示要分清「图的问题」还是「程序的问题」。
+     以前一律回「这张图读不出来」，于是桌宠主进程还是旧版（没有背景通道）时，
+     用户会一直换图——换一百张也一样。 */
+  function failText(e, fallback) {
+    const msg = String((e && (e.message || e)) || '');
+    if (/No handler registered|not been registered|has been destroyed|object has been destroyed/i.test(msg)) {
+      return '背景功能还没加载完，重启一次桌宠再试';
+    }
+    if (msg === 'not-image') return '这不是图片文件，换一张 PNG / JPG';
+    if (msg === 'bad-image') return '这张图是空的或已损坏，换一张试试';
+    if (msg === 'decode') return '这张图的格式读不出来，换一张试试';
+    if (/ENOSPC|EACCES|EPERM|EROFS/i.test(msg)) return '存不下这张图，检查磁盘空间或权限';
+    return fallback;
+  }
+
+  async function preparePhoto(file, maxB64) {
+    const cap = Number(maxB64) > 0 ? Number(maxB64) : PHOTO_MAX_B64;
+    /* Windows 的 MIME 表偶尔是空的（.jpg 报不出 image/jpeg），
+       这时按扩展名放行，别让一张正常照片卡在「不是图片」上。 */
+    const mime = String((file && file.type) || '').toLowerCase();
+    const byExt = /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(String((file && file.name) || ''));
+    if (!file || (!/^image\//.test(mime) && !byExt)) throw new Error('not-image');
     const bmp = await fileToBitmap(file);
     const sw = bmp.width || bmp.naturalWidth;
     const sh = bmp.height || bmp.naturalHeight;
@@ -1809,7 +2681,7 @@
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(bmp, 0, 0, w, h);
       data = canvas.toDataURL('image/jpeg', quality);
-      if (data.length <= PHOTO_MAX_B64) break;
+      if (data.length <= cap) break;
       /* 先降画质再降尺寸：降尺寸对小字更伤 */
       if (quality > 0.62) quality -= 0.1;
       else edge = Math.round(edge * 0.78);
@@ -1832,7 +2704,8 @@
       chatToast('照片已发出', 'ok');
       setTimeout(poll, 500);
     } catch (e) {
-      chatToast('这张图片读不出来，换一张试试', 'bad');
+      console.warn('[photo] 处理失败', e);
+      chatToast(failText(e, '这张图片读不出来，换一张试试'), 'bad');
     } finally {
       sendingPhoto = false;
     }
@@ -1847,12 +2720,19 @@
   /* 直接 Ctrl+V 粘贴截图：聊天窗里最顺手的发图方式。
      只在聊天页生效 —— 在设置页粘邀请码不该顺手发出一张图。 */
   document.addEventListener('paste', (e) => {
-    if ($('composer').hidden || $('tab-chat').hidden) return;
     const items = (e.clipboardData && e.clipboardData.items) || [];
+    /* 私聊页优先：不要把截图发到房间去 */
+    if (!dmFp || $('tab-dm').hidden) {
+      if ($('composer').hidden || $('tab-chat').hidden) return;
+    }
     for (const it of items) {
       if (it.type && it.type.indexOf('image/') === 0) {
         const f = it.getAsFile();
-        if (f) { e.preventDefault(); sendPhoto(f); }
+        if (f) {
+          e.preventDefault();
+          if (dmFp && !$('tab-dm').hidden) sendDmPhoto(f);
+          else sendPhoto(f);
+        }
         return;
       }
     }
@@ -1864,6 +2744,13 @@
     if (!f) return;
     e.preventDefault();
     sendPhoto(f);
+  });
+  $('dmLog').addEventListener('dragover', (e) => { e.preventDefault(); });
+  $('dmLog').addEventListener('drop', (e) => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    e.preventDefault();
+    sendDmPhoto(f);
   });
 
   /* ---------------- 我的留言（木牌） ---------------- */
@@ -1942,6 +2829,332 @@
 
   /* ---------------- 设置 ---------------- */
 
+  /* ---------------- 聊天外观 ----------------
+   * 皮肤和背景都是纯展示：改完立刻作用到两个聊天区，再单独落盘。
+   * 不等设置页的「保存」—— 外观类的东西拖一下滑块就该看到结果。 */
+  const SKINS = ["plain", "cat", "dog", "cloud", "pixel", "linen", "jade", "rose", "noir", "frost"];
+  const PRESET_BG = {"dusk": 1, "mint": 1, "paper": 1, "stars": 1, "sakura": 1, "aurora": 1, "ocean": 1, "sand": 1, "lavender": 1, "rain": 1, "forest": 1, "moon": 1, "peach": 1, "ink": 1, "glacier": 1};
+  const bgCache = new Map();
+  const isCustomBg = (id) => /^bg-[a-f0-9]{8,24}$/.test(String(id || ''));
+
+  /* 取一张自定义背景。id 是图，key 是哪个会话在用：
+     回包要拿这个会话「当前」的背景来比对，不能拿全局默认值——
+     会话自己设的背景跟 cfg.peerChatBg 不是一回事，比错了就会被当成过期丢掉，
+     表现就是「切进来不显示，切走再回来才出现」（第二次命中缓存）。 */
+  async function loadBgImage(id, key) {
+    const k = key === undefined ? currentBgKey() : key;
+    const still = () => lookFor(k).bg === id;
+    const cached = bgCache.get(id);
+    if (cached) {
+      if (still()) document.body.style.setProperty('--chat-bg', 'url("' + cached + '")');
+      return;
+    }
+    if (!api.chatBgGet) return;
+    /* 先清掉上一条会话的图，别在加载的几十毫秒里串脸 */
+    if (still()) document.body.style.removeProperty('--chat-bg');
+    try {
+      const r = await api.chatBgGet(id);
+      if (!r || !r.ok || !r.data) return;
+      bgCache.set(id, r.data);
+      if (still()) document.body.style.setProperty('--chat-bg', 'url("' + r.data + '")');
+    } catch (e) {}
+  }
+
+  /* ---------------- 每个聊天各自的背景 ----------------
+   * 房间一份、每个好友一份：换私聊背景不该把群聊也换掉。
+   * 没单独设过的会话回落到设置页里的「默认聊天背景」。 */
+  let chatLooks = { room: {}, friends: {} };
+  let bgTarget = 'room';
+  /* 会话背景服务能不能用。false 时浮层里明确写出来，
+     否则用户只会看到「点了没反应」。 */
+  let lookReady = true;
+  const BG_PRESETS = [["", "无"], ["dusk", "暮色"], ["mint", "薄荷"], ["paper", "纸纹"], ["stars", "星空"], ["sakura", "夜樱"], ["aurora", "极光"], ["ocean", "深海"], ["sand", "沙丘"], ["lavender", "雾紫"], ["rain", "雨窗"], ["forest", "林间"], ["moon", "月白"], ["peach", "桃雾"], ["ink", "水墨"], ["glacier", "冰川"]];
+  const clampNum = (v, lo, hi, def) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
+  };
+
+  /* 解析某个会话实际生效的外观。key: 'room' | 好友 fp | '__default__' */
+  function lookFor(key) {
+    const conf = cfg || {};
+    const def = {
+      bg: String(conf.peerChatBg || ''),
+      blur: clampNum(conf.peerChatBgBlur == null ? 6 : conf.peerChatBgBlur, 0, 24, 6),
+      dim: clampNum(conf.peerChatBgDim == null ? 20 : conf.peerChatBgDim, 0, 80, 20),
+      fit: conf.peerChatBgFit === 'contain' || conf.peerChatBgFit === 'tile' ? conf.peerChatBgFit : 'cover',
+      skin: SKINS.indexOf(conf.peerBubbleSkin) >= 0 ? conf.peerBubbleSkin : 'plain',
+      font: ['s', 'm', 'l'].indexOf(conf.peerChatFont) >= 0 ? conf.peerChatFont : 'm'
+    };
+    if (!key || key === '__default__') return def;
+    const own = (key === 'room' ? chatLooks.room : chatLooks.friends[key]) || {};
+    return {
+      bg: own.bg !== undefined ? own.bg : def.bg,
+      blur: own.blur !== undefined ? own.blur : def.blur,
+      dim: own.dim !== undefined ? own.dim : def.dim,
+      fit: own.fit || def.fit,
+      skin: own.skin || def.skin,
+      font: own.font || def.font
+    };
+  }
+
+  const currentBgKey = () => (dmFp ? dmFp : 'room');
+
+  function paintBgVars(prefix, lk) {
+    const body = document.body;
+    body.style.setProperty('--' + prefix + '-blur', lk.blur + 'px');
+    body.style.setProperty('--' + prefix + '-dim', String(lk.dim / 100));
+    /* 内置插画由 CSS 完整等比显示；这里的填充方式只作用于上传照片。 */
+    if (lk.fit === 'cover') {
+      body.style.removeProperty('--' + prefix + '-bg-size');
+      body.style.removeProperty('--' + prefix + '-bg-repeat');
+    } else {
+      body.style.setProperty('--' + prefix + '-bg-size', lk.fit === 'tile' ? 'auto' : 'contain');
+      body.style.setProperty('--' + prefix + '-bg-repeat', lk.fit === 'tile' ? 'repeat' : 'no-repeat');
+    }
+  }
+
+  function applyLook(c, key) {
+    const body = document.body;
+    /* 皮肤、字号、背景全部按会话取：在哪个聊天里改就只影响哪个聊天 */
+    const useKey = key === undefined ? currentBgKey() : key;
+    const lk = lookFor(useKey);
+    body.dataset.bubble = SKINS.indexOf(lk.skin) >= 0 ? lk.skin : 'plain';
+    body.dataset.chatfont = ['s', 'm', 'l'].indexOf(lk.font) >= 0 ? lk.font : 'm';
+    paintBgVars('chat', lk);
+
+    const bg = String(lk.bg || '');
+    if (PRESET_BG[bg]) {
+      body.dataset.chatbg = bg;
+      body.dataset.chatbgOn = '1';
+      body.style.setProperty('--chat-bg-on', '1');
+      body.style.removeProperty('--chat-bg');   // 预设的图由 CSS 类给
+    } else if (isCustomBg(bg)) {
+      body.dataset.chatbg = 'custom';
+      body.dataset.chatbgOn = '1';
+      body.style.setProperty('--chat-bg-on', '1');
+      loadBgImage(bg, useKey);
+    } else {
+      body.dataset.chatbg = '';
+      body.dataset.chatbgOn = '';
+      body.style.setProperty('--chat-bg-on', '0');
+      body.style.removeProperty('--chat-bg');
+    }
+  }
+
+  async function loadChatLooks() {
+    if (!api.chatLookGet) { lookReady = false; return; }
+    try {
+      const r = await api.chatLookGet();
+      if (r && r.ok && r.looks) {
+        chatLooks = { room: r.looks.room || {}, friends: r.looks.friends || {} };
+        lookReady = true;
+        applyLook(cfg);
+      }
+    } catch (e) {
+      /* 主进程还是旧版（没有 chat-look-* 通道）时会走到这里。
+         静默失败的结果是「点背景什么都不发生」，比报错还难查。 */
+      lookReady = false;
+      console.warn('[chat-look] 读取会话背景失败', e);
+    }
+  }
+
+  async function saveChatLook(key, patch) {
+    if (!api.chatLookSet) { lookReady = false; chatToast('背景功能还没加载完，重启一次桌宠再试', 'bad'); return null; }
+    let r;
+    try {
+      r = await api.chatLookSet(key, patch);
+    } catch (e) {
+      lookReady = false;
+      console.warn('[chat-look] 保存失败', e);
+      chatToast(failText(e, '这个聊天的背景没存下来，再试一次'), 'bad');
+      return null;
+    }
+    if (r && r.ok) {
+      const saved = r.looks && (key === 'room' ? r.looks.room : (r.looks.friends || {})[key]);
+      if (!saved || Object.keys(patch).some((field) => saved[field] !== patch[field])) {
+        chatToast('新外观还没加载：请从托盘退出桌宠后重新启动，再选择一次', 'bad');
+        return null;
+      }
+      chatLooks = r.looks || chatLooks;
+      lookReady = true;
+      applyLook(cfg);
+      return r;
+    }
+    chatToast('这个聊天的背景没存下来，再试一次', 'bad');
+    return r || null;
+  }
+
+  /* ---- 聊天背景浮层：改的是 bgTarget 这个会话，别的会话不受影响 ---- */
+  function bgTargetName(key) {
+    if (key === 'room') return '房间聊天';
+    const f = friendRows.find((x) => x.fp === key);
+    return ((f && f.nick) || (dmInfo && dmInfo.nick) || '好友') + ' 的私聊';
+  }
+
+  function renderBgPopList(lk) {
+    const list = $('bgPopList');
+    const cur = String(lk.bg || '');
+    list.innerHTML = BG_PRESETS.map(([id, name]) =>
+      '<button class="bgpick' + (cur === id ? ' on' : '') + '" data-pop-bg="' + id + '" type="button">' +
+      '<i class="' + (id ? 'bg' + id : 'bgnone') + '"></i><span>' + name + '</span></button>'
+    ).join('') +
+      '<button class="bgpick' + (isCustomBg(cur) ? ' on' : '') + '" id="bgPopUp" type="button">' +
+      '<i class="bgup">＋</i><span>上传</span></button>';
+    for (const b of list.querySelectorAll('[data-pop-bg]')) {
+      b.addEventListener('click', () => pickPopBg(b.dataset.popBg));
+    }
+    $('bgPopUp').addEventListener('click', () => { try { $('bgPopFile').click(); } catch (e) {} });
+  }
+
+  async function pickPopBg(id) {
+    /* 选「无」也要写进会话配置：空串表示「这个聊天不要背景」，
+       和「没设过、跟着默认走」是两回事。 */
+    await saveChatLook(bgTarget, PRESET_BG[id] ? { bg: id, blur: 0, dim: 0 } : { bg: id });
+    const selected = lookFor(bgTarget);
+    $('bgPopBlur').value = selected.blur;
+    $('bgPopBlurVal').textContent = selected.blur;
+    $('bgPopDim').value = selected.dim;
+    $('bgPopDimVal').textContent = selected.dim;
+    renderBgPopList(lookFor(bgTarget));
+  }
+
+  function openBgPop(key, anchor) {
+    if (!key) return;
+    bgTarget = key;
+    const lk = lookFor(key);
+    $('bgPopWho').textContent = bgTargetName(key);
+    /* 服务不可用时把话写在浮层里，而不是让用户对着能点但没反应的按钮；
+       没单独设过时说清「现在跟的是默认」，免得以为已经给这个聊天设过了 */
+    const tip = $('bgPopTip');
+    if (tip) {
+      const own = (key === 'room' ? chatLooks.room : chatLooks.friends[key]) || {};
+      const inherited = own.bg === undefined && String((cfg || {}).peerChatBg || '') !== '';
+      tip.textContent = !lookReady ? '背景服务没加载完 · 重启桌宠后再改'
+        : inherited ? '当前跟随默认背景' : '只影响当前聊天';
+      tip.classList.toggle('warn', !lookReady);
+    }
+    renderBgPopList(lk);
+    $('bgPopBlur').value = String(lk.blur);
+    $('bgPopDim').value = String(lk.dim);
+    $('bgPopBlurVal').textContent = lk.blur;
+    $('bgPopDimVal').textContent = lk.dim;
+    $('bgPop').hidden = false;
+    if (anchor) {
+      const r = anchor.getBoundingClientRect();
+      const b = $('bgPop').getBoundingClientRect();
+      $('bgPop').style.left = Math.max(8, Math.min(r.right - b.width, window.innerWidth - b.width - 8)) + 'px';
+      $('bgPop').style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - b.height - 8)) + 'px';
+    }
+  }
+
+  function closeBgPop() {
+    if (!$('bgPop').hidden) $('bgPop').hidden = true;
+  }
+
+  $('bgPopBlur').addEventListener('input', () => {
+    $('bgPopBlurVal').textContent = $('bgPopBlur').value;
+    document.body.style.setProperty('--chat-blur', $('bgPopBlur').value + 'px');
+  });
+  $('bgPopBlur').addEventListener('change', () => saveChatLook(bgTarget, { blur: Number($('bgPopBlur').value) }));
+  $('bgPopDim').addEventListener('input', () => {
+    $('bgPopDimVal').textContent = $('bgPopDim').value;
+    document.body.style.setProperty('--chat-dim', String(Number($('bgPopDim').value) / 100));
+  });
+  $('bgPopDim').addEventListener('change', () => saveChatLook(bgTarget, { dim: Number($('bgPopDim').value) }));
+
+  $('bgPopReset').addEventListener('click', async () => {
+    if (!api.chatLookReset) { chatToast('背景功能还没加载完，重启一次桌宠再试', 'bad'); return; }
+    let r;
+    try {
+      r = await api.chatLookReset(bgTarget, 'bg');   // 只清背景，皮肤/字号留着
+    } catch (e) {
+      console.warn('[chat-look] 恢复默认失败', e);
+      chatToast(failText(e, '没能恢复默认，再试一次'), 'bad');
+      return;
+    }
+    if (!r || !r.ok) { chatToast('没能恢复默认，再试一次', 'bad'); return; }
+    chatLooks = r.looks || chatLooks;
+    applyLook(cfg);
+    const lk = lookFor(bgTarget);
+    renderBgPopList(lk);
+    $('bgPopBlur').value = String(lk.blur);
+    $('bgPopDim').value = String(lk.dim);
+    $('bgPopBlurVal').textContent = lk.blur;
+    $('bgPopDimVal').textContent = lk.dim;
+    chatToast('已恢复默认背景');
+  });
+
+  /* 两个上传入口（会话浮层 / 设置页默认值）共用一条流程。
+     「解码」「存盘」「应用并落配置」三段分开 catch：三段都会失败，
+     但只有第一段该怪图片。以前三段混在一个 catch 里，
+     主进程没这个通道时也会说「这张图读不出来」，让人一直换图。 */
+  async function applyUploadedBg(file, o) {
+    let p;
+    try {
+      p = await preparePhoto(file, 900 * 1024);
+    } catch (e) {
+      console.warn('[chat-bg] 解码失败', e);
+      chatToast(failText(e, '这张图读不出来，换一张试试'), 'bad');
+      return;
+    }
+    let r;
+    try {
+      r = await api.chatBgSave({ data: p.data });
+    } catch (e) {
+      console.warn('[chat-bg] 保存失败', e);
+      chatToast(failText(e, '背景没存下来，换一张试试'), 'bad');
+      return;
+    }
+    if (!r || !r.ok) {
+      const why = r && r.reason;
+      chatToast(why === 'size' ? '这张图太大了，换一张'
+        : why === 'decode' ? '这张图的格式读不出来，换一张试试'
+          : why === 'write' ? '背景存不下来，检查磁盘空间或权限'
+            : '背景没存下来，换一张试试', 'bad');
+      return;
+    }
+    const dimInput = o.dimInput || { value: '' };
+    let dim = Number(dimInput.value) || 30;
+    let bumped = false;
+    /* 亮底压白字是最典型的翻车方式：平均亮度超过 0.62 就自动加深遮罩 */
+    if (Number(r.lum) > 0.62 && dim < 55) { dim = 55; bumped = true; }
+    try {
+      await o.commit(r.id, dim);
+    } catch (e) {
+      console.warn('[chat-bg] 应用失败', e);
+      chatToast('背景存下来了，但没能应用，切回来再试一次', 'bad');
+      return;
+    }
+    bgCache.delete(r.id);
+    try { o.after(dim); } catch (e) {}
+    chatToast(bumped ? '背景有点亮，已自动加深遮罩' : '背景已应用', 'ok');
+  }
+
+  $('bgPopFile').addEventListener('change', async () => {
+    const f = $('bgPopFile').files && $('bgPopFile').files[0];
+    $('bgPopFile').value = '';
+    if (!f) return;
+    if (!api.chatBgSave) { chatToast('这个版本还不支持自定义背景', 'bad'); return; }
+    chatToast('正在处理背景…');
+    await applyUploadedBg(f, {
+      dimInput: $('bgPopDim'),
+      commit: (id, dim) => saveChatLook(bgTarget, { bg: id, dim: dim }),
+      after: () => {
+        const lk = lookFor(bgTarget);
+        $('bgPopDim').value = String(lk.dim);
+        $('bgPopDimVal').textContent = lk.dim;
+        renderBgPopList(lk);
+      }
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    if ($('bgPop').hidden) return;
+    /* 菜单项点完会冒泡到这里；不排除它，浮层会「刚打开就被自己关掉」 */
+    if (e.target.closest('#bgPop') || e.target.closest('#convMenu')) return;
+    closeBgPop();
+  });
+
   function fillCfg(c) {
     cfg = c || {};
     $('sNick').value = cfg.peerNick || '';
@@ -1965,6 +3178,7 @@
     setSw($('swActivity'), cfg.peerShareActivity !== false);
 
     renderMyNote();
+    applyLook(cfg);
 
     const ob = $('obNick');
     if (!ob.value) ob.value = cfg.peerNick || '';
@@ -2050,12 +3264,16 @@
       peerAllowDing: swOn($('swDing')),
       peerShareActivity: swOn($('swActivity'))
     };
+    const oldNick = String((cfg && cfg.peerNick) || '');
     const r = await cmd('set', patch);
     if (r && r.ok) {
+      const nickChanged = String(patch.peerNick || '') !== oldNick;
       cfg = Object.assign({}, cfg, r.cfg || patch);
       syncSwitches(r.cfg);
       renderMyNote();
-      toast('已保存' + (patch.peerNick !== undefined ? '（昵称重进房间后同步）' : ''), 'ok');
+      /* 昵称现在会立刻同步给好友、并给同房间的人重播 hello，
+         不再是「重进房间后同步」。只有真的改了才提这一句。 */
+      toast('已保存' + (nickChanged ? '（昵称已同步）' : ''), 'ok');
       poll();
     } else {
       const err = r && r.errors && r.errors[0];
@@ -2099,6 +3317,9 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (!$('bgPop').hidden) { e.preventDefault(); closeBgPop(); return; }
+      if (!$('convMenu').hidden) { e.preventDefault(); $('convMenu').hidden = true; return; }
+      if (!$('confirmModal').hidden) { e.preventDefault(); return; }
       /* 授权卡优先：Esc 先收卡片，别把整个面板关了 */
       if (!$('micMask').hidden) { e.preventDefault(); hideMicSheet(); return; }
       /* 录音优先：Esc 取消录音，别顺手把面板关了 */
@@ -2119,6 +3340,7 @@
   /* 打开时如果已经在房里，直接停在聊天页 */
   (async function boot() {
     await loadCfg();
+    await loadChatLooks();
     await poll();
     if ($('onboard').hidden) {
       setTimeout(() => { try { $('text').focus(); } catch (e) {} }, 120);

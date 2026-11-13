@@ -100,3 +100,20 @@ test('默认不限频率：连着发 8 次都不会被冷却或上限挡住', ()
     r._mark('fp-a', t);
   }
 });
+
+test('普通切房只收效果，不进 30 分钟拒绝期', () => {
+  const r = mk();
+  r.cancel('switch');
+  assert.equal(r.status().panicUntil, 0, 'cancel 不能顺带写 panicUntil');
+  assert.equal(r.canRun(1, 'fp-a', Date.now()).ok, true);
+});
+
+test('cancel 会杀掉正在跑的系统效果并清空子进程表', () => {
+  const r = mk();
+  let killed = 0;
+  r.children.add({ kill() { killed++; } });
+  r.cancel('leave');
+  assert.equal(killed, 1);
+  assert.equal(r.children.size, 0);
+  assert.equal(r.lastCancel.reason, 'leave');
+});

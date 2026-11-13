@@ -498,6 +498,60 @@
             </div>
             <button class="sw on" id="swAutoJoin" role="switch" aria-checked="true" aria-label="启动时回到上次的房间"></button>
           </div>
+          <p class="pane-hint" id="autoJoinHint" style="margin:6px 0 0;display:none">
+            上次是你自己离开房间的，这次启动不会自动进去。在好友面板里手动进一次，或者把上面这个开关关掉再打开，就会恢复自动进入。
+          </p>
+        </div>
+
+        <div class="grp sec">
+          <div class="grp-t">离线信箱（测试中）</div>
+          <p class="pane-hint" style="margin:0 0 8px">
+            打开后你会有一个 13 位的「信箱号」。对方不在线也能把好友申请送到，
+            消息内容是加密的，中继只能看到「谁在什么时候收了一封信」。
+            关掉时不会创建任何文件，也不连中继。
+          </p>
+
+          <div class="swrow">
+            <div class="swtxt">
+              <b>启用离线信箱</b>
+              <span>生成信箱钥匙，并在「好友面板 → 信箱」显示信箱号</span>
+            </div>
+            <button class="sw" id="swMailbox" role="switch" aria-checked="false" aria-label="启用离线信箱"></button>
+          </div>
+
+          <div class="swrow">
+            <div class="swtxt">
+              <b>允许通过信箱号找到我</b>
+              <span>发布一条签名绑定。关掉后只能用名片链接，别人搜不到你</span>
+            </div>
+            <button class="sw" id="swDiscover" role="switch" aria-checked="false" aria-label="允许通过信箱号找到我"></button>
+          </div>
+
+          <div class="swrow">
+            <div class="swtxt">
+              <b>陌生人申请时提醒我</b>
+              <span>关掉仍然会收到，只是不冒泡、不响铃</span>
+            </div>
+            <button class="sw on" id="swMailAccept" role="switch" aria-checked="true" aria-label="陌生人申请时提醒我"></button>
+          </div>
+
+          <div class="swrow">
+            <div class="swtxt">
+              <b>对方离线时保留正文</b>
+              <span>关掉只留「有一条消息」的元数据，正文不落盘；打开才能补发原话</span>
+            </div>
+            <button class="sw" id="swMailKeep" role="switch" aria-checked="false" aria-label="对方离线时保留正文"></button>
+          </div>
+
+          <div class="row">
+            <label style="flex:1">
+              信箱中继（逗号分隔，留空用内置两个）
+              <input id="mailRelays" placeholder="wss://relay.damus.io, wss://nos.lol" autocomplete="off" />
+            </label>
+          </div>
+          <p class="pane-hint" style="margin:6px 0 0">
+            自定义中继只接受 <b>wss://</b>。公共中继可能随时清理旧事件，未送达的邮件会在本机排队重试。
+          </p>
         </div>
 
         <div class="grp sec">

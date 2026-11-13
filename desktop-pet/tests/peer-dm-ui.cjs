@@ -24,6 +24,7 @@ ipcMain.handle('peer:command',(_e,a,q)=>{
  return {ok:true};
 });
 ipcMain.handle('update:status',()=>({ok:true,status:{}}));
+ipcMain.handle('peer:chat-look-get', () => ({ ok: true, looks: { room: {}, friends: {} } }));
 ipcMain.handle('peer:voice-src',()=>({ok:false}));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 app.whenReady().then(async()=>{

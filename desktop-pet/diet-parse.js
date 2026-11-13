@@ -27,6 +27,13 @@ const SLOT_RULES = [
    不这么挡，「蛋白粉」会被当成蛋清，「草莓牛奶」会被拆成草莓 + 牛奶。 */
 const FORM_CHAR = /[粉浆露饮汁奶粉水茶酒膏丸片棒饼糕卷精干]/;
 
+/* 前后紧挨着这些字，说明匹配到的是独立的一份食物；否则它很可能只是长词的一段：
+   「咖喱|面包|鸡」里的「面包」不该单独成项。只放量词、动词、连接词和数字。 */
+const OK_NEIGHBOR = /[份碗个杯盘根串块片袋包瓶罐只条勺把盒颗粒张克毫升斤一二三四五六七八九十几半了的吃喝点要加和跟与配还再又大小多少我他她它]/;
+
+/* 说「吃了什么」时这些词不携带食物信息，判断「有没有没认出来的东西」时要先去掉 */
+const FILLER = /(我们|我|今天|昨天|刚才|早上|中午|下午|晚上|早饭|午饭|晚饭|早餐|午餐|晚餐|加餐|夜宵|吃了|喝了|吃|喝|点|份|碗|个|杯|盘|根|串|块|片|袋|包|瓶|罐|只|条|勺|把|盒|颗|粒|张|一|二|三|四|五|六|七|八|九|十|半|几|两|的|了|还|和|跟|与|加|配|再|又|大|小|多|少|大概|约|左右)/g;
+
 /* 用户直接给热量：「这顿 50 大卡」「200kcal」「650 千焦」 */
 function parseKcal(input) {
   const text = String(input == null ? '' : input);
@@ -132,7 +139,7 @@ const CANDS = candidates();
  */
 function parseMeal(input) {
   const text = normalize(input);
-  if (!text) return { slot: detectSlot(''), items: [], leftover: '', hit: false, kcal: 0 };
+  if (!text) return { slot: detectSlot(''), items: [], leftover: '', hit: false, kcal: 0, unexplained: false };
 
   const slot = detectSlot(text);
   const lower = text.toLowerCase();
@@ -157,6 +164,12 @@ function parseMeal(input) {
       }
       // 后面还接着「粉/片/饼/奶…」：这是更长的一个词，别拿词根冒充
       if (FORM_CHAR.test(lower[end] || '')) continue;
+      /* 前后都是汉字、又都不是量词/连接词：多半是更长词的一段。
+         「一份咖喱面包鸡」里的「面包」就属于这种，不能单独记成面包。 */
+      const prevCh = lower[at - 1] || '';
+      const nextCh = lower[end] || '';
+      if (/[\u4e00-\u9fa5]/.test(prevCh) && !OK_NEIGHBOR.test(prevCh)) continue;
+      if (/[\u4e00-\u9fa5]/.test(nextCh) && !OK_NEIGHBOR.test(nextCh)) continue;
       used.push([at, end]);
       /* 前后都找一下：「喝了50克蛋白粉」和「蛋白粉30克」都得认。
          明确写了克数的优先于「一杯」这种量词。 */
@@ -205,7 +218,23 @@ function parseMeal(input) {
   }
 
   for (const it of merged) delete it.at;
-  return { slot, items: merged, leftover: '', hit: merged.length > 0, kcal: parseKcal(input) };
+
+  /* 把认出来的词从原句里挖掉，剩下的如果还有成串的汉字，说明这句里
+     有别的东西没认出来（新菜名、没进库的食物）。上层据此决定要不要问模型：
+     以前只要认出一个带份量的菜就直接入账，剩下的整段被静默丢掉。 */
+  const mask = new Array(text.length).fill(false);
+  for (const [a, b] of used) for (let i = a; i < b && i < text.length; i++) mask[i] = true;
+  const rest = text
+    .split('')
+    .map((ch, i) => (mask[i] ? '\u0000' : ch))
+    .join('')
+    .replace(/\u0000/g, ' ')
+    .replace(FILLER, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const unexplained = /[\u4e00-\u9fa5]{2,}/.test(rest);
+
+  return { slot, items: merged, leftover: rest, hit: merged.length > 0, kcal: parseKcal(input), unexplained };
 }
 
 module.exports = { parseMeal, parseKcal, detectSlot, quantityBefore, normalize, UNIT_G };

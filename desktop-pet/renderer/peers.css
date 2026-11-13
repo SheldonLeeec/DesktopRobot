@@ -34,6 +34,11 @@
   height: 0;
   transform-origin: 0 0;
   will-change: transform;
+  /* scale() 会新建层叠上下文，里面所有 z-index（气泡 12、铃铛 6）
+     都只在这个盒子里比大小；盒子自己不写 z-index 就是 auto(0)，
+     会被木牌的 z-index:2 整块盖住 —— 表现就是「气泡显示在牌子下面」。
+     抬到 3：宠物和它的气泡压在木牌（2）上面，铃铛（6）仍在最上。 */
+  z-index: 3;
 }
 
 /* 抵消 80-mascot 的 fixed/right/bottom，把底边中点对到 scale 原点 */

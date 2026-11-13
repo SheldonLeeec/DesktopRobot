@@ -3,9 +3,10 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const P = require('../peer-proto');
+const D = require('../peer-discovery');
 function client() {
   const sent = [], timers = [];
-  const Q = { proto: P, mascot: { getEl: () => ({ dataset: {} }) }, S: {}, motion: { actions: {} } };
+  const Q = { proto: P, discovery: D, mascot: { getEl: () => ({ dataset: {} }) }, S: {}, motion: { actions: {} } };
   const api = { onAnchor() {}, onPeerCmd() {}, sendPeerLog() {}, sendPeerFrame() {}, peerCommand: async () => ({ ok: false, why: 'degraded' }) };
   const window = { __QC: Q, petAPI: api, screen: {} };
   const context = { window, performance, console, document: {}, setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length; }, clearTimeout() {} };

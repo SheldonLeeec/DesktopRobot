@@ -22,6 +22,12 @@
     peerNote:       { type: 'string', max: 24,  def: '' },
     peerLastRoom:   { type: 'string', max: 512, def: '', secret: true },
     peerAutoJoin:   { type: 'bool',   def: true },
+    /* 「下次开机自动进上次的房间」的意图。和 peerAutoJoin 是两件事：
+       peerAutoJoin 是用户在设置里的总开关，这个是「我上次是自己退出的」这一事实。
+       主动退房 / 紧急停止会把它清掉，peerLastRoom 仍然保留 ——
+       用户还能在面板里手动再进，只是不会被自动带回去。
+       以前没有这个字段，退房后重启（或面板页面重载）又会被开机流程拉回原房间。 */
+    peerJoinIntent: { type: 'bool',   def: true },
     /* 开机自启：写进系统的登录项，不是写注册表 Run 键的私有格式。 */
     peerAutoStart:  { type: 'bool',   def: true },
     peerMaxPeople:  { type: 'int',    min: 2, max: 8, def: 4 },
@@ -53,13 +59,35 @@
     peerPrankFrom:  { type: 'enum',   values: ['room', 'none'], def: 'room' },
     peerSaveChat:   { type: 'bool',   def: false },
     peerRelayUrls:  { type: 'string', max: 512, def: '' },
+    /* ---------- 文本信箱（Nostr 加密投递） ----------
+       默认全关：功能还在灰度，关着时完全不创建文件、不连中继。
+       打开后才有短 ID、收件箱和离线申请。 */
+    peerMailbox:    { type: 'bool',   def: false },
+    /* 允许别人通过短 ID 找到我（发布签名绑定）。关掉只保留名片链接。 */
+    peerDiscoverable:{ type: 'bool',  def: false },
+    /* 收到陌生人的好友申请时是否提醒；关掉仍然收，只是不冒泡。 */
+    peerAcceptRequests:{ type: 'bool', def: true },
+    /* 对方离线时把正文留在本地队列（加密）。关掉则只留元数据。 */
+    peerKeepPendingText:{ type: 'bool', def: false },
+    /* 信箱中继，逗号分隔；留空用内置的两个。 */
+    peerMailRelays: { type: 'string', max: 512, def: '' },
     peerTurn:       { type: 'string', max: 512, def: '', secret: true },
     peerUpdateMode: { type: 'enum',   values: ['auto', 'notify', 'off'], def: 'auto' },
     peerUpdateEvery:{ type: 'int',    values: [0, 15, 60, 180, 1440], def: 60 },
     /* 留空 = 用内置公开更新源。只收 https，避免把 file:// / 内网地址塞进后台请求 */
     peerUpdateBase: { type: 'url',    max: 512, def: '' },
     peerUpdateSkip: { type: 'string', max: 32,  def: '' },
-    peerBeta:       { type: 'bool',   def: false }
+    peerBeta:       { type: 'bool',   def: false },
+    /* ---- 聊天外观 ----
+       只影响观感，不进协议。背景存预设 id（dusk/mint/...）或自定义图的
+       文件名（bg-xxxx），空串 = 默认无背景。 */
+    peerBubbleSkin: { type: 'enum',   values: ["plain", "cat", "dog", "cloud", "pixel", "linen", "jade", "rose", "noir", "frost"], def: 'plain' },
+    peerChatBg:     { type: 'string', max: 48, def: '' },
+    peerChatBgBlur: { type: 'int',    min: 0, max: 24, def: 6 },
+    /* 暗化遮罩：自定义图偏亮时靠它把文字拉回可读范围，默认 42%。 */
+    peerChatBgDim:  { type: 'int',    min: 0, max: 80, def: 20 },
+    peerChatBgFit:  { type: 'enum',   values: ['cover', 'contain', 'tile'], def: 'cover' },
+    peerChatFont:   { type: 'enum',   values: ['s', 'm', 'l'], def: 'm' }
   };
 
   const KEYS = Object.keys(FIELDS);
@@ -157,8 +185,21 @@
     return out;
   }
 
+  /**
+   * 这次启动该不该自动进上次的房间。
+   * 三个条件缺一不可：总开关没关、上次不是主动退出、并且真的存着邀请码。
+   * 开机、面板页面重载、网络恢复都只能读这一个判断，
+   * 否则「我明明退出了，一重载又进去了」会从别的入口漏回来。
+   */
+  function shouldAutoJoin(cfg) {
+    if (!isPlainObject(cfg)) return false;
+    if (cfg.peerAutoJoin === false) return false;
+    if (cfg.peerJoinIntent === false) return false;
+    return typeof cfg.peerLastRoom === 'string' && cfg.peerLastRoom.length > 0;
+  }
+
   return {
     FIELDS, KEYS, SECRET_KEYS, DEFAULT_PEER_CONFIG,
-    isPlainObject, graphemes, validatePatch, pickPeerFields, publicSnapshot
+    isPlainObject, graphemes, validatePatch, pickPeerFields, publicSnapshot, shouldAutoJoin
   };
 });

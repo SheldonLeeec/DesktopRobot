@@ -93,7 +93,7 @@ copyDir(PET, path.join(STAGE, 'desktop-pet'), (from, ent) => {
   // 运行时已经搬到包根了，这里不能再带一份（省 200MB）
   if (rel[0] === 'node_modules' && rel.length === 2 && ent.name === 'electron') return true;
   if (rel[0] === 'node_modules' && rel.length === 2 && SKIP_MODULES.has(ent.name)) return true;
-  if (ent.name.endsWith('.local.json')) return true;
+  if (/\.local\.(json|html|css|js)$/i.test(ent.name)) return true;   // 本地预览/私钥，不进包
   if (rel.length === 1 && /^_.*\.(png|jpg)$/i.test(ent.name)) return true;
   return false;
 });

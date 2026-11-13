@@ -60,15 +60,26 @@
     display: flex; flex-direction: column; min-height: 0;
     background: rgba(255, 255, 255, .015);
   }
+  /* 侧栏只留一条滚动条：房间卡、好友、成员都在这里。
+     底部「邀请 / 离开」固定在滚动区外，任何时候都点得到。 */
+  .side-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  /* 侧栏滚动条压到 6px：默认的 14px 会把 186px 的栏再吃掉一小截，
+     申请行和成员名就是从这儿开始被截断的。 */
+  .side-scroll::-webkit-scrollbar { width: 6px; }
+  .side-scroll::-webkit-scrollbar-track { background: transparent; }
+  .side-scroll::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--qc-text, #6b7383) 22%, transparent);
+  }
   .side-hd {
-    padding: 12px 14px 6px; font-size: 11px; color: #7d8798;
+    padding: 8px 14px 3px; font-size: 11px; color: #7d8798;
     display: flex; align-items: center; gap: 6px;
   }
   .side-hd b { color: #b9c2d2; font-weight: 600; }
-  .members { flex: 1; overflow: auto; padding: 2px 8px 8px; }
+  .members { overflow: visible; padding: 2px 8px 0; }
   .mrow {
     display: flex; align-items: center; gap: 8px;
-    padding: 7px 8px; border-radius: 8px;
+    padding: 4px 8px; border-radius: 8px;
   }
   .mrow:hover { background: rgba(255, 255, 255, .05); }
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: #6b7383; }
@@ -78,25 +89,144 @@
   .mbody { min-width: 0; flex: 1; }
   .mname {
     font-size: 12.5px; color: #dfe5ef;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: flex; align-items: center; min-width: 0;
   }
+  .mname .mnick {
+    min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mnick.me { color: #8fb0ff !important; }
   .msub {
     font-size: 10.5px; color: #748092;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .me { color: #8fb0ff; }
-  .side-ft { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+
+  .mrole { flex: 0 0 auto; }
+
+  /* 成员头像：用昵称首字 + 由指纹决定的一个稳定色相。
+     不画真头像（没有上传功能），但比一个灰点更容易认人 ——
+     Slack / Discord 的默认头像也是这个逻辑。
+     状态点叠在右下角，外边那圈用 --qc-bg-2 模拟「和底色断开」。 */
+  .mava {
+    position: relative; flex: 0 0 26px; width: 26px; height: 26px;
+    border-radius: 50%; display: grid; place-items: center;
+    background: linear-gradient(160deg,
+      hsl(var(--av-h, 220) 34% 58%),
+      hsl(var(--av-h, 220) 32% 44%));
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18);
+  }
+  .mava i {
+    font-style: normal; font-size: 11px; font-weight: 600;
+    color: #fff !important; line-height: 1;
+  }
+  .mava .dot {
+    position: absolute; right: -1px; bottom: -1px;
+    width: 8px; height: 8px; flex: none;
+    box-shadow: 0 0 0 2px var(--qc-bg-2, #fff);
+  }
+  .mrole {
+    display: inline-block; margin-left: 4px; padding: 0 5px;
+    border-radius: 999px; font-size: 9.5px; line-height: 15px;
+    vertical-align: 1px; font-weight: 500;
+    color: var(--qc-accent, #c77955) !important;
+    border: 1px solid color-mix(in srgb, var(--qc-accent, #c77955) 38%, transparent);
+    background: color-mix(in srgb, var(--qc-accent, #c77955) 10%, transparent);
+  }
+  .mrole.me {
+    color: var(--qc-sub, #748092) !important;
+    border-color: var(--qc-line, rgba(110, 75, 45, .2));
+    background: transparent;
+  }
+  /* 还没进房间时的空状态：房间卡已经说了下一步，
+     这里只留一行灰字，不再画第二张卡去抢视线。 */
+  .m-empty {
+    padding: 10px 8px; text-align: center;
+    color: var(--qc-sub, #748092); font-size: 11px; line-height: 1.55;
+  }
+  .side-ft { padding: 5px 8px; display: flex; flex-direction: column; gap: 4px; }
+  .side-ft .btn { height: 29px; }
+
+  /* ---------------- 房间卡 ----------------
+     只放「房间身份 + 人数状态」两行。不放邀请/离开按钮：
+     那两个动作在底部固定位置，房间里外都能看见，不用跟着卡片滚动。 */
+  .room-card {
+    margin: 6px 8px 0; padding: 7px 9px;
+    border-radius: 10px;
+    border: 1px solid var(--qc-line, rgba(255, 255, 255, .10));
+    background: var(--qc-soft, rgba(255, 255, 255, .04));
+  }
+  .room-card .rc-top { display: flex; align-items: center; gap: 6px; }
+  .room-card .rc-ico { font-size: 13px; flex: 0 0 auto; opacity: .85; }
+  .room-card .rc-name {
+    flex: 1; min-width: 0; font-size: 13px; font-weight: 600;
+    color: var(--qc-text, #e8eef8) !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .room-card .rc-cap {
+    flex: 0 0 auto; min-width: 28px; text-align: center;
+    font-size: 10px; line-height: 16px; padding: 0 6px;
+    border-radius: 999px;
+    color: var(--qc-sub, #8b95a7) !important;
+    font-variant-numeric: tabular-nums;
+    border: 1px solid var(--qc-line, rgba(255, 255, 255, .12));
+  }
+  .room-card .rc-cap.full {
+    color: var(--qc-accent, #c77955) !important;
+    border-color: color-mix(in srgb, var(--qc-accent, #c77955) 42%, transparent);
+    background: color-mix(in srgb, var(--qc-accent, #c77955) 10%, transparent);
+  }
+  .room-card .rc-sub {
+    margin-top: 3px; font-size: 10.5px; line-height: 1.45;
+    color: var(--qc-sub, #748092);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .room-card .rc-empty { font-size: 11.5px; line-height: 1.55; color: var(--qc-sub, #748092); }
+  .room-card .rc-empty b {
+    display: block; margin-bottom: 2px;
+    font-size: 12.5px; font-weight: 600; color: var(--qc-text, #dfe5ef) !important;
+  }
+
+  /* 入房申请：压成一行，名字 + 两个 24px 图标按钮。
+     侧栏高度要留给成员列表，申请卡不能占两行按钮。 */
+  .room-req {
+    margin: 4px 8px 4px; padding: 5px 8px;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--qc-accent, #6d8dff) 34%, transparent);
+    background: color-mix(in srgb, var(--qc-accent, #6d8dff) 10%, transparent);
+  }
+  .room-req .rr-main { display: flex; align-items: center; gap: 4px; }
+  .room-req .rr-head {
+    flex: 1; min-width: 0;
+    font-size: 11px; line-height: 1.45; color: var(--qc-text, #dfe5ef) !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .room-req .rr-head b { font-weight: 600; }
+  .room-req .rr-more { margin-top: 1px; font-size: 10px; color: var(--qc-sub, #748092); }
+  .room-req .rr-btn {
+    flex: 0 0 24px; width: 24px; height: 24px; padding: 0;
+    border-radius: 7px; cursor: pointer; font-size: 11px; line-height: 1;
+    border: 1px solid var(--qc-line, rgba(255, 255, 255, .18)) !important;
+    background: var(--qc-soft, rgba(255, 255, 255, .06)) !important;
+    color: var(--qc-text, #dfe5ef) !important;
+  }
+  .room-req .rr-btn.yes {
+    border-color: transparent !important;
+    background: var(--qc-accent, #c77955) !important;
+    color: #fff !important;
+  }
+  .room-req .rr-btn:hover { filter: brightness(1.08); }
+  .room-req .rr-btn[disabled] { opacity: .45; cursor: not-allowed; }
+
 
   /* 好友列表：点一行就进私聊，未读挂在右边。
      占侧栏上半段，人多了自己滚，不把成员列表挤没。 */
   .friends-mini {
-    flex: 0 1 auto; max-height: 40%; overflow: auto;
-    padding: 2px 8px 8px; border-bottom: 1px solid rgba(255, 255, 255, .06);
-    scrollbar-width: thin;
+    flex: none; overflow: visible;
+    padding: 2px 8px 6px; border-bottom: 1px solid rgba(255, 255, 255, .06);
   }
   .fmini {
     display: flex; align-items: center; gap: 8px;
-    padding: 6px 8px; border-radius: 8px; cursor: pointer;
+    padding: 5px 8px; border-radius: 8px; cursor: pointer;
   }
   .fmini:hover { background: color-mix(in srgb, var(--qc-accent, #6d8dff) 12%, transparent); }
   .fmini.on { background: rgba(110, 160, 255, .16); }
@@ -127,7 +257,8 @@
   .dm-hd .icon { font-size: 20px; line-height: 1; }
   .dm-id { min-width: 0; flex: 1; }
   .dm-id b { display: block; font-size: 13px; color: #eef2f8; }
-  .dm-id small { display: block; font-size: 10.5px; color: #7f8a9c; }
+  .dm-id small { display: block; font-size: 10.5px; color: #7f8a9c;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dm-hd .btn { height: 26px; font-size: 11.5px; padding: 0 9px; }
 
   .btn {
@@ -154,8 +285,11 @@
   }
   .tabs button {
     border: 0; background: transparent; color: #8b95a7;
-    height: 30px; padding: 0 12px; border-radius: 8px 8px 0 0;
+    height: 30px; padding: 0 10px; border-radius: 8px 8px 0 0;
     font-size: 12.5px; cursor: pointer; position: relative;
+    /* 多一个页签后，flex 默认会把每个按钮压窄，
+       中文就变成一字一行。宁可整体滚动，也不竖排。 */
+    flex: 0 0 auto; white-space: nowrap;
   }
   .tabs button:hover { color: #dfe5ef; }
   .tabs button.on { color: #fff; background: rgba(255, 255, 255, .05); }
@@ -163,18 +297,47 @@
     content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px;
     height: 2px; border-radius: 2px; background: #5b8dff;
   }
+  .tab-more {
+    margin-left: auto; border: 0; background: transparent; color: #8b95a7;
+    width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+    font-size: 17px; line-height: 1;
+  }
+  .tab-more:hover { color: #dfe5ef; background: rgba(255, 255, 255, .06); }
 
   .body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .body[hidden] { display: none; }
 
   /* ---------------- 聊天 ---------------- */
-  .log { min-height: 0; scrollbar-gutter: stable; flex: 1; overflow: auto; padding: 12px 14px 6px; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; }
+  /* 背景层和滚动层分开：背景固定在窗口上，消息滚它不滚。
+     .log 自己不能背背景，否则 blur 会连文字一起糊。 */
+  .logwrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  .logwrap:has(> .log[hidden]) { display: none; }
+  .logwrap::before {
+    content: ''; position: absolute; inset: -26px;
+    background-image: var(--chat-bg, none);
+    /* 图还没解码出来时先铺主题底色，避免闪一下黑 */
+    background-color: var(--chat-bg-paper, transparent);
+    background-size: var(--chat-bg-size, cover);
+    background-repeat: var(--chat-bg-repeat, no-repeat);
+    background-position: center;
+    filter: blur(var(--chat-blur, 0px));
+    transform: scale(1.04);
+    opacity: var(--chat-bg-on, 0);
+    pointer-events: none; z-index: 0;
+  }
+  .logwrap::after {
+    content: ''; position: absolute; inset: 0;
+    background: rgba(8, 10, 15, var(--chat-dim, 0));
+    pointer-events: none; z-index: 0;
+  }
+  .log { position: relative; z-index: 1; min-height: 0; height: 100%; scrollbar-gutter: stable; overflow: auto; padding: 12px 14px 6px; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; }
   .log > .msg { flex-shrink: 0; }
   .log > .msg:first-child { margin-top: auto; }
   /* 默认会被 .log 的 stretch 拉成一整条灰带；桌宠面板的消息应该贴着字走 */
-  .msg { max-width: 84%; align-self: flex-start; display: flex; flex-direction: column; gap: 2px; }
+  .msg { position: relative; max-width: 84%; align-self: flex-start; display: flex; flex-direction: column; gap: 2px; }
   .msg .who { font-size: 10.5px; color: #7f8a9c; padding: 0 2px; }
   .bubble {
+    position: relative;
     padding: 7px 10px; border-radius: 10px;
     background: rgba(255, 255, 255, .07);
     font-size: 12.5px; line-height: 1.5; word-break: break-word;
@@ -182,6 +345,211 @@
     white-space: pre-wrap;
     user-select: text;
   }
+
+  /* ============================================================
+   * 聊天外观：气泡皮肤 / 背景 / 字号
+   * ------------------------------------------------------------
+   * 皮肤全用 CSS + 内联 SVG 画，不额外带图片资源；耳朵、垂耳这类
+   * 装饰固定在气泡角上，气泡被文字撑长时只有身体变长，头不会变形。
+   * 每款都保证正文对比度：浅底配深字、深底配浅字。
+   * ============================================================ */
+
+  /* 有背景时，默认那层 7% 的白色几乎等于透明，正文会直接压在图上。
+     加一层足够深的底，保留一点玻璃感。
+     主题 theme.css 对 .bubble 用了 !important 的通用底色，这里必须同权，
+     否则皮肤和兜底底色都会被它盖掉（AGENTS.md 里记过的坑）。 */
+  body[data-chatbg-on="1"] .msg:not(.self):not(.sys):not(.emoji) .bubble {
+    background: rgba(16, 20, 28, .86) !important;
+    border: 1px solid rgba(255, 255, 255, .10) !important;
+    color: #d7dbe2 !important;
+  }
+  body[data-chatbg-on="1"] .msg.sys .bubble {
+    background: rgba(10, 13, 19, .55) !important;
+    color: #9aa5b8 !important;
+    padding: 3px 9px;
+    border-radius: 8px;
+  }
+
+  /* Animal stationery: restrained flat surfaces, small corner illustrations.
+     Layout inspiration: https://github.com/saadeghi/daisyui (chat component).
+     Original CSS; no third-party assets copied. */
+  body:is([data-bubble="cat"], [data-bubble="dog"]) .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    min-height: 0;
+    /* 角上的插画往气泡上方探出 15px，这里留出同样的空隙，
+       不然会压住「谁 · 几点」那一行 */
+    margin-top: 16px;
+    padding: 11px 16px;
+    border: 1px solid #e5d9c9 !important;
+    border-radius: 5px 18px 18px 18px;
+    background: #fffaf2 !important;
+    color: #493c30 !important;
+    box-shadow: 0 2px 5px rgba(60, 43, 25, .07);
+    line-height: 1.65;
+  }
+  body:is([data-bubble="cat"], [data-bubble="dog"]) .msg.self:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    border-radius: 18px 5px 18px 18px;
+    background: #f7e5cd !important;
+    border-color: #e7cba6 !important;
+    color: #493522 !important;
+  }
+  body[data-bubble="dog"] .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    background: #faf6f1 !important;
+    border-color: #e1d5c8 !important;
+  }
+  body[data-bubble="dog"] .msg.self:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    background: #eadbcb !important;
+  }
+  body:is([data-bubble="cat"], [data-bubble="dog"]) .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice)::before {
+    content: '';
+    position: absolute;
+    width: 24px; height: 24px;
+    top: -15px; left: -7px;
+    background: url('./skins/cat-head.svg') center / contain no-repeat;
+    pointer-events: none;
+  }
+  body[data-bubble="dog"] .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice)::before {
+    background-image: url('./skins/dog-head.svg');
+  }
+  body:is([data-bubble="cat"], [data-bubble="dog"]) .msg.self:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice)::before {
+    left: auto; right: -7px;
+    transform: scaleX(-1);
+  }
+
+  /* ---- 云：蓬松顶 + 底部雨滴 ---- */
+  body[data-bubble="cloud"] .msg:not(.self):not(.sys):not(.emoji) .bubble {
+    background: linear-gradient(180deg, #fbfdff, #e8f2ff) !important;
+    color: #223040 !important;
+    border: 1px solid #cfe0f5 !important;
+    border-radius: 24px 24px 24px 10px;
+    padding: 10px 14px 11px;
+    box-shadow: 0 6px 18px rgba(40,60,90,.22), inset 0 -3px 0 rgba(150,180,220,.18);
+  }
+  /* 头顶两团蓬松的云：用两个白圆叠出轮廓，不占正文空间 */
+  body[data-bubble="cloud"] .msg:not(.self):not(.sys):not(.emoji) .bubble::before {
+    content: ''; position: absolute; left: 14px; top: -9px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: linear-gradient(180deg, #fbfdff, #f6fbff);
+    box-shadow: 19px -5px 0 1px #fbfdff;
+    pointer-events: none;
+  }
+  body[data-bubble="cloud"] .msg:not(.self):not(.sys):not(.emoji) .bubble::after {
+    content: ''; position: absolute; right: 16px; bottom: -8px;
+    width: 6px; height: 6px; background: #9cc4ee;
+    border-radius: 50% 50% 50% 0; transform: rotate(45deg);
+    pointer-events: none;
+  }
+  body[data-bubble="cloud"] .msg.self .bubble {
+    background: linear-gradient(180deg, #d8e9ff, #b6d2fa) !important;
+    color: #16243a !important;
+    border-color: #9dbfee !important;
+    border-radius: 24px 24px 10px 24px;
+    padding: 10px 14px 11px;
+    box-shadow: 0 6px 18px rgba(30,55,100,.24), inset 0 -3px 0 rgba(120,160,215,.18);
+  }
+  body[data-bubble="cloud"] .msg.self .bubble::before {
+    content: ''; position: absolute; right: 14px; left: auto; top: -9px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: linear-gradient(180deg, #d8e9ff, #cfe2fb);
+    box-shadow: -19px -5px 0 1px #d8e9ff;
+    pointer-events: none;
+  }
+
+  /* ---- 像素：像素猫头 + 方块腿 + 投影，等宽字 ---- */
+  body[data-bubble="pixel"] .msg .bubble {
+    border-radius: 2px;
+    font-family: ui-monospace, Consolas, "Cascadia Code", monospace;
+    letter-spacing: .2px;
+    box-shadow: 3px 3px 0 rgba(0, 0, 0, .55);
+  }
+  body[data-bubble="pixel"] .msg:not(.self):not(.sys):not(.emoji) .bubble {
+    background:
+      repeating-linear-gradient(0deg, rgba(158,240,200,.05) 0 2px, transparent 2px 4px),
+      #232a36 !important;
+    color: #9ef0c8 !important;
+    border: 1px solid #3b4a5e !important;
+    padding: 9px 12px 10px 48px;
+    min-height: 40px;
+  }
+  body[data-bubble="pixel"] .msg:not(.self):not(.sys):not(.emoji) .bubble::before {
+    content: ''; position: absolute; left: 6px; top: 50%; margin-top: -17px;
+    width: 34px; height: 34px; pointer-events: none; z-index: 1;
+    image-rendering: pixelated;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' shape-rendering='crispEdges'%3E%3Crect x='2' y='2' width='7' height='7' fill='%239ef0c8'/%3E%3Crect x='23' y='2' width='7' height='7' fill='%239ef0c8'/%3E%3Crect x='3' y='8' width='26' height='21' fill='%239ef0c8'/%3E%3Crect x='8' y='14' width='4' height='4' fill='%231b2028'/%3E%3Crect x='20' y='14' width='4' height='4' fill='%231b2028'/%3E%3Crect x='15' y='22' width='2' height='2' fill='%231b2028'/%3E%3Crect x='13' y='25' width='6' height='1' fill='%231b2028'/%3E%3C/svg%3E") no-repeat center / contain;
+  }
+  body[data-bubble="pixel"] .msg:not(.self):not(.sys):not(.emoji)::before,
+  body[data-bubble="pixel"] .msg:not(.self):not(.sys):not(.emoji)::after {
+    content: ''; position: absolute; bottom: -4px;
+    width: 8px; height: 10px; background: #9ef0c8; pointer-events: none;
+  }
+  body[data-bubble="pixel"] .msg:not(.self):not(.sys):not(.emoji)::before { left: 24px; }
+  body[data-bubble="pixel"] .msg:not(.self):not(.sys):not(.emoji)::after { right: 18px; }
+  body[data-bubble="pixel"] .msg.self .bubble {
+    background:
+      repeating-linear-gradient(0deg, rgba(255,233,168,.05) 0 2px, transparent 2px 4px),
+      #33265c !important;
+    color: #ffe9a8 !important;
+    border: 1px solid #4d3d7a !important;
+    padding: 9px 48px 10px 12px;
+    min-height: 40px;
+  }
+  body[data-bubble="pixel"] .msg.self .bubble::before {
+    content: ''; position: absolute; right: 6px; left: auto; top: 50%; margin-top: -17px;
+    width: 34px; height: 34px; pointer-events: none; z-index: 1;
+    image-rendering: pixelated;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' shape-rendering='crispEdges'%3E%3Crect x='2' y='2' width='7' height='7' fill='%23ffe9a8'/%3E%3Crect x='23' y='2' width='7' height='7' fill='%23ffe9a8'/%3E%3Crect x='3' y='8' width='26' height='21' fill='%23ffe9a8'/%3E%3Crect x='8' y='14' width='4' height='4' fill='%23241a3d'/%3E%3Crect x='20' y='14' width='4' height='4' fill='%23241a3d'/%3E%3Crect x='15' y='22' width='2' height='2' fill='%23241a3d'/%3E%3Crect x='13' y='25' width='6' height='1' fill='%23241a3d'/%3E%3C/svg%3E") no-repeat center / contain;
+  }
+  body[data-bubble="pixel"] .msg.self::before,
+  body[data-bubble="pixel"] .msg.self::after {
+    content: ''; position: absolute; bottom: -4px;
+    width: 8px; height: 10px; background: #ffe9a8; pointer-events: none;
+  }
+  body[data-bubble="pixel"] .msg.self::before { left: 18px; }
+  body[data-bubble="pixel"] .msg.self::after { right: 24px; }
+
+  /* ---- 字号：小 / 中（默认）/ 大 ---- */
+  body[data-chatfont="s"] .bubble { font-size: 11.5px; }
+  body[data-chatfont="l"] .bubble { font-size: 14px; line-height: 1.65; }
+
+  /* Full-frame wallpaper compositions: no repeated tiles. */
+  body[data-chatbg="dusk"] { --chat-bg: url("./wallpapers/dusk.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #dbccc1; }
+  body[data-chatbg="mint"] { --chat-bg: url("./wallpapers/mint.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #e1e9dc; }
+  body[data-chatbg="paper"] { --chat-bg: url("./wallpapers/paper.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #e9e0ce; }
+  body[data-chatbg="stars"] { --chat-bg: url("./wallpapers/stars.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #171e30; }
+  body[data-chatbg="sakura"] { --chat-bg: url("./wallpapers/sakura.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #252333; }
+  body[data-chatbg="aurora"] { --chat-bg: url("./wallpapers/aurora.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #152c35; }
+  body[data-chatbg="ocean"] { --chat-bg: url("./wallpapers/ocean.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #163d4b; }
+  body[data-chatbg="sand"] { --chat-bg: url("./wallpapers/sand.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #e9d9bc; }
+  body[data-chatbg="lavender"] { --chat-bg: url("./wallpapers/lavender.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #e0dce6; }
+  body[data-chatbg="rain"] { --chat-bg: url("./wallpapers/rain.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #263b48; }
+  body[data-chatbg="forest"] { --chat-bg: url("./wallpapers/forest.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #d2dbce; }
+  body[data-chatbg="moon"] { --chat-bg: url("./wallpapers/moon.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #dce0dc; }
+  body[data-chatbg="peach"] { --chat-bg: url("./wallpapers/peach.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #eeded5; }
+  body[data-chatbg="ink"] { --chat-bg: url("./wallpapers/ink.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #e2e2d9; }
+  body[data-chatbg="glacier"] { --chat-bg: url("./wallpapers/glacier.svg"); --chat-bg-size: 100% 100%; --chat-bg-repeat: no-repeat; --chat-bg-paper: #dbe7e6; }
+  /* ---- 聊天背景浮层：每个会话一份 ---- */
+  .bgpop {
+    position: fixed; z-index: 60; width: 300px;
+    background: #1a1f2b; border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 12px; padding: 12px 12px 10px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
+    color: #dfe5ef; font-size: 12px;
+  }
+  .bgpop-hd { color: #aab4c6; margin-bottom: 8px; }
+  .bgpop-hd b { color: #eef2f8; font-weight: 600; }
+  .bgs.sm { gap: 6px; }
+  .bgs.sm .bgpick {
+    width: 54px; padding: 4px; font-size: 9.5px; border-radius: 8px; gap: 4px;
+    color: #aab4c6; border-color: rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05);
+  }
+  .bgs.sm .bgpick.on { color: #e6edfb; border-color: #5b8dff; }
+  .bgs.sm .bgpick i { width: 38px; height: 22px; border-radius: 5px; }
+  .bgpop-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .bgpop-row label { width: 26px; font-size: 11px; color: #8b95a7; margin: 0; }
+  .bgpop-row .range { flex: 1; }
+  .bgpop-row b { width: 24px; text-align: right; font-size: 11px; color: #aab4c6; font-weight: 500; }
+  .bgpop-ft { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 8px; }
+  .bgpop-ft .tip { margin: 0; font-size: 10px; color: #7d8798; }
+  .bgpop-ft .tip.warn { color: #f0a58c; }
   .msg.self { align-self: flex-end; align-items: flex-end; }
   .msg.self .bubble { background: linear-gradient(180deg, #4a7bf0, #3c66cf); color: #fff; }
   .msg.sys { align-self: center; max-width: 90%; }
@@ -300,6 +668,34 @@
   }
   .set textarea { resize: vertical; min-height: 46px; line-height: 1.5; }
   .set select option { background: #1b2233; }
+
+  /* ---- 背景缩略图：会话浮层用 ---- */
+  .bgs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .bgpick {
+    width: 68px; padding: 6px 4px;
+    border-radius: 10px; border: 1px solid var(--qc-line, rgba(255, 255, 255, .12));
+    background: var(--qc-soft, rgba(255, 255, 255, .04));
+    color: var(--qc-sub, #8b95a7);
+    font-size: 10.5px; line-height: 1.2; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+  }
+  .bgpick:hover { background: rgba(127, 163, 255, .12); }
+  .bgpick.on {
+    border-color: #5b8dff; color: var(--qc-text, #e6edfb);
+    box-shadow: inset 0 0 0 1px #5b8dff;
+  }
+  .bgpick i {
+    width: 46px; height: 26px; border-radius: 6px; display: block;
+    background-size: cover; background-position: center;
+  }
+  .bgpick .bgnone { background: repeating-linear-gradient(45deg, #232833 0 4px, #1b202a 4px 8px); }
+  /* 每个预设的缩略图统一走壁纸文件，定义在下面的皮肤段里 */
+  .bgpick .bgup {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px; color: var(--qc-sub, #8fa3c4);
+    background: rgba(127, 163, 255, .08); border: 1px dashed var(--qc-line, rgba(255, 255, 255, .22));
+  }
+  .range { width: 100%; accent-color: #6b8df4; }
   .swrow {
     display: flex; align-items: center; gap: 10px;
     padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, .05);
@@ -332,6 +728,9 @@
   .modal {
     position: absolute; inset: 0; background: rgba(8, 10, 14, .62);
     display: flex; align-items: center; justify-content: center; padding: 24px;
+    /* 聊天区是 z-index:1 的定位元素，弹窗不给层级就会被它压在下面：
+       气泡从弹窗里透出来，点按钮也点在气泡上。 */
+    z-index: 1900;
   }
   .modal[hidden] { display: none; }
   /* 弹窗是 inset:0 盖住整个窗口的，会把标题栏的拖动区一起盖掉。
@@ -447,7 +846,7 @@
   /* 放在左侧栏顶部：这是「随手就能改」的东西，不该藏进设置页 */
   .my-note {
     display: flex; align-items: center; gap: 8px;
-    margin: 2px 8px 6px; padding: 7px 8px;
+    margin: 2px 8px 4px; padding: 5px 8px;
     border-radius: 9px;
     border: 1px dashed rgba(196, 158, 96, .42);
     background: rgba(160, 120, 60, .10);
@@ -541,8 +940,12 @@
     border: 0 !important;
   }
   .msg.self .bubble.voice .v-play { background: rgba(255, 255, 255, .26) !important; }
-  .msg .delivery { font-size: 10px; color: var(--qc-sub, #8d7a6a); padding: 0 2px; }
+  .msg .delivery { font-size: 10px; color: var(--qc-sub, #8d7a6a); padding: 0 2px; text-align: right; }
   .msg.self .delivery { color: var(--qc-sub, #8a94a6); }
+  /* 私聊已读回执：未读=红色小字，已读=灰色小字 */
+  .msg .delivery[data-rd="0"] { color: #e06c64; }
+  .msg .delivery[data-rd="1"] { color: var(--qc-sub, #8a94a6); }
+  .msg.recalled .delivery { display: none; }
 
   /* ---------------- 麦克风授权 ----------------
      位置和系统权限框一样贴着底部；点「允许」才真正 getUserMedia。 */
@@ -637,6 +1040,13 @@
   .msg-menu button.danger { color: #ffb0a6; }
   .msg-menu button.danger:hover { background: #5a3036; }
   .msg-menu .sep { height: 1px; margin: 4px 6px; background: #3a4a63; }
+  /* 分级菜单：右侧显示当前值 / 箭头，返回项压暗一点，别和可选项抢 */
+  .msg-menu .menu-val {
+    float: right; margin-left: 14px;
+    color: #8f9cb2; font-size: 11.5px;
+  }
+  .msg-menu button[data-act="back"] { color: #93a0b5; }
+  .msg-menu button[data-act="back"]:hover { background: #2b384d; }
   .msg.recalled .bubble {
     background: transparent; color: #6f7a8c;
     font-size: 11px; font-style: italic; padding: 2px 0;
@@ -722,6 +1132,174 @@
   .grip::before { width: 10px; height: 10px; }
   .grip::after { width: 5px; height: 5px; opacity: .7; }
   .grip:hover::before, .grip:hover::after { border-color: #9fc0ff; }
+
+.bgpop { max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; }
+.bgpick .bgdusk { background: url("./wallpapers/dusk.svg") center / cover no-repeat; }
+.bgpick .bgmint { background: url("./wallpapers/mint.svg") center / cover no-repeat; }
+.bgpick .bgpaper { background: url("./wallpapers/paper.svg") center / cover no-repeat; }
+.bgpick .bgstars { background: url("./wallpapers/stars.svg") center / cover no-repeat; }
+.bgpick .bgsakura { background: url("./wallpapers/sakura.svg") center / cover no-repeat; }
+.bgpick .bgaurora { background: url("./wallpapers/aurora.svg") center / cover no-repeat; }
+.bgpick .bgocean { background: url("./wallpapers/ocean.svg") center / cover no-repeat; }
+.bgpick .bgsand { background: url("./wallpapers/sand.svg") center / cover no-repeat; }
+.bgpick .bglavender { background: url("./wallpapers/lavender.svg") center / cover no-repeat; }
+.bgpick .bgrain { background: url("./wallpapers/rain.svg") center / cover no-repeat; }
+.bgpick .bgforest { background: url("./wallpapers/forest.svg") center / cover no-repeat; }
+.bgpick .bgmoon { background: url("./wallpapers/moon.svg") center / cover no-repeat; }
+.bgpick .bgpeach { background: url("./wallpapers/peach.svg") center / cover no-repeat; }
+.bgpick .bgink { background: url("./wallpapers/ink.svg") center / cover no-repeat; }
+.bgpick .bgglacier { background: url("./wallpapers/glacier.svg") center / cover no-repeat; }
+  /* ---- 信笺 / 青玉 / 玫瑰 / 曜石 / 冰糖 ----
+     同一款皮肤里，自己和对方只差一层很淡的底色（左右 + 底色双重区分），
+     结构（圆角、虚线内框、胶带、左侧竖条）保持一致。
+     装饰都用 ::before 挂在气泡外侧，不占文字的位置。 */
+  body[data-bubble="linen"] .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    color: #493d30 !important;
+    background: repeating-linear-gradient(transparent 0 24px, #baa88726 24px 25px), #fff8e8 !important;
+    border: 1px solid #cbbb9e !important; border-left: 3px double #ba977c !important;
+    border-radius: 2px; padding: 12px 18px; line-height: 25px;
+    box-shadow: 3px 3px 0 #cbbb9e55;
+  }
+  body[data-bubble="linen"] .msg.self .bubble:not(.media):not(.voice) {
+    background: repeating-linear-gradient(transparent 0 24px, #baa88726 24px 25px), #f7ecd6 !important;
+  }
+  body[data-bubble="linen"] .msg:not(.sys) .bubble:not(.media):not(.voice)::before {
+    content: ""; position: absolute; right: 8px; top: -5px;
+    width: 25px; height: 10px; background: #c7b58b88;
+    transform: rotate(8deg); pointer-events: none;
+  }
+
+  body[data-bubble="jade"] .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    color: #254b40 !important;
+    background: #edf5ef !important;
+    border: 1px solid #9bbfaf !important; border-bottom: 3px solid #86ad9e !important;
+    border-radius: 18px 18px 18px 3px; padding: 11px 17px; line-height: 1.65;
+    box-shadow: inset 0 0 0 3px #ffffff55;
+  }
+  body[data-bubble="jade"] .msg.self .bubble:not(.media):not(.voice) { background: #cfe8dd !important; }
+
+  body[data-bubble="rose"] .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    color: #603946 !important;
+    background: #fff2f4 !important;
+    border: 1px solid #c896a8 !important;
+    border-radius: 3px 16px 3px 16px; padding: 13px 18px; line-height: 1.65;
+    outline: 1px dashed #c896a866; outline-offset: -5px;
+    box-shadow: none;
+  }
+  body[data-bubble="rose"] .msg.self .bubble:not(.media):not(.voice) { background: #f7dde5 !important; }
+  body[data-bubble="rose"] .msg:not(.sys) .bubble:not(.media):not(.voice)::before {
+    content: ""; position: absolute; right: 9px; top: -5px;
+    width: 17px; height: 10px; border-radius: 70% 0; background: #b78097;
+    transform: rotate(-25deg); pointer-events: none;
+  }
+
+  body[data-bubble="noir"] .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    color: #f2f4f8 !important;
+    background: #28303a !important;
+    border: 0 !important; border-left: 3px solid #a5b5c5 !important;
+    border-radius: 2px; padding: 12px 17px; line-height: 1.65;
+    box-shadow: 4px 4px 0 #11192344;
+  }
+  body[data-bubble="noir"] .msg.self .bubble:not(.media):not(.voice) { background: #333d4d !important; }
+
+  body[data-bubble="frost"] .msg:not(.sys):not(.emoji):not(.recalled) .bubble:not(.media):not(.voice) {
+    color: #29465d !important;
+    background: linear-gradient(125deg, #ffffffef, #d9edf2e8) !important;
+    border: 1px solid #ffffff !important;
+    border-radius: 20px 20px 6px 20px; padding: 12px 17px; line-height: 1.65;
+    box-shadow: inset 0 0 0 3px #ffffff55, 0 3px 8px #152d3a18;
+  }
+  body[data-bubble="frost"] .msg.self .bubble:not(.media):not(.voice) {
+    background: linear-gradient(125deg, #e6f4fbef, #c9e3f0e8) !important;
+  }
+
+
+
+/* Responsive SVGs spread landscape layers across the viewport and anchor
+   proportion-preserving subjects independently, without a central poster edge.
+   Photo backgrounds retain their blur overscan and chosen fit mode. */
+body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap::before {
+  inset: 0;
+  transform: none;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-color: var(--chat-bg-paper);
+}
+body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
+  background-color: var(--chat-bg-paper);
+}
+  /* ---------------- 信箱 ---------------- */
+  .mail-wrap { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 14px; scrollbar-width: thin; }
+  .mail-card {
+    padding: 12px; border-radius: 12px;
+    background: color-mix(in srgb, var(--qc-soft, rgba(255,255,255,.5)) 62%, transparent);
+    border: 1px solid var(--qc-line, rgba(110,75,45,.18));
+  }
+  .mail-me { display: flex; align-items: center; gap: 10px; }
+  .mail-ava {
+    width: 40px; height: 40px; border-radius: 50%; flex: 0 0 auto;
+    display: grid; place-items: center; font-size: 17px;
+    color: var(--qc-accent, #c77955) !important;
+    background: color-mix(in srgb, var(--qc-accent, #c77955) 12%, transparent);
+  }
+  .mail-idbox { min-width: 0; flex: 1; }
+  .mail-label { font-size: 10px; color: var(--qc-sub, #748092) !important; }
+  .mail-id {
+    margin-top: 1px; font-size: 12.5px; letter-spacing: .2px;
+    font-family: ui-monospace, Consolas, monospace;
+    color: var(--qc-text, #dfe5ef) !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mail-sub { margin-top: 2px; font-size: 10.5px; color: var(--qc-sub, #748092) !important; }
+  .mail-tip {
+    margin-top: 9px; padding-top: 9px; font-size: 10.5px; line-height: 1.6;
+    color: var(--qc-sub, #748092) !important;
+    border-top: 1px dashed var(--qc-line, rgba(110,75,45,.18));
+  }
+  .mail-list { padding: 2px 0 6px; }
+  .mail-row {
+    display: flex; align-items: flex-start; gap: 9px;
+    padding: 9px 10px; border-radius: 10px; margin-bottom: 6px;
+    background: color-mix(in srgb, var(--qc-soft, rgba(255,255,255,.5)) 42%, transparent);
+    border: 1px solid var(--qc-line, rgba(110,75,45,.14));
+  }
+  .mail-row .mail-ava { width: 30px; height: 30px; font-size: 13px; margin-top: 1px; }
+  .mail-row:hover { background: color-mix(in srgb, var(--qc-accent, #c77955) 7%, transparent); }
+  .mail-row .mail-who { min-width: 0; flex: 1; }
+  .mail-row b { display: block; font-size: 12.5px; color: var(--qc-text, #dfe5ef) !important; }
+  .mail-row small { display: block; margin-top: 1px; font-size: 10.5px; color: var(--qc-sub, #748092) !important; }
+  .mail-row .mail-acts { display: flex; gap: 6px; justify-content: flex-end; margin-top: 7px; }
+  .mail-row .btn { height: 26px; padding: 0 11px; font-size: 11px; border-radius: 7px; }
+  .mail-row small { white-space: normal; line-height: 1.5; overflow-wrap: anywhere; }
+  .mail-empty { padding: 18px 10px; text-align: center; font-size: 11px; line-height: 1.7; color: var(--qc-sub, #748092) !important; }
+  .mail-add { display: flex; gap: 7px; margin-top: 10px; }
+  .mail-add input {
+    flex: 1; min-width: 0; height: 32px; padding: 0 9px; box-sizing: border-box;
+    border-radius: 8px; font-size: 11.5px;
+    border: 1px solid var(--qc-line, rgba(110,75,45,.22));
+    background: color-mix(in srgb, var(--qc-bg-2, #f7efe2) 86%, #fff);
+    color: var(--qc-text, #dfe5ef);
+  }
+  .mail-add input:focus { outline: 2px solid color-mix(in srgb, var(--qc-accent, #c77955) 40%, transparent); outline-offset: 1px; }
+  .mail-add .btn { height: 32px; padding: 0 12px; font-size: 11.5px; flex: 0 0 auto; }
+  .mail-add-tip {
+    margin-top: 6px; padding: 7px 9px; border-radius: 8px;
+    font-size: 10.5px; line-height: 1.6;
+    color: var(--qc-sub, #748092) !important;
+    background: color-mix(in srgb, var(--qc-accent, #c77955) 7%, transparent);
+  }
+  .mail-add-tip b { color: var(--qc-text, #dfe5ef) !important; font-weight: 600; }
+  .mail-add-tip .btn { height: 24px; padding: 0 8px; font-size: 10.5px; margin: 4px 4px 0 0; }
+  .mail-foot { padding-top: 2px; display: flex; flex-direction: column; gap: 2px; }
+  .mail-foot .btn { height: 30px; font-size: 11.5px; }
+  .mail-foot .btn[hidden] { display: none; }
+  .mail-links { display: flex; justify-content: space-between; gap: 10px; padding: 4px 2px 0; }
+  .mail-links button {
+    border: 0; background: transparent; padding: 4px 2px; cursor: pointer;
+    font-size: 10.5px; color: var(--qc-sub, #748092) !important;
+    text-decoration: underline; text-underline-offset: 2px;
+  }
+  .mail-links button:hover { color: var(--qc-accent, #c77955) !important; }
 </style>
 </head>
 <body>
@@ -735,11 +1313,12 @@
 
   <div class="main">
     <aside class="side">
-      <!-- 好友在上面，成员在下面：点好友直接进私聊，点成员只是选中互动对象 -->
-      <div class="side-hd">好友 <b id="friendCount">0</b></div>
-      <div class="friends-mini" id="sideFriends"></div>
-      <div class="side-hd">房间成员 <b id="memberCount">0</b></div>
-      <!-- 留言放在自己名字上方：它是「我」的状态，和成员列表是一类东西 -->
+      <!-- 整条侧栏共用一个滚动区：房间卡 + 好友 + 成员。
+           以前好友和成员各自滚，窗口一矮就出现两条滚动条，
+           成员列表还会被挤到只剩一行。底部按钮固定在滚动区外面。 -->
+      <div class="side-scroll">
+      <!-- 留言放最上面：先回答「我现在什么状态」，再回答「我在哪间房」。
+           它和成员列表不是一类东西，夹在好友和成员之间会把两段读成一段。 -->
       <div class="my-note" id="myNote" role="button" tabindex="0" title="立一块木牌，让朋友知道你去干嘛了">
         <span class="mn-ico">🪧</span>
         <span class="mn-body">
@@ -747,7 +1326,17 @@
           <span class="mn-text empty" id="myNoteText">还没立牌子</span>
         </span>
       </div>
+      <!-- 侧栏第一层是「房间」：先回答「我在哪、还有谁、还能进几个人」，
+           再回答「有哪些好友」。Discord 的服务器头、QQ 的群资料都是这个顺序。 -->
+      <div class="room-card" id="roomCard" aria-live="polite"></div>
+      <!-- 入房申请是房间级事件，必须出现在房间区域，不能埋在好友页签里 -->
+      <div class="room-req" id="roomReqs" hidden></div>
+      <!-- 好友在上面，成员在下面：点好友直接进私聊，点成员只是选中互动对象 -->
+      <div class="side-hd">好友 <b id="friendCount">0</b></div>
+      <div class="friends-mini" id="sideFriends"></div>
+      <div class="side-hd">房间成员 <b id="memberCount">0</b></div>
       <div class="members" id="members"></div>
+      </div><!-- /side-scroll -->
       <div class="side-ft">
         <button class="btn primary wide" id="btnInvite">邀请朋友</button>
         <button class="btn ghost wide" id="btnLeave">离开房间</button>
@@ -758,9 +1347,47 @@
       <nav class="tabs">
         <button data-tab="chat" class="on">聊天 <span class="tab-badge" id="chatBadge" hidden></span></button>
         <button data-tab="friends">好友 <span id="friendBadge"></span></button>
+        <button data-tab="mail">信箱 <span id="mailBadge"></span></button>
         <button data-tab="play">互动</button>
         <button data-tab="set">设置</button>
+        <button class="tab-more" id="chatMore" type="button" title="聊天设置" hidden>⋯</button>
       </nav>
+
+      <!-- 信箱：短 ID + 收件箱。默认关闭时只说明怎么开，不画假控件。 -->
+      <div class="body" id="tab-mail" hidden>
+        <div class="mail-wrap">
+          <div class="mail-card">
+            <div class="mail-me">
+              <div class="mail-ava" id="mailAva" aria-hidden="true">✉</div>
+              <div class="mail-idbox">
+                <div class="mail-label">我的信箱号</div>
+                <div class="mail-id" id="mailId">未开启</div>
+                <div class="mail-sub" id="mailSub">在设置里打开「离线信箱」后生成</div>
+              </div>
+              <button class="btn ghost" id="mailCopy" type="button" disabled>复制</button>
+            </div>
+            <div class="mail-tip" id="mailTip" hidden></div>
+          </div>
+
+          <!-- 按信箱号加人：这是 v2 唯一不依赖「同房」的入口 -->
+          <div class="mail-add">
+            <input id="mailAddInput" maxlength="700" autocomplete="off" spellcheck="false"
+                   placeholder="输入对方的信箱号" aria-label="对方的信箱号">
+            <button class="btn primary" id="mailAddBtn" type="button">加好友</button>
+          </div>
+          <div class="mail-add-tip" id="mailAddTip" hidden></div>
+
+          <div class="side-hd" style="padding-left:2px">好友申请 <b id="mailCount">0</b></div>
+          <div class="mail-list" id="mailList"></div>
+          <div class="mail-foot">
+            <button class="btn ghost wide" id="mailRetry" type="button">重试未送达</button>
+            <div class="mail-links">
+              <button id="mailRotate" type="button" title="换一把信箱钥匙；旧钥匙保留 9 天">换一把信箱钥匙</button>
+              <button id="mailCardCopy" type="button" title="不走目录，直接发给朋友">复制名片链接</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- 聊天 -->
       <div class="body" id="tab-chat">
@@ -781,7 +1408,7 @@
           <p class="tip" style="margin-top:8px">房间码就是钥匙，别贴在公开群里。</p>
         </div>
 
-        <div class="log" id="log" hidden aria-label="聊天记录，可向上滚动"></div>
+        <div class="logwrap"><div class="log" id="log" hidden aria-label="聊天记录，可向上滚动"></div></div>
         <button id="chatLatest" class="chat-latest" hidden aria-label="回到最新消息" title="回到最新消息">↓</button>
         <div class="composer" id="composer" hidden>
           <div class="emoji-pop" id="emojiPop" hidden role="dialog" aria-label="选择表情"></div>
@@ -805,14 +1432,19 @@
             <small id="dmSub">私聊</small>
           </div>
           <button class="btn ghost" id="dmJoin" type="button" hidden>申请进 TA 的房间</button>
+          <button class="icon" id="dmMore" type="button" title="聊天设置" hidden>⋯</button>
         </div>
-        <div class="log" id="dmLog" aria-label="私聊记录，可向上滚动"></div>
+        <div class="logwrap"><div class="log" id="dmLog" aria-label="私聊记录，可向上滚动"></div></div>
         <div class="composer" id="dmComposer">
+          <div class="emoji-pop" id="dmEmojiPop" hidden role="dialog" aria-label="选择表情"></div>
           <div class="inputrow">
             <button class="photo" id="dmVoice" type="button" title="按住说话，松开发送" aria-label="按住说话">🎤</button>
+            <button class="photo" id="dmPhoto" type="button" title="发送照片（也可以直接粘贴图片）">🖼</button>
             <textarea id="dmText" rows="1" placeholder="和 TA 说点什么…" title="回车发送，Shift+回车换行" autocomplete="off"></textarea>
+            <button class="photo" id="dmEmoji" type="button" title="表情" aria-label="表情" aria-expanded="false">😊</button>
             <button class="btn primary" id="dmSend" type="button" style="height:34px">发送</button>
           </div>
+          <input type="file" id="dmFile" accept="image/*" hidden>
         </div>
       </div>
 
@@ -973,7 +1605,7 @@
           <div class="sec">
             <div class="sec-t">网络进阶（连不上时才需要改）</div>
             <label>自定义信令中继</label>
-            <textarea id="sRelay" placeholder="wss://relay.example.com（每行一个，留空用内置）"></textarea>
+            <textarea id="sRelay" placeholder="wss://relay.example.com（每行一个；留空用内置的 6 个就近中继）"></textarea>
             <label style="margin-top:8px">TURN 服务器</label>
             <textarea id="sTurn" placeholder="turn:turn.example.com:3478|用户名|密码"></textarea>
           </div>
@@ -1007,6 +1639,17 @@
       <div class="row">
         <button class="btn ghost" id="noteClear">收起牌子</button>
         <button class="btn primary" id="noteSave">立起来</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="confirmModal" hidden>
+    <div class="sheet">
+      <h3 id="confirmTitle">确认</h3>
+      <p class="tip" id="confirmText"></p>
+      <div class="mrow">
+        <button class="btn ghost" id="confirmCancel" type="button">取消</button>
+        <button class="btn primary" id="confirmOk" type="button">确定</button>
       </div>
     </div>
   </div>
@@ -1045,6 +1688,29 @@
 
 <!-- 消息右键菜单：撤回 / 删除 / 复制 / 查看 / 下载。放在最外层，免得被 .app 的圆角裁掉 -->
 <div id="msgMenu" class="msg-menu" hidden role="menu"></div>
+<!-- 聊天设置：三个点打开，切换当前会话的持久化 / 清空本地记录 -->
+<div id="convMenu" class="msg-menu" hidden role="menu"></div>
+
+<!-- 聊天背景：按会话设置，房间一份、每个私聊各一份 -->
+<div class="bgpop" id="bgPop" hidden role="dialog" aria-label="聊天背景">
+  <div class="bgpop-hd"><b id="bgPopWho">房间聊天</b> 的背景</div>
+  <div class="bgs sm" id="bgPopList"></div>
+  <div class="bgpop-row">
+    <label for="bgPopBlur">模糊</label>
+    <input type="range" id="bgPopBlur" min="0" max="24" step="1" value="6" class="range">
+    <b id="bgPopBlurVal">6</b>
+  </div>
+  <div class="bgpop-row">
+    <label for="bgPopDim">暗化</label>
+    <input type="range" id="bgPopDim" min="0" max="80" step="2" value="20" class="range">
+    <b id="bgPopDimVal">20</b>
+  </div>
+  <div class="bgpop-ft">
+    <button class="btn ghost" id="bgPopReset" type="button">用默认</button>
+    <span class="tip" id="bgPopTip">只影响当前聊天</span>
+  </div>
+</div>
+<input type="file" id="bgPopFile" accept="image/*" hidden>
 <!-- 聊天里的小提示（保存照片 / 撤回失败 / 照片已发出），设置页的 savebar 在聊天页看不到 -->
 <div class="mini-toast" id="chatToast" hidden role="status" aria-live="polite"></div>
 

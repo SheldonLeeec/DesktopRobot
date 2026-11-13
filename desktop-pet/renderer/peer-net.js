@@ -13,14 +13,14 @@
   const Q = window.__QC;
   const api = window.petAPI;
   const P = Q && Q.proto;
+  const D = Q && Q.discovery;
 
-  if (!Q || !P || !api) {
+  if (!Q || !P || !api || !D) {
     console.error('[peer-net] 依赖没加载全');
     return;
   }
 
   const APP_ID = 'quizcopilot-pet';
-  const HELLO_TIMEOUT = 5000;
 
   function eid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -28,6 +28,14 @@
   function log(line) {
     try { api.sendPeerLog && api.sendPeerLog(String(line).slice(0, 200)); } catch (e) {}
   }
+
+  /* 里程碑：正常运行时也落盘（每次启动 8～10 行），用来量
+     「启动 → 看见对方」到底花了多久。纯诊断仍走 log()，只在 PEER_DIAG 下落盘。 */
+  function milestone(line) {
+    try { api.sendPeerLog && api.sendPeerLog('[peer] ' + String(line).slice(0, 180)); } catch (e) {}
+  }
+
+  function shortId(id) { return String(id || '').slice(0, 6); }
 
   const S = {
     on: false,
@@ -38,6 +46,10 @@
     sessionId: '',
     nick: '',
     ver: '',            // 本机版本号：随 hello 发出去，右键菜单用来和对方比
+    /* 房间创建者的指纹（来自邀请码）。只用于界面标「房主」，不参与授权：
+       当前版本房主没有管理权限，谁都能进。 */
+    ownerFp: '',
+    selfFp: '',         // 本机指纹：成员列表要标出「你」和「你也是房主」
     maxPeople: 4,
     net: null,
     table: null,
@@ -72,6 +84,7 @@
     ackSeen: new Set(),     // 实际回过 ack 的 fp（兼容不声明能力但会回执的版本）
     hintAt: 0,              // 「对方不回执」提示的节流时间
     hideReceipts: false,    // 设置里的「隐藏互动回执提示」
+    fullHinted: false,      // 「本地人数上限比房间小」这次进房已经提示过
     allowDing: true,        // 允许别人叮我（响铃）
     shareActivity: true,    // 把「我正在用什么软件」发给房间里的人
     note: '',               // 我的木牌留言
@@ -81,6 +94,14 @@
     voices: new Map(),      // 收语音中的分片：fp|iid -> 聚合行
     entering: new Map(),
     helloAt: new Map(),
+    helloTimers: new Map(),  // peerId -> 下一次 hello 重试 timer
+    joinCfg: null,          // 重连用的连接参数：{roomId,password,turn,relays[]}
+    netGen: 0,              // 传输代号：换一次 +1，旧传输的迟到回调全部作废
+    rejoinPlan: null,
+    rejoinTimer: 0,
+    relayTimer: 0,
+    relayLogged: '',
+    discoveryAt: 0,
     lastPose: null,
     lastPoseAt: 0,
     relays: { ok: 0, total: 0 }
@@ -96,7 +117,9 @@
       /* relayConfig.urls 与 turnConfig 的格式都是 0.26 的类型声明里定的，
          不能凭文档猜：中继是 {urls:string[]}，TURN 是 {urls,username,credential}[]。
          传字符串进去不会报错，只会被静默忽略 —— 那就是「设置里填了却不生效」。 */
-      const relays = P.parseRelayUrls(opts.relayUrls);
+      const relays = Array.isArray(opts.relays)
+        ? opts.relays
+        : D.resolveRelayUrls(opts.relayUrls).urls;
       const turns = P.parseTurnServers(opts.turn);
       const room = window.Trystero.joinRoom(
         {
@@ -141,7 +164,10 @@
     if (o.eventId) env.eventId = o.eventId;
 
     let target = null;
-    if (o.to) {
+    if (o.peerId) {
+      /* hello 重试专用：验签前还没有 fp，只能按 trystero 的 peerId 直发 */
+      target = String(o.peerId);
+    } else if (o.to) {
       target = S.peerIds.get(o.to) || null;
       if (!target) return false;
       env.to = o.to;
@@ -248,7 +274,7 @@
     };
   }
 
-  async function sendHello() {
+  async function sendHello(opts) {
     let fp = '';
     let pub = '';
     let sig = '';
@@ -256,6 +282,7 @@
       const idr = await api.peerCommand('identity');
       if (idr && idr.ok) {
         fp = idr.fp;
+        S.selfFp = fp;
         pub = idr.pub;
         const canonical = ['QC2-HELLO', S.roomEpoch, S.sessionId, pub].join('\n');
         sig = await api.peerCommand('sign', canonical);
@@ -283,7 +310,7 @@
     /* 记住 hello 时带的外观，之后只有「真的变了」才补发 appearance */
     const look = lookState();
     if (look) S.lastLookKey = look.key;
-    send('hello', payload);
+    send('hello', payload, opts && opts.peerId ? { peerId: opts.peerId } : undefined);
   }
 
   /* ---------------- 入站 ---------------- */
@@ -336,7 +363,7 @@
   /* 面板要的历史：最多 500 条，超出丢最旧的。
      图片只留 id/尺寸，不留 dataURL：这份日志每 60ms 会随帧走一遍 IPC，
      塞几张原图就能把一秒钟的 IPC 撑到几十兆。缩略图由面板按需来取。 */
-  function pushChat(entry, incoming) {
+  function pushChat(entry, incoming, opts) {
     if (!entry) return;
     const row = {
       at: entry.at || Date.now(),
@@ -376,6 +403,17 @@
         setUnread(S.unread - drop.filter((m) => m.unread).length);
       }
     }
+    /* 历史 seed 不要再写回磁盘；系统消息也不存。 */
+    if (!(opts && opts.seed) && !row.sys) persistRoom('put', { msg: row });
+  }
+
+  /* 房间聊天落盘只走一条 IPC：主进程按 roomId 的持久化开关决定收不收。
+     不要在 60ms 的帧里写盘。 */
+  function persistRoom(op, extra) {
+    if (!S.roomId) return;
+    try {
+      api.peerCommand('chat-log-' + op, Object.assign({ roomId: S.roomId }, extra)).catch(() => {});
+    } catch (e) {}
   }
 
   function flushFrame() {
@@ -400,6 +438,7 @@
             act: p.act || '',
             actn: p.actn || '',
             ver: p.ver || '',
+            owner: !!S.ownerFp && p.fp === S.ownerFp,
             state: p.state,
             lost: p.state === 'suspect',
             entering: S.entering.get(p.fp) !== false,
@@ -411,9 +450,12 @@
       const events = S.events.splice(0, S.events.length);
       try {
         api.sendPeerFrame({
-          peers: peers, events: events, room: S.roomLabel, relays: S.relays,
+          peers: peers, events: events, room: S.roomLabel, roomId: S.roomId,
+          relays: S.relays,
           joined: !!S.on, self: selfLook(), chat: S.chatLog.slice(-500),
-          unread: S.unread
+          unread: S.unread,
+          /* 房主标识：成员行据此画「房主」；selfFp 用来判断「你也是房主」 */
+          ownerFp: S.ownerFp, selfFp: S.selfFp
         });
       } catch (e) {}
     }, 60);
@@ -432,6 +474,17 @@
   const IMG_MAX_BYTES = 4 * 1024 * 1024;
   const IMG_TIMEOUT = 45000;
 
+  /* 媒体落盘是异步的：分片拼完 → 交给主进程存 → 回来再写聊天记录。
+     这中间用户可能已经切房或退房。用「房间号 + 会话号」当凭据：
+       - 切房：connect() 换 sessionId，凭据对不上
+       - 退房：roomId 清空，凭据对不上
+       - 只是信令重连：两者都不变，正在收的图不会被打断
+     不带这个检查的话，A 房的照片会在 B 房的聊天记录里冒出来。 */
+  function roomToken() { return { room: S.roomId, session: S.sessionId }; }
+  function sameRoom(t) {
+    return !!t && !!S.roomId && t.room === S.roomId && t.session === S.sessionId;
+  }
+
   function parseDataUrl(s) {
     const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(s || ''));
     if (!m) return null;
@@ -449,6 +502,7 @@
     const p = parseDataUrl(dataUrl);
     if (!p) return { ok: false, reason: 'bad-image' };
     if (!S.on) return { ok: false, reason: 'offline' };
+    const token = roomToken();
     /* 没有已连接的人就别「发」了：trystero 对空房间也会 resolve，
        不先看一眼会变成「本机存了一张、聊天记录里也显示发出去了」。 */
     const audience = S.table
@@ -460,6 +514,8 @@
 
     const iid = eid();
     for (let i = 0; i < n; i++) {
+      /* 分片发到一半切了房：剩下的片不能继续怼进新房间 */
+      if (!sameRoom(token)) return { ok: false, reason: 'left' };
       const piece = p.b64.slice(i * IMG_CHUNK, (i + 1) * IMG_CHUNK);
       const ok = send('img', { iid: iid, idx: i, n: n, m: p.mime, d: piece },
         { eventId: iid + '-' + i });
@@ -475,6 +531,8 @@
       });
     } catch (e) {}
     if (!saved || !saved.ok) return { ok: false, reason: 'save-fail' };
+    /* 存盘期间切房/退房：这张图不该出现在新房间的聊天里 */
+    if (!sameRoom(token)) return { ok: false, reason: 'left' };
 
     pushChat({
       id: iid, fp: 'self', nick: S.nick || '我', self: true,
@@ -528,12 +586,14 @@
   }
 
   async function finishImage(row, dataUrl) {
+    const token = roomToken();
     let saved = null;
     try {
       saved = await api.peerCommand('image-in', {
         iid: row.iid, data: dataUrl, from: row.fp, nick: row.nick
       });
     } catch (e) {}
+    if (!sameRoom(token)) return;      // 落盘期间切房：迟到结果不进新聊天
     if (!saved || !saved.ok) {
       feedback('收到一张照片，但没能保存（可能太大或格式不支持）');
       return;
@@ -588,6 +648,7 @@
     const p = parseAudioUrl(q && q.data);
     if (!p) return { ok: false, reason: 'bad-voice' };
     if (!S.on) return { ok: false, reason: 'offline' };
+    const token = roomToken();
     const audience = S.table
       ? S.table.list().filter((x) => S.verified.has(x.peerId))
       : [];
@@ -600,6 +661,7 @@
     const dur = Math.max(1, Math.min(120, Math.round(Number(q.dur) || 0)));
     const peaks = cleanPeaks(q.peaks);
     for (let i = 0; i < n; i++) {
+      if (!sameRoom(token)) return { ok: false, reason: 'left' };
       const ok = send('voice', {
         iid: iid, idx: i, n: n, m: p.mime, dur: dur,
         /* 波形只跟第一片：48 个数字挂在每片上纯属浪费带宽 */
@@ -617,6 +679,7 @@
       });
     } catch (e) {}
     if (!saved || !saved.ok) return { ok: false, reason: 'save-fail' };
+    if (!sameRoom(token)) return { ok: false, reason: 'left' };
 
     pushChat({
       id: iid, fp: 'self', nick: S.nick || '我', self: true,
@@ -671,12 +734,14 @@
   }
 
   async function finishVoice(row, dataUrl) {
+    const token = roomToken();
     let saved = null;
     try {
       saved = await api.peerCommand('voice-in', {
         iid: row.iid, data: dataUrl, dur: row.dur, peaks: row.peaks
       });
     } catch (e) {}
+    if (!sameRoom(token)) return;      // 落盘期间切房：迟到结果不进新聊天
     if (!saved || !saved.ok) {
       feedback('收到一条语音，但没能保存（可能太大或格式不支持）');
       return;
@@ -688,22 +753,163 @@
     flushFrame();
   }
 
-  function onJoin(peerId) {    if (!S.table) return;
-    if (!S.table.add(peerId, performance.now())) {
-      log('room-full');
+  function sinceConnect() {
+    return Math.round(performance.now() - (S.sessionStart || performance.now()));
+  }
+
+  function clearRejoinTimer() {
+    if (S.rejoinTimer) { clearTimeout(S.rejoinTimer); S.rejoinTimer = 0; }
+  }
+
+  function clearHelloTimer(peerId) {
+    const t = S.helloTimers.get(peerId);
+    if (t) clearTimeout(t);
+    S.helloTimers.delete(peerId);
+  }
+
+  function clearHelloTimers() {
+    for (const t of S.helloTimers.values()) clearTimeout(t);
+    S.helloTimers.clear();
+  }
+
+  /* 每一代传输都有自己的回调；旧传输迟到的 onJoin/onMessage 在这里作废。
+     onError 只比代号：它可能在 S.on 置真之前同步触发。 */
+  function handlersFor(gen) {
+    const live = () => gen === S.netGen && S.on;
+    return {
+      onJoin: (id) => { if (live()) onJoin(id); },
+      onLeave: (id) => { if (live()) onLeave(id); },
+      onMessage: (m, id) => { if (live()) onMessage(m, id); },
+      onError: (e) => { if (gen === S.netGen) onError(e); }
+    };
+  }
+
+  function openTransport(gen) {
+    const c = S.joinCfg;
+    return Net.join({
+      roomId: c.roomId,
+      password: c.password,
+      turn: c.turn,
+      relays: c.relays
+    }, handlersFor(gen));
+  }
+
+  function scheduleRejoin() {
+    clearRejoinTimer();
+    if (!S.on || !S.rejoinPlan) return;
+    const step = S.rejoinPlan.next(S.table ? S.table.list().length : 0);
+    if (!step) return;
+    const gen = S.netGen;
+    S.rejoinTimer = setTimeout(() => {
+      S.rejoinTimer = 0;
+      signalRejoin(gen, step);
+    }, step.delayMs);
+  }
+
+  /* 只重建信令：不碰 chatLog / sessionId / seq / unread / joined / roomId。
+     必须先 leave 再 join —— Trystero 对同一 appId+roomId 会直接返回旧房间。 */
+  function signalRejoin(gen, step) {
+    if (gen !== S.netGen || !S.on) return;
+    if (S.table && S.table.list().length) {
+      if (S.rejoinPlan) S.rejoinPlan.stop('peer');
       return;
     }
-    S.helloAt.set(peerId, performance.now());
-    setTimeout(() => {
-      if (!S.verified.has(peerId)) {
-        log('hello-timeout');
-        onLeave(peerId);
+    milestone('signal-rejoin n=' + step.attempt + ' at=' + sinceConnect());
+    const old = S.net;
+    S.net = null;
+    S.netGen++;
+    clearHelloTimers();
+    try { if (old) old.leave(); } catch (e) {}
+    const g = S.netGen;
+    try {
+      S.net = openTransport(g);
+    } catch (e) {
+      reportConnect(false, String((e && e.message) || e));
+      if (S.rejoinPlan) S.rejoinPlan.stop('connect');
+      return;
+    }
+    scheduleRejoin();
+  }
+
+  function updateRelayHealth() {
+    let socks = null;
+    try {
+      socks = window.Trystero && window.Trystero.getRelaySockets && window.Trystero.getRelaySockets();
+    } catch (e) {}
+    if (!socks) return;
+    let ok = 0;
+    let total = 0;
+    for (const url of Object.keys(socks)) {
+      total++;
+      const s = socks[url];
+      if (s && s.readyState === 1) ok++;
+    }
+    S.relays = { ok: ok, total: total };
+    const tag = ok + '/' + total;
+    if (tag !== S.relayLogged) {
+      S.relayLogged = tag;
+      milestone('relay-health ' + tag);
+    }
+  }
+
+  function startRelayWatch() {
+    updateRelayHealth();
+    if (S.relayTimer) clearInterval(S.relayTimer);
+    S.relayTimer = setInterval(updateRelayHealth, 5000);
+  }
+
+  /* 绝对时刻 2s / 5.5s / 10s；用 helloAt 换算剩余时间，避免嵌套累加。
+     以前只发一次，5 秒没验完就 onLeave —— 而 trystero 的 onPeerJoin
+     对同一条连接只触发一次，被删掉的人要到重连才回得来。 */
+  function scheduleHelloRetry(peerId, i) {
+    if (!S.on || !S.table || !S.table.has(peerId) || S.verified.has(peerId)) return;
+    const at = D.HELLO_RETRY_AT[i];
+    if (at == null) return;
+    const started = S.helloAt.get(peerId);
+    const elapsed = performance.now() - (started == null ? performance.now() : started);
+    const delay = Math.max(250, at - elapsed);
+    const gen = S.netGen;
+    const timer = setTimeout(() => {
+      S.helloTimers.delete(peerId);
+      if (gen !== S.netGen || !S.on || !S.table || !S.table.has(peerId) || S.verified.has(peerId)) return;
+      milestone('hello-retry n=' + (i + 1) + ' peer=' + shortId(peerId));
+      sendHello({ peerId: peerId });
+      scheduleHelloRetry(peerId, i + 1);
+    }, delay);
+    S.helloTimers.set(peerId, timer);
+  }
+
+  function onJoin(peerId) {
+    if (!S.table) return;
+    const fresh = !S.table.has(peerId);
+    if (!S.table.add(peerId, performance.now())) {
+      log('room-full');
+      /* 本地人数上限比房间的小时，别人看得见你、你看不见别人，
+         而界面上什么都不说 —— 这是最难自己查出原因的一类「连不上」。
+         给一条能行动的提示，一次会话只提示一次。 */
+      if (!S.fullHinted) {
+        S.fullHinted = true;
+        pushChat({
+          sys: true,
+          text: '房间人数超过你在设置里的上限（' + S.maxPeople +
+            ' 人），后来的成员暂时看不到。到「好友与联机 → 设置 → 房间人数」调大后重新进房。'
+        });
+        flushFrame();
       }
-    }, HELLO_TIMEOUT);
+      return;
+    }
+    if (!fresh) return;                 // 重复 onPeerJoin：不重排、不重发
+    S.helloAt.set(peerId, performance.now());
+    if (S.rejoinPlan) S.rejoinPlan.notePeer();
+    clearRejoinTimer();
+    milestone('peer-join peer=' + shortId(peerId) + ' ms=' + sinceConnect());
     sendHello();
+    scheduleHelloRetry(peerId, 0);
   }
 
   function onLeave(peerId) {
+    helloChecks.delete(peerId);
+    clearHelloTimer(peerId);
     const fp = S.peerFp.get(peerId);
     const snap = S.table ? S.table.snapshot(peerId) : null;
     const wasVerified = S.verified.has(peerId);
@@ -721,6 +927,7 @@
     flushFrame();
   }
 
+  const helloChecks = new Map();
   function verifyHello(env, peerId) {
     const q = env.payload || {};
     const fp = String(q.fp || '');
@@ -733,15 +940,50 @@
     }
     const canonical = ['QC2-HELLO', env.roomEpoch, env.sessionId, pub].join('\n');
     const sid = S.sessionId;
+    const gen = S.netGen;
+    const ticket = {};
+    helloChecks.set(peerId, ticket);
+    const live = () => sid === S.sessionId && gen === S.netGen && S.on &&
+      S.table && S.table.has(peerId) && helloChecks.get(peerId) === ticket;
     Promise.resolve(api.peerCommand('verify', { pub: pub, canonical: canonical, sig: sig }))
       .then((r) => {
         /* 验签是异步的：这期间可能已经离开房间或换了会话，
            不认会话就会把刚清空的表又写脏（退房后还冒出「X 加入了房间」）。 */
-        if (sid !== S.sessionId || !S.on) return;
+        if (!live()) return;
         if (!r || !r.ok || r.fp !== fp) {
           log('verify-fail');
           onLeave(peerId);
           return;
+        }
+        const first = !S.verified.has(peerId);
+        /* 同一个安装指纹只允许一个活动端点。
+           hello 的签名只绑了 roomEpoch/sessionId/pub，没有绑传输 peerId：
+           同房间的成员可以把别人的 hello 原样转发，让所有人把「他」的
+           peerId 映射到转发者身上（私聊/定向互动就会发给错的人）。
+           这里用「旧端点还新鲜就不让位」压住重放：
+           state 最多 3 秒一条，8 秒内还在发消息的旧连接视为活动。
+           旧连接确实断了（超过 8 秒没动静）就静默让位给重连的新连接。 */
+        const prev = S.peerIds.get(fp);
+        if (prev && prev !== peerId) {
+          const prevSnap = S.table.snapshot(prev);
+          const alive = !!prevSnap && S.verified.has(prev);
+          const freshPrev = alive &&
+            (performance.now() - (Number(prevSnap.lastSeen) || 0) < 8000);
+          if (freshPrev) {
+            log('dup-identity');
+            onLeave(peerId);
+            return;
+          }
+          if (alive) {
+            /* 同一身份换连接：不刷「离开了房间」，只把这条件收干净 */
+            helloChecks.delete(prev);
+            clearHelloTimer(prev);
+            S.table.remove(prev);
+            S.peerFp.delete(prev);
+            S.verified.delete(prev);
+            S.helloAt.delete(prev);
+            S.entering.delete(fp);
+          }
         }
         api.peerCommand('friends-met', {fp:fp,pub:pub,nick:P.sanitizeText(q.nick,24)}).catch(()=>{});
         S.peerFp.set(peerId, fp);
@@ -749,24 +991,40 @@
         S.verified.add(peerId);
         /* 验签通过，这时才把 hello 的内容折进成员表 */
         S.table.apply(peerId, env, performance.now());
-        /* 他是不是「我来之前就在房里」的人？
-           比两边的进房时刻，而不是比「我启动了几秒」。
-           时钟都走 NTP 时误差在 1 秒内，8 秒容差够用；
-           老版本没带 joinedAt 就当他跟我一起到，照常演入场。 */
-        const mine = S.joinedAt || 0;
-        const theirs = Number(q.joinedAt) || 0;
-        const alreadyHere = !!(mine && theirs && theirs < mine - 8000);
-        S.entering.set(fp, !alreadyHere);
+        clearHelloTimer(peerId);
+        if (first) {
+          const started = S.helloAt.get(peerId);
+          milestone('hello-ok ms=' +
+            Math.round(performance.now() - (started == null ? performance.now() : started)) +
+            ' peer=' + shortId(peerId));
+          /* 他是不是「我来之前就在房里」的人？
+             比两边的进房时刻，而不是比「我启动了几秒」。
+             时钟都走 NTP 时误差在 1 秒内，8 秒容差够用；
+             老版本没带 joinedAt 就当他跟我一起到，照常演入场。 */
+          const mine = S.joinedAt || 0;
+          const theirs = Number(q.joinedAt) || 0;
+          const alreadyHere = !!(mine && theirs && theirs < mine - 8000);
+          S.entering.set(fp, !alreadyHere);
 
-        const nick = P.sanitizeText(q.nick, 24) || '有人';
-        /* 房里本来就有的人不该在我这儿刷「X 加入了房间」——
-           进 8 人房会一口气刷 7 条，而且事实相反。 */
-        if (!alreadyHere) {
-          pushChat({ sys: true, text: nick + ' 加入了房间' });
+          const nick = P.sanitizeText(q.nick, 24) || '有人';
+          /* 房里本来就有的人不该在我这儿刷「X 加入了房间」——
+             进 8 人房会一口气刷 7 条，而且事实相反。 */
+          if (!alreadyHere) {
+            pushChat({ sys: true, text: nick + ' 加入了房间' });
+          }
+          if (!S.discoveryAt) {
+            S.discoveryAt = performance.now();
+            milestone('discovery-ok ms=' + sinceConnect() + ' peers=' + S.verified.size +
+              ' relays=' + S.relays.ok + '/' + S.relays.total);
+            /* 有人验签通过就说明数据通道真的通了：把之前某个中继失败留下的
+               「连接异常」清掉，别让面板一直红着。 */
+            reportConnect(true, '');
+          }
         }
+        /* 重复 hello 只刷新成员表，绝不再刷一条「加入了房间」 */
         flushFrame();
       })
-      .catch(() => onLeave(peerId));
+      .catch(() => { if (live()) onLeave(peerId); });
   }
 
   function onMessage(env, peerId) {
@@ -775,7 +1033,20 @@
     const v = P.validateEnvelope(env);
     if (!v.ok) { log('drop:' + v.reason); return; }
 
-    if (!S.seqWin.accept(env.sessionId, env.type, env.seq)) {
+    if (!S.table.has(peerId)) {
+      /* trystero 的 onPeerJoin 偶尔晚于第一条消息：hello 先到、表里没这个人。
+         以前直接丢 → 5 秒后判超时把人删掉 → 永远连不上。 */
+      if (!S.on || env.type !== 'hello') return;
+      onJoin(peerId);
+      if (!S.table.has(peerId)) return;
+    }
+
+    /* 序号窗口按「连接」划分，不能只用 sessionId：
+       sessionId 是对方在信封里自己声明的，同房间的恶意成员可以抄一个
+       已验证成员的 sessionId，用一条大 seq 把人家后面的消息全挤掉。
+       键里带上 transport peerId，每条连接一条独立的单调线。
+       先确认连接在表里再记账，未认证连接连窗口都碰不到。 */
+    if (!S.seqWin.accept(peerId + '|' + env.sessionId, env.type, env.seq)) {
       log('drop-seq');
       return;
     }
@@ -792,8 +1063,6 @@
       log('rate-limited:' + env.type);
       return;
     }
-
-    if (!S.table.has(peerId)) return;
 
     if (env.type === 'hello') {
       /* 验签通过前不写成员表：未认证连接不能改昵称、外观、caps 或状态。
@@ -839,6 +1108,7 @@
         /* 只认「这条消息原本就是他发的」：不能撤回别人的话。 */
         const ref = String(env.payload.ref || '').slice(0, 64);
         if (!ref) break;
+        let hit = false;
         for (let i = S.chatLog.length - 1; i >= 0; i--) {
           const m = S.chatLog[i];
           if (m.id === ref && m.fp === fp && !m.self) {
@@ -848,9 +1118,11 @@
             m.text = '';
             m.img = null;
             m.voice = null;
+            hit = true;
             break;
           }
         }
+        if (hit) persistRoom('recall', { id: ref });
         S.events.push({ k: 'recall', fp: fp, id: ref });
         break;
       }
@@ -1039,11 +1311,12 @@
     if (S.on) leave();
 
     S.roomId = String(cfg.roomId);
-    S.roomLabel = S.roomId.slice(0, 6);
+    S.roomLabel = String(cfg.roomName || '').slice(0, 24) || S.roomId.slice(0, 6);
     S.secret = String(cfg.secret || '');
     S.roomEpoch = String(cfg.roomEpoch || '');
     S.nick = String(cfg.nick || '');
     S.ver = /^\d+\.\d+\.\d+$/.test(String(cfg.ver || '')) ? String(cfg.ver).slice(0, 16) : '';
+    S.ownerFp = /^[-\w]{22}$/.test(String(cfg.ownerFp || '')) ? String(cfg.ownerFp) : '';
     S.maxPeople = P.clampNum(cfg.maxPeople, 2, 8, 4);
     S.hideReceipts = !!cfg.hideReceipts;
     S.allowDing = cfg.allowDing !== false;
@@ -1066,6 +1339,7 @@
     S.verified.clear();
     S.ackSeen.clear();
     S.hintAt = 0;
+    S.fullHinted = false;
     S.entering.clear();
     S.helloAt.clear();
     S.events.length = 0;
@@ -1080,17 +1354,27 @@
     S.lastPose = null;
     S.lastPoseAt = 0;
 
+    const rd = D.resolveRelayUrls(cfg.relayUrls);
+    S.joinCfg = { roomId: S.roomId, password: S.secret, turn: cfg.turn, relays: rd.urls };
+    S.netGen++;
+    S.rejoinPlan = D.createRejoinPlan({});
+    S.discoveryAt = 0;
+    S.relayLogged = '';
+    S.relays = { ok: 0, total: 0 };
+    clearRejoinTimer();
+    clearHelloTimers();
+
+    milestone('join-begin room=' + S.roomId.slice(0, 8) +
+      ' relays=' + rd.urls.length + ' src=' + rd.source);
     try {
-      S.net = Net.join(
-        { roomId: S.roomId, password: S.secret, turn: cfg.turn, relayUrls: cfg.relayUrls },
-        { onJoin: onJoin, onLeave: onLeave, onMessage: onMessage, onError: onError }
-      );
+      S.net = openTransport(S.netGen);
     } catch (e) {
       S.net = null;
       const why = String((e && e.message) || e);
       reportConnect(false, why);
       return { ok: false, reason: why };
     }
+    milestone('transport-ok ms=' + sinceConnect());
 
     S.on = true;
     if (S.stateTimer) clearInterval(S.stateTimer);
@@ -1107,6 +1391,7 @@
       const r = S.table.sweep(performance.now());
       if (!r || (!r.lost.length && !r.removed.length)) return;
       for (const id of r.removed) {
+        clearHelloTimer(id);
         const fp = S.peerFp.get(id);
         S.peerFp.delete(id);
         S.verified.delete(id);
@@ -1115,6 +1400,13 @@
       }
       flushFrame();
     }, 2000);
+
+    /* 开了持久化的房间：主进程在 connect 参数里带旧记录。
+       直接 seed 到 chatLog，不再逐条写回磁盘。 */
+    const history = Array.isArray(cfg.history) ? cfg.history : [];
+    for (const m of history) {
+      try { pushChat(Object.assign({}, m, { sys: false }), false, { seed: true }); } catch (e) {}
+    }
 
     /* 我这边的第一条系统消息应该是「我进房了」，
        而不是房里每个人的「X 加入了房间」（那对我是反的）。 */
@@ -1127,11 +1419,22 @@
       if (api.appNow) api.appNow().then(setActivity).catch(() => {});
     } catch (e) {}
     flushFrame();
+    startRelayWatch();
+    scheduleRejoin();
     return { ok: true, sessionId: S.sessionId };
   }
 
   function leave() {
     S.on = false;
+    clearRejoinTimer();
+    if (S.relayTimer) { clearInterval(S.relayTimer); S.relayTimer = 0; }
+    if (S.rejoinPlan) S.rejoinPlan.stop('leave');
+    S.rejoinPlan = null;
+    S.joinCfg = null;
+    S.netGen++;                 // 旧传输迟到的回调一律无效
+    clearHelloTimers();
+    S.relays = { ok: 0, total: 0 };
+    S.relayLogged = '';
     try { if (S.net) S.net.leave(); } catch (e) {}
     S.net = null;
     if (S.stateTimer) { clearInterval(S.stateTimer); S.stateTimer = 0; }
@@ -1142,6 +1445,7 @@
     S.verified.clear();
     S.ackSeen.clear();
     S.hintAt = 0;
+    S.fullHinted = false;
     S.limiter.reset();
     S.imgLimiter.reset();
     S.peerIds.clear();
@@ -1156,9 +1460,12 @@
     pendingReceipts.clear();
     S.chatLog.length = 0;
     setUnread(0);
+    S.roomId = '';
+    S.roomLabel = '';
+    S.ownerFp = '';
     S.reading = false;
     S.readingAt = 0;
-    try { api.sendPeerFrame({ peers: [], events: [], chat: [], unread: 0, joined: false, room: '', relays: S.relays }); } catch (e) {}
+    try { api.sendPeerFrame({ peers: [], events: [], chat: [], unread: 0, joined: false, room: '', roomId: '', relays: S.relays }); } catch (e) {}
     return { ok: true };
   }
 
@@ -1174,6 +1481,16 @@
   function command(cmd) {
     if (!cmd) return;
     const action = String(cmd.action || '');
+
+    /* 睡眠/锁屏唤醒：网络层可能已经悄悄断了，但 S.on 还是 true。
+       一个人都没看到时重新排一次发现；有人就不折腾。 */
+    if (action === 'resume') {
+      if (S.on && S.rejoinPlan && S.table && !S.table.list().length) {
+        S.rejoinPlan.reset();
+        scheduleRejoin();
+      }
+      return { ok: true };
+    }
 
     if (window.__friendTransport && window.__friendTransport(cmd)) return {ok:true};
     if (action === 'friend-offer') {
@@ -1195,17 +1512,34 @@
       return { ok: true };
     }
     if (action === 'leave') return leave();
+    /* 改昵称：以前要「重进房间」才会同步，同房间的人一直看到旧名字。
+       现在把本机昵称换掉并立刻广播一次 hello —— 对方收到重复 hello
+       只刷新成员表，不会再刷一条「加入了房间」。 */
+    if (action === 'nick') {
+      const next = P.sanitizeText(cmd.nick || '', 24);
+      const changed = next !== S.nick;
+      S.nick = next;
+      if (changed && S.on) { try { sendHello(); } catch (e) {} }
+      return { ok: true, changed: changed };
+    }
     if (action === 'status') {
       return {
         ok: true, on: S.on, room: S.roomLabel,
         peers: S.table ? S.table.list().length : 0,
-        unread: S.unread
+        unread: S.unread,
+        relays: S.relays,
+        rejoin: S.rejoinPlan ? S.rejoinPlan.attempts() : 0
       };
     }
 
     /* 面板在聊天页并且前台时每 900ms 报一次；on=true 就顺手把未读清零。
        不这样做的话，用户正看着聊天窗、红圈还在一条一条往上加。 */
     if (action === 'chat-reading') {
+      /* 面板已经切到 B 房，A 房那一次迟到的「我在看」不能把 B 的未读清掉。
+         面板带上房间号；对不上就忽略。没带（旧面板）或还没进房时保持原行为。 */
+      if (cmd.roomId && S.on && S.roomId && String(cmd.roomId) !== S.roomId) {
+        return { ok: false, reason: 'stale-room' };
+      }
       const on = cmd.on !== false;
       S.reading = on;
       S.readingAt = on ? Date.now() : 0;
@@ -1215,6 +1549,21 @@
 
     /* 本地删除：只在这台电脑上消失，对方那边照旧。
        不删文件、不发网络消息 —— 连系统提示都不留，跟微信的「删除」一致。 */
+    /* 本地记录清空：主进程已经删了盘上的，这里把内存也清掉。 */
+    if (action === 'chat-clear') {
+      S.chatLog.length = 0;
+      setUnread(0);
+      pushChat({ sys: true, text: '本地聊天记录已清空' });
+      flushFrame();
+      return { ok: true };
+    }
+
+    /* 打开持久化时，把当前内存里的聊天补写进 store。 */
+    if (action === 'chat-reseed') {
+      for (const m of S.chatLog) if (!m.sys && !m.hidden) persistRoom('put', { msg: m });
+      return { ok: true };
+    }
+
     if (action === 'chat-hide') {
       const id = String(cmd.id || '').slice(0, 64);
       if (!id) return { ok: false, reason: 'bad-id' };
@@ -1223,6 +1572,7 @@
         if (m.id !== id) continue;
         if (m.unread) { m.unread = false; setUnread(S.unread - 1); }
         m.hidden = true;
+        persistRoom('hide', { id: id });
         break;
       }
       flushFrame();
@@ -1244,7 +1594,9 @@
           ? '这张照片太大，换一张小一点的再发'
           : r && r.reason === 'nobody'
             ? '照片没发出去：房间里还没有已连接的朋友'
-            : '照片没发出去，检查一下连接后重试');
+            : r && r.reason === 'left'
+              ? '已经离开房间，这张照片没发出去'
+              : '照片没发出去，检查一下连接后重试');
       }).catch(() => feedback('照片没发出去，检查一下连接后重试'));
       return { ok: true };
     }
@@ -1257,7 +1609,9 @@
           ? '这段语音太长，说短一点再发'
           : r && r.reason === 'nobody'
             ? '语音没发出去：房间里还没有已连接的朋友'
-            : '语音没发出去，检查一下连接后重试');
+            : r && r.reason === 'left'
+              ? '已经离开房间，这段语音没发出去'
+              : '语音没发出去，检查一下连接后重试');
       }).catch(() => feedback('语音没发出去，检查一下连接后重试'));
       return { ok: true };
     }
@@ -1278,6 +1632,7 @@
       row.text = '';
       row.img = null;
       row.voice = null;
+      persistRoom('recall', { id: id });
       /* 自己头顶的气泡如果还挂着，一起收掉 */
       try { api.clearSay(); } catch (e) {}
       flushFrame();
@@ -1418,6 +1773,19 @@
     if (S.on) pumpState(true);
   }
   try { if (api.onApp) api.onApp(setActivity); } catch (e) {}
+
+  /* 网络恢复：如果房间还是空的，重新排一次发现。有人就不折腾。 */
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', function () {
+      if (!S.on || !S.rejoinPlan || !S.table || S.table.list().length) return;
+      S.rejoinPlan.reset();
+      scheduleRejoin();
+    });
+  }
+
+  /* 脚本和 pet:cmd 订阅都就位了，告诉主进程可以发开机进房指令。
+     主进程同时等这个和配置就绪，谁后到都不会漏。 */
+  try { if (api.peerReady) api.peerReady(); } catch (e) {}
 
   /* 调试面板 / UI 测试用，不参与业务 */
   window.__peerDebug = S;

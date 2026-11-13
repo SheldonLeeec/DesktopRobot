@@ -215,6 +215,26 @@ app.whenReady().then(async () => {
     results.push('empty calorie day is flagged in UI');
     await shot('diet-empty.png');
 
+    /* 吃超当天限额：头部不能还写「还能吃 100」，要翻成「已超出」。
+       数字本身显示的是超出多少（绝对值），颜色转红。 */
+    engine.data.meals = [];
+    engine.addMeal({ slot: 'dinner', items: [
+      { name: '炸鸡', grams: 600 }, { name: '奶茶', grams: 500 },
+      { name: '面包', grams: 140 }, { name: '方便面', grams: 200 }
+    ] });
+    win.webContents.send('diet:state', engine.get());
+    await pause(300);
+    const overSum = engine.summary();
+    assert.ok(overSum.energy.delta < 0, '这组食物要真的吃超，delta=' + overSum.energy.delta);
+    assert.equal(await exec("document.querySelector('[data-left-lab]').textContent"), '已超出');
+    const overNum = await exec("document.querySelector('[data-left]').textContent");
+    assert.match(overNum, new RegExp('^' + Math.abs(overSum.energy.delta) + 'kcal$'),
+      '头部数字要是超出的量，实际：' + overNum);
+    assert.ok((await exec("document.querySelector('[data-left]').className")).includes('over'),
+      '超限的数字要转红');
+    results.push('over-target flips label to 已超出');
+    await shot('diet-over.png');
+
     console.log('RESULTS', JSON.stringify({ ok: true, results }, null, 2));
   } catch (err) {
     console.log('RESULTS', JSON.stringify({ ok: false, results, error: String((err && err.stack) || err) }, null, 2));

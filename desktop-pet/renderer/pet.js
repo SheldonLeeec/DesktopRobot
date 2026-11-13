@@ -122,6 +122,8 @@
   Q.S.shadow.appendChild(unreadStyle);
 
   let unreadCount = 0;
+  let roomUnread = 0;
+  let dmUnread = 0;
   function setUnread(n) {
     const v = Math.max(0, Math.min(999, Math.round(Number(n) || 0)));
     if (v === unreadCount) return;
@@ -134,21 +136,40 @@
         unreadBadge.dataset.pop = '1';
         setTimeout(function () { delete unreadBadge.dataset.pop; }, 320);
       }
-      el.setAttribute('aria-label', '有 ' + v + ' 条未读消息，点一下打开聊天');
+      el.setAttribute('aria-label',
+        '房间 ' + roomUnread + ' 条 · 私聊 ' + dmUnread + ' 条未读，点一下打开聊天');
     } else {
       el.removeAttribute('aria-label');
     }
   }
+  function applyUnread() {
+    roomUnread = Math.max(0, Math.min(999, Math.round(Number(roomUnread) || 0)));
+    dmUnread = Math.max(0, Math.min(999, Math.round(Number(dmUnread) || 0)));
+    setUnread(roomUnread + dmUnread);
+  }
   /* peer-net 比 pet.js 后加载：等它挂上 Q.peer 再订阅，避免改脚本顺序 */
   (function bindUnread(tries) {
     if (Q.peer && Q.peer.onUnread) {
-      Q.peer.onUnread(setUnread);
+      Q.peer.onUnread(function (n) { roomUnread = n; applyUnread(); });
       return;
     }
     if ((tries || 0) < 20) setTimeout(function () { bindUnread((tries || 0) + 1); }, 150);
   })();
   /* 调试 / UI 测试用：直接改红点数字，不用真的拉一个房间 */
-  Q.petBadge = { set: setUnread, count: function () { return unreadCount; } };
+  Q.petBadge = {
+    set: function (n) { roomUnread = n; applyUnread(); },   // 兼容旧测试：set 仍代表房间
+    setRoom: function (n) { roomUnread = n; applyUnread(); },
+    setDm: function (n) { dmUnread = n; applyUnread(); },
+    count: function () { return unreadCount; },
+    split: function () { return { room: roomUnread, dm: dmUnread }; }
+  };
+  /* 主进程在 makeDm 时也会推一次；这里再拉一次，防止启动时那帧丢了。 */
+  setTimeout(function () {
+    if (!api || !api.peerCommand) return;
+    api.peerCommand('dm-status').then(function (r) {
+      if (r && r.ok) { dmUnread = Math.max(0, Number(r.unread) || 0); applyUnread(); }
+    }).catch(function () {});
+  }, 2500);
 
   /* ---------------- 右键菜单交给主进程 ---------------- */
   Q.menu = {
@@ -203,6 +224,11 @@
         if (!cmd) return;
         if (cmd.type === 'scale') {
           applyPetSize(cmd.value);
+          return;
+        }
+        if (cmd.type === 'badge') {
+          dmUnread = Math.max(0, Math.min(999, Math.round(Number(cmd.dm) || 0)));
+          applyUnread();
           return;
         }
         if (cmd.type === 'perform') {
@@ -523,7 +549,6 @@
     api.onBridge(function (s) {
       const was = bridgeOn;
       bridgeOn = !!(s && s.connected);
-      if (Q.chatPanel && Q.chatPanel.setBridge) Q.chatPanel.setBridge(bridgeOn);
       if (bridgeOn && !was) {
         // 连上了别吵，等它自己发现页面
         page = s.page || page;
@@ -684,7 +709,6 @@
     api.bridgeStatus().then(function (s) {
       bridgeOn = !!(s && s.connected);
       page = (s && s.page) || null;
-      if (Q.chatPanel && Q.chatPanel.setBridge) Q.chatPanel.setBridge(bridgeOn);
     }).catch(function () {});
   }
 

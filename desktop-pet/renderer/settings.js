@@ -265,6 +265,17 @@
     /* 启动与更新：这是整个桌宠的行为，不归「好友与联机」管 */
     setSw($('swAutoStart'), cfg.peerAutoStart === true);
     setSw($('swAutoJoin'), cfg.peerAutoJoin !== false);
+    setSw($('swMailbox'), cfg.peerMailbox === true);
+    setSw($('swDiscover'), cfg.peerDiscoverable === true);
+    setSw($('swMailAccept'), cfg.peerAcceptRequests !== false);
+    setSw($('swMailKeep'), cfg.peerKeepPendingText === true);
+    $('mailRelays').value = cfg.peerMailRelays || '';
+    /* 开关是「总意愿」，peerJoinIntent 是「上次是不是自己退出的」。
+       主动退房后总开关还是开的，但这次启动不会进 —— 必须说出来，
+       否则用户会以为开关坏了。 */
+    if ($('autoJoinHint')) {
+      $('autoJoinHint').style.display = cfg.peerJoinIntent === false ? '' : 'none';
+    }
     $('updMode').value = cfg.peerUpdateMode || 'notify';
     $('updEvery').value = String(cfg.peerUpdateEvery == null ? 60 : cfg.peerUpdateEvery);
     $('updBase').value = cfg.peerUpdateBase || '';
@@ -331,7 +342,13 @@
       peerAutoJoin: swOn($('swAutoJoin')),
       peerUpdateMode: $('updMode').value,
       peerUpdateEvery: Number($('updEvery').value) || 0,
-      peerUpdateBase: $('updBase').value.trim()
+      peerUpdateBase: $('updBase').value.trim(),
+      /* 信箱：漏一个键，保存时会被 DEFAULT_CONFIG 清回默认 */
+      peerMailbox: swOn($('swMailbox')),
+      peerDiscoverable: swOn($('swDiscover')),
+      peerAcceptRequests: swOn($('swMailAccept')),
+      peerKeepPendingText: swOn($('swMailKeep')),
+      peerMailRelays: $('mailRelays').value.trim()
     };
 
     // 和扩展一样的联动：翻页必须填；不填就不翻页
@@ -490,6 +507,19 @@
   $('swShot').addEventListener('click', () => setSw($('swShot'), !swOn($('swShot'))));
   $('swAutoStart').addEventListener('click', () => setSw($('swAutoStart'), !swOn($('swAutoStart'))));
   $('swAutoJoin').addEventListener('click', () => setSw($('swAutoJoin'), !swOn($('swAutoJoin'))));
+  $('swMailbox').addEventListener('click', () => {
+    const on = !swOn($('swMailbox'));
+    setSw($('swMailbox'), on);
+    /* 关信箱时把「可被发现」一起收起来：没有信箱就发不出绑定，
+       留着一个开着的开关只会让人以为还在生效。 */
+    if (!on) setSw($('swDiscover'), false);
+  });
+  $('swDiscover').addEventListener('click', () => {
+    if (!swOn($('swMailbox'))) { msg('先打开「启用离线信箱」'); return; }
+    setSw($('swDiscover'), !swOn($('swDiscover')));
+  });
+  $('swMailAccept').addEventListener('click', () => setSw($('swMailAccept'), !swOn($('swMailAccept'))));
+  $('swMailKeep').addEventListener('click', () => setSw($('swMailKeep'), !swOn($('swMailKeep'))));
 
   /* ---------------- 更新按钮 ---------------- */
 

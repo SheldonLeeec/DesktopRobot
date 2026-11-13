@@ -62,6 +62,7 @@ ipcMain.handle('peer:image-save', (_e, id) => {
   return { ok: true, path: 'C:\\Users\\test\\Pictures\\桌宠照片.jpg' };
 });
 ipcMain.handle('update:status', () => ({ ok: true, status: {} }));
+ipcMain.handle('peer:chat-look-get', () => ({ ok: true, looks: { room: {}, friends: {} } }));
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 

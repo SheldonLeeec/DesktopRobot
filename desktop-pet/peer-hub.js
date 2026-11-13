@@ -46,6 +46,7 @@ class PeerHub extends EventEmitter {
     this.lastSnap = null;
     this.relays = { ok: 0, total: 0 };
     this.roomLabel = '';
+    this.roomId = '';
     this.fakeTimer = null;
     this.inputDragging = false;
     this.holdBelow = false;   // 我们自己的面板在前台时，覆盖层要让位
@@ -240,7 +241,13 @@ class PeerHub extends EventEmitter {
     const wasVisible = win.isVisible();
     const now = Date.now();
     const needRaise = shouldRaise(wasVisible, this._raisedAt, now);
-    if (!wasVisible) win.showInactive();
+    if (!wasVisible) {
+      win.showInactive();
+      /* 隐藏再显示会让原生窗口重新走一遍「显示」流程，穿透位可能和
+         我们缓存的值脱钩（实测：看得见、鼠标移上去有反应、按下去没事件）。
+         通知主进程做一次真正的状态迁移，而不是相信缓存。 */
+      this.emit('shown');
+    }
     if (needRaise) this.raise();
   }
 
@@ -289,7 +296,11 @@ class PeerHub extends EventEmitter {
     this.lastSnap = snap || null;
     this.joined = !!(snap && snap.joined);
     if (snap && Array.isArray(snap.peers)) {
-      this.roomLabel = String(snap.room || this.roomLabel || '');
+      /* 离开房间时 room/roomId 是空串，必须真的清掉；
+         以前用 `snap.room || this.roomLabel` 会留下上一间的名字。 */
+      if (typeof snap.room === 'string') this.roomLabel = snap.room;
+      if (typeof snap.roomId === 'string') this.roomId = snap.roomId;
+      if (!this.joined) { this.roomLabel = ''; this.roomId = ''; }
       if (snap.relays) this.relays = snap.relays;
     }
     if (this.timer) return;
@@ -337,8 +348,10 @@ class PeerHub extends EventEmitter {
     const payload = {
       peers: peers,
       events: events,
-      /* 面板要的聊天记录；访客层用不到，忽略即可 */
-      chat: (this.lastSnap && Array.isArray(this.lastSnap.chat)) ? this.lastSnap.chat : [],
+      /* 这里**不**带 chat：访客层只画人和事件，聊天记录一份都不用。
+         以前每 50ms 把最多 500 条消息序列化一遍塞给一个根本不看它的窗口，
+         有图片/语音记录时是几百 KB × 20Hz 的纯浪费。
+         面板要历史走 status()，它读的是 lastSnap，不经过这条 IPC。 */
       /* 自己的外观和位置：访客层做「替身接触」时要画一个自己 */
       self: (this.lastSnap && this.lastSnap.self) || null,
       cfg: {
@@ -397,11 +410,13 @@ class PeerHub extends EventEmitter {
       on: peers.length > 0,
       joined: !!this.joined,
       room: this.roomLabel,
+      roomId: this.roomId,
       count: peers.length,
       peers: peers.map((p) => ({
         fp: p.fp,
         nick: p.nick,
         state: p.state,
+        owner: !!p.owner,
         lost: !!p.lost,
         conn: p.conn || 'unknown',
         via: p.via || '',
@@ -413,6 +428,8 @@ class PeerHub extends EventEmitter {
         ver: p.ver || ''
       })),
       relays: this.relays,
+      ownerFp: (this.lastSnap && this.lastSnap.ownerFp) || '',
+      selfFp: (this.lastSnap && this.lastSnap.selfFp) || '',
       chat: (this.lastSnap && Array.isArray(this.lastSnap.chat)) ? this.lastSnap.chat : [],
       /* 面板的「聊天」页签红圈用这个数字；桌宠头顶的红点走另一条路（Q.peer.onUnread） */
       unread: Math.max(0, Number(this.lastSnap && this.lastSnap.unread) || 0),

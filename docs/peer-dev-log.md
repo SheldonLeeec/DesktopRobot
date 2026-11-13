@@ -2324,3 +2324,174 @@ Windows 上 `moveTop()` 等价于 `SetWindowPos(HWND_TOP)`，**会把 WS_EX_TOPM
   窗口重建）；`overlay-hit.test.js` 增加滞回与 `shouldRepair`；
   `peer-input-lifecycle.test.js` 改为断言「抬升不碰输入状态」。
   本次相关 21 条全绿；除另一会话正在改的 `peer-proto` 版本号用例外，全量通过。
+
+## 2026-11-10 23:57 · 第二例「拖不动」：系统样式和缓存脱钩（有人重启回来之后）
+
+**现象**：房间里三个人，朋友更新重启后重新进房，用户突然两个访客都拖不动，
+自己那只正常。
+
+**取证**（`pet-peer.log`，22:43 那个进程，seq 3832–5074）：
+
+- 最后一次成功拖动在 `15:30:57`，之后 20 分钟**一条 `[drag] down` 都没有**；
+- 更关键的是 **`[drag] miss` 也是 0**。miss 由 `pointerdown` 里命中失败打印，
+  说明不是「点到了但没命中」，而是**按键事件根本没进页面**；
+- 失败时段里 `take=1`（光标确实在命中盒内）、`ign=0`（我们记录的是已取消穿透）、
+  `hover=1`（渲染层收到过移动事件），三者同时成立 —— 唯独没有 pointerdown；
+- 覆盖层全程 `visible=1 onTop=1`，没有重建、没有隐藏、没有 renderer 重载。
+
+**结论**：`setIgnoreMouseEvents(true, {forward:true})` 的 forward 是一条鼠标钩子，
+窗口即使仍是 `WS_EX_TRANSPARENT` 也会收到 mousemove；而按键不受这条钩子影响，
+直接穿透过去。所以「移上去有反应、按下去没事件」= 系统样式还挂着穿透位，
+我们这边的 `_qcIgnore` 却以为是 0。Electron 没有任何 API 能读这个位。
+
+**改法**（不赌单一原因，三条一起上）：
+
+1. `overlay-mouse.js` 增加 `toggle`：先写反值再写目标值。值没变时
+   `setIgnoreMouseEvents` 可能什么都没做，只有让它真的经历一次状态迁移才可靠。
+   拖动期间仍然一次都不写（连重复写 false 都可能触发 WM_STYLECHANGED）。
+2. `peer-hub._show()` 在「隐藏→显示」时 emit `shown`，主进程做一次 toggle ——
+   显示流程最容易让原生样式和缓存脱钩。
+3. 新增 `tools/win-style.ps1` + 主进程 `probeNativeStyle()`：
+   光标在宠物上停稳 3 秒、且我们认为已取消穿透时，向系统要一次真实 exStyle
+   （60 秒最多一次）。`transparent=1` → toggle 修复并记 `native-mismatch`；
+   `topmost=0` → 重新置顶并记 `native-topmost lost`。
+4. 渲染层兜底：`mousemove` 里如果 `buttons===1` 却没有拖动在跑
+   （按下被吞），且光标已在这只身上停了 250ms，就地 `beginDrag` 接起来。
+   用户感觉是「按下去顿一下，一动就跟上」，不再是「怎么都拖不动」。
+
+**验证**：全量 `npm test` 313 条全绿（新增 toggle / 拖动中不写 等 4 条）。
+真机：重启后日志只有 `ignore=true (force) poll` 一条启动写入，没有周期性写入。
+下一次出现同样场景时，日志里会直接写 `native-mismatch ... #1 -> toggle repair`，
+不用再靠推断。
+
+## 2026-11-11 00:10 · 私聊补齐：语音送达、照片、撤回、已读、持久化
+
+**语音一直「发送中」的真正原因**：`renderer/friend-net.js:17` 还留着房间聊天时代的
+4096 字符闸门，而私聊语音分片是 `DM_CHUNK=4600`（签名后约 4949）。分片在进主进程前
+被静默丢掉 → 接收端永远拼不齐 → 不回 `dma` → 发送端永远 `queued`。
+修法：闸门与 `peer-friends.js:67` 对齐到 8192，超长上报 `friends-error`；
+`sendVoiceChunks`/`sendImageChunks` 失败立即 `failed` 并清 pending，不再空等 24 小时。
+
+**私聊能力补齐**
+- 存储 v2：`prefs`（按好友持久化开关）+ `diskRows` 磁盘真相 + `img/recalled/rd/emoji`。
+  关掉持久化只停写，旧记录保留；撤回/删除仍精确改写已存的那一条。
+- 已读回执：`dmr {refs}`，每条自己消息右下角显示红色「未读」/灰色「已读」；
+  `dma` 只代表送达，不等于已读。只在私聊显示，房间不显示。
+- 照片：`dmi` 分片，6800 字符/片、≤90 片，签名后 <8192；复用 `peerImageSave/Thumb/Full`，
+  私聊 composer 补照片/表情按钮，支持粘贴/拖放、缩略图、大图、下载。
+- 撤回：`dmx {ref}`，自己的消息 2 分钟内、对方在线；接收端清内容并显示「撤回了一条消息」。
+- 表情：私聊补 `#dmEmojiPop`，与房间共用同一份 emoji 列表。
+
+**聊天持久化（三个点）**
+- 房间/大厅：默认关；`peer-room-chat.js` 加密存到 `userData/peer-room-chat-v1.json`，
+  按完整 `roomId` 分间，200 条/间、20 间 LRU；连接时把历史 seed 进 `chatLog`，
+  新消息走 `chat-log-put`（主进程按 pref 决定收不收）。
+- 私聊：默认开；`dm-pref` 按好友切换。
+- UI：聊天页签右侧 `#chatMore`、私聊 `#dmMore`，菜单里是「聊天持久化」和
+  「清空本地聊天记录」（带确认）。房间清空会同时通知渲染层 `chat-clear`。
+
+**桌宠未读**：`pet.js` 拆成 `roomUnread + dmUnread` 合并显示；主进程 `Dm.onStatus`
+推 `{type:'badge', dm}`，收到私聊/标已读/清空都会更新。
+
+**验证**：`node --test tests/*.test.js` 331 条全绿；新增
+`peer-dm-rich`（9）、`peer-room-chat`（7）、`friend-net-gate`（2）、
+`peer-dm-rich-ui`、`peer-room-chat-ui`、`pet-badge-ui` 全 PASS；
+原有 11 个面板 UI 测试全部保持 PASS。
+
+**注意**：新类型 `dmr/dmi/dmx` 老版本会静默丢弃；双方都升级后照片/已读/撤回才完整可用。
+
+## 2026-11-11 01:05 · 气泡压住木牌 + 删掉聊天面板的 ⚡
+
+**气泡尾巴不指人**：`renderer/peer-extra.js` 里有一条
+`.qc-bot[data-sign="1"] .qc-bot-bubble { bottom: 48px }`，
+立牌后把气泡整体抬到机器人（52px 高）头顶之外，尾巴悬空。
+删掉这条规则，气泡回到扩展基线 `bottom:10px`，尾巴 `::after`（`80-mascot.js:455`）
+重新钉在机身；气泡 `z-index:12`、木牌 `z-index:2`，自然盖住牌子。
+自己的桌宠和访客层共用这条规则，一起生效。`pet.js` 里「便签在左时翻边」保留不动。
+
+**删 ⚡**：`renderer/chat.js` 删除 `data-solve-browser` 按钮、
+对应 click 监听（不删会 `querySelector` 返回 null，面板 `build()` 直接抛错）、
+四条 `.solve` 死样式，以及只为它存在的 `bridgeOn/applyBridge/setBridge`；
+同步删 `pet.js` 两处 `setBridge` 调用。双击答题、托盘菜单入口不动。
+
+**验证**：`node --check` 三文件通过；几何测量气泡底边距机身底 10px、
+与木牌横向重叠 65px（整块盖住）；截图确认尾巴指向机器人；
+聊天面板头部只剩 `‹ ＋ ×`；331 条单元全绿；6 个相关 UI 测试
+（pet-note / overlay / focus / chat-scroll / social / settings）退出码 0；隔离配置启动无报错。
+
+## 2026-11-11 01:20 · 聊天持久化不再依赖「当前连没连上」
+
+**现象**：大厅里明明显示「2 人在线」、消息也在走，点三个点里的
+「聊天持久化」却弹「还没连上房间」。
+
+**原因**：面板拿 `status.roomId` 当本地开关的 key，而这个字段是这一版
+才加进快照/状态的。渲染层还没上报（旧进程、刚启动、刚离房）时它是空串，
+面板就把「没有房间号」误判成「没连上」。持久化本来是本地文件开关，
+和 P2P 连没连上没有关系。
+
+**改法**：
+- 主进程 `activeRoomId()`：优先用 `peerHub.status().roomId`，否则从
+  `config.peerLastRoom` 解析出上次的房间；`status` 里缺房间号时用它补。
+- `chat-log-pref` / `chat-log-clear` 允许不带 `roomId`，主进程自己补；
+  返回 `{ ok, on, roomId }`，面板把补出来的房间号收下。
+- 只有清空的正是当前这间，才向渲染层发 `chat-clear`，避免误清别的房间。
+- 面板删掉「还没连上房间」的死路；没进房时三个点也保留，提示改成
+  「已开启：下次进这个房间时开始保存」。
+- 真没有房间（首次启动、没进过任何房）才提示「还没有可保存的房间」。
+
+**验证**：`peer-room-chat-ui` 新增两段——状态不带 roomId 时开关仍发出、
+不报「还没连上」；未进房时三个点可见且提示「下次进这个房间」。
+331 条单元全绿；房间持久化 UI 测试通过；隔离配置启动无报错。
+
+## 2026-11-11 17:35 · 重启后进房/看到好友从 40 秒压到 3 秒
+
+**现象**：重启桌宠后，好友在线识别和「进到同一个房间」都要等约 40 秒；
+有时 8 秒就好了，有时 52～70 秒。
+
+**根因**（`D:/Temp/pet-peer.log` 实测双峰）：
+
+- 房间发现走 Trystero 的 nostr 信令。默认 29 个中继按 appId 确定性挑 5 个，
+  `quizcopilot-pet` 恰好挑到 `relay.bullishbounty.com`（本机 5 秒超时）和
+  `nostr.robosats.org`（直接报错）。中继没 open 就不会 announce；首轮
+  233/533/1333ms 预热浪费后，下一拍是 `steadyAnnounceIntervalMs = 60000`，
+  于是出现 52～70 秒的尾巴。
+- 开机进房是 `did-finish-load` 之后注册 `once`，再 `setTimeout 1500`；
+  页面若在注册前加载完，进房指令永远不发。1500ms 本身也是纯等待。
+- hello 只发一次，5 秒没验完就 `onLeave`；Trystero 的 `onPeerJoin`
+  对同一条连接只触发一次，被删掉的人要重连才回得来。
+- 好友通道 `setTimeout(boot,1000); setInterval(boot,15000)`，身份没就绪时
+  `friends-boot` 返回 `{ok:false}` 被忽略，下一次空等 15 秒。
+
+**改法**：
+
+- 新增 `peer-discovery.js`：6 个实测 <2.2s 的默认中继（都是 Trystero 默认
+  29 个的子集，与老客户端重叠 `cdn.satellite.earth` / `nostr.rblb.it` /
+  `relay.agentry.com`）；重连排期 6/12/24 秒；hello 重试时刻 2/5.5/10 秒。
+- `renderer/peer-net.js`：`joinCfg` + `netGen` 传输代号；只在
+  `table.list().length === 0` 时重建信令（先 leave 再 join），保留
+  chatLog/sessionId/seq/未读；看到人、切房、退房立刻取消；hello 改为
+  定向重试且不再 5 秒踢人；首条 hello 早于 `onPeerJoin` 时也能进表；
+  重复 hello 幂等；`getRelaySockets()` 上报中继健康；`[peer]` 里程碑日志。
+- `renderer/friend-net.js`：中继同源解析；boot 改成 0.5/1/1.5… 秒退避，
+  成功后回到 15 秒，带 in-flight 守卫。
+- `main.js` / `preload.js`：开机进房改成 `peer:ready` + 配置双条件，
+  去掉 1500ms；页面重载允许重新进房；日志白名单放行 `[peer] `；
+  唤醒时发 `resume` 让空房间重排发现。
+- `tools/measure-join.cjs`：从日志统计 `join-begin → discovery-ok`。
+
+**实测**（双实例，A 先进房 10 秒，B 随后启动）：
+
+```
+A join-begin 09:24:02.917 → signal-rejoin n=1 at=6492 → discovery-ok 13040ms（等 B 启动）
+B join-begin 09:24:12.967 → peer-join 2988ms → discovery-ok 2993ms
+relay-health 6/6
+```
+
+B 在好友已在房间的情况下 **3.0 秒**看到对方；改造前同类场景会撞上
+52～70 秒的 announce 尾巴。
+
+**验证**：`node --test tests/*.test.js` 358 条全绿（新增
+`peer-discovery` 9 条、`peer-net-rejoin` 7 条、`friend-net-boot` 3 条、
+`peer-boot-join` 5 条）；`pet-note-ui` / `focus-ui` / `peer-room-chat-ui` /
+`peer-settings-ui` / `peer-social-ui` / `pet-badge-ui` 退出码 0；
+隔离配置启动无报错。

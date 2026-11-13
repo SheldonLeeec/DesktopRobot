@@ -354,3 +354,27 @@ test('份量写名字后面也认：蛋白粉30克', () => {
   assert.equal(parseMeal('一杯蛋白粉 30克').items[0].grams, 30);
   assert.equal(parseMeal('喝了50克蛋白粉').items[0].grams, 50);
 });
+
+/* ---------------- 一句话点多个菜 ---------------- */
+
+test('一句话点三个菜：认得几个不重要，没认出的必须交给模型', () => {
+  const p = parseMeal('一份咖喱面包鸡，两碗米饭，一份冬阴功汤');
+  // 「面包」不能从「咖喱面包鸡」里被拆出来顶数
+  assert.ok(!p.items.some((i) => i.name === '面包'), JSON.stringify(p.items));
+  assert.equal(p.unexplained, true, '剩下「冬阴功汤」没认出来，必须触发模型');
+  assert.match(p.leftover, /冬阴功/);
+});
+
+test('复合菜名不再被词根抢走：咖喱面包鸡 ≠ 面包', () => {
+  const p = parseMeal('一份咖喱面包鸡');
+  assert.equal(p.items.length, 0);
+  assert.equal(p.unexplained, true);
+});
+
+test('连接词和单位不会把正常句子误判成「没认出来」', () => {
+  const p = parseMeal('米饭和面条');
+  assert.equal(p.items.length, 2);
+  assert.equal(p.unexplained, false);
+  assert.equal(parseMeal('喝了50克蛋白粉').unexplained, false);
+  assert.equal(parseMeal('早饭一碗米饭，两个鸡蛋，半碗面条').unexplained, false);
+});

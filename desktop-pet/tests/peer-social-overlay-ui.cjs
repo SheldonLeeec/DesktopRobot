@@ -76,6 +76,19 @@ app.whenReady().then(async () => {
     assert.equal(sign.hasB, false, '没留言的人不该有牌子');
     assert.ok(sign.chip.includes('正在哔哩哔哩'), '活动文案要只到软件名');
 
+    /* 层叠：气泡长在 .qc-peer-scale 里面，而 scale() 会新建层叠上下文。
+       这个盒子自己不写 z-index 就是 auto(0)，会被木牌的 z-index:2 整块盖住，
+       表现就是「气泡显示在牌子下边」。这里锁死两者的相对层级。 */
+    const z = await js(`(() => {
+      const n = [...window.__QC.S.shadow.querySelectorAll('.qc-peer')].find(x => x.dataset.fp === 'p1');
+      return {
+        scale: Number(getComputedStyle(n.querySelector('.qc-peer-scale')).zIndex) || 0,
+        sign: Number(getComputedStyle(n.querySelector('.qc-sign')).zIndex) || 0
+      };
+    })()`);
+    assert.ok(z.scale > z.sign,
+      '宠物和气泡必须压在木牌上面：scale=' + z.scale + ' 要大于 sign=' + z.sign);
+
     /* 悬停：鼠标放到头顶，活动气泡出现 */
     const rect = await js(`(() => {
       const n = [...window.__QC.S.shadow.querySelectorAll('.qc-peer')].find(x => x.dataset.fp === 'p1');

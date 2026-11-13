@@ -33,7 +33,9 @@ function walk(dir, out) {
       if (name === 'node_modules' || name === 'dist') continue;
       walk(rel, out);
     } else if (st.isFile()) {
-      if (/\.(map|log|png|jpg|zip)$/i.test(name)) continue;
+      /* 本地预览 / 调试文件（*.local.*）不进增量包：
+         它们只在本机有用，带上只会增加体积和误触风险。 */
+      if (/\.(map|log|png|jpg|zip)$/i.test(name) || /\.local\./i.test(name)) continue;
       out.push(rel);
     }
   }
@@ -44,9 +46,10 @@ function collect() {
   for (const name of fs.readdirSync(ROOT)) {
     const abs = path.join(ROOT, name);
     if (!fs.statSync(abs).isFile()) continue;
-    if (!/\.(js|vbs|cmd|json)$/.test(name)) continue;
+    /* .cjs 是文本信箱的依赖 bundle：漏了它，增量更新后 require 会失败 */
+    if (!/\.(js|cjs|vbs|cmd|json)$/.test(name)) continue;
     if (name === 'package-lock.json') continue;
-    if (/\.local\.json$/.test(name)) continue;
+    if (/\.local\./i.test(name)) continue;
     files.push(name);
   }
   walk('renderer', files);
@@ -131,4 +134,7 @@ function main() {
   console.log('    --title "桌宠 ' + version + '" --notes "' + (notes || '更新说明') + '"');
 }
 
-main();
+/* 被测试 require 时只导出 collect，不真的发版 */
+if (require.main === module) main();
+
+module.exports = { collect };

@@ -65,6 +65,8 @@ contextBridge.exposeInMainWorld('petAPI', {
 
   // 联机
   peerCommand: (action, arg) => ipcRenderer.invoke('peer:command', action, arg),
+  /* 文本信箱：只有状态/收件箱/同意/发送申请/名片这几个动作，白名单在主进程 */
+  peerMail: (action, arg) => ipcRenderer.invoke('peer:mail', action, arg),
   /* 自己发出去的话在本机桌宠头顶冒一次泡（对面由对方那边负责） */
   sayLocal: (text, ms) => ipcRenderer.invoke('peer:say-local', { text: text, ms: ms }),
   /* 撤回时把还挂着的那句泡收掉 */
@@ -78,11 +80,21 @@ contextBridge.exposeInMainWorld('petAPI', {
   peerImageSave: (id) => ipcRenderer.invoke('peer:image-save', id),
   /* 语音播放：按 id 取 dataURL（只在点播放时取一次） */
   peerVoiceSrc: (id) => ipcRenderer.invoke('peer:voice-src', id),
+  /* 聊天背景：上传的自定义图落盘在 userData/chat-bg，按 id 取回 dataURL */
+  chatBgSave: (q) => ipcRenderer.invoke('peer:chat-bg-save', q),
+  chatBgGet: (id) => ipcRenderer.invoke('peer:chat-bg-get', id),
+  chatBgDel: (id) => ipcRenderer.invoke('peer:chat-bg-del', id),
+  /* 每个聊天各自的背景：房间一份、每个好友一份 */
+  chatLookGet: () => ipcRenderer.invoke('peer:chat-look-get'),
+  chatLookSet: (key, patch) => ipcRenderer.invoke('peer:chat-look-set', key, patch),
+  chatLookReset: (key, only) => ipcRenderer.invoke('peer:chat-look-reset', key, only),
   /* 系统麦克风权限被关时，打开 Windows 的麦克风隐私设置页 */
   openMicSettings: () => ipcRenderer.invoke('mic:settings'),
   sendPeerFrame: (snap) => ipcRenderer.send('peer:frame', snap),
   /* 渲染层真正 connect 完把结果报回主进程，面板才知道「指令发出去了」≠「连上了」 */
   sendPeerConnectResult: (r) => ipcRenderer.send('peer:connect-result', r),
+  /* 渲染层脚本和 pet:cmd 订阅都就位了：主进程据此发开机进房，避免竞态 */
+  peerReady: () => ipcRenderer.send('peer:ready'),
   sendPeerLog: (line) => ipcRenderer.send('peer:log', line),
   peerMouse: (active) => ipcRenderer.send('peer:mouse', active === true),
   /* 访客命中盒（窗口内 CSS 坐标），主进程据此轮询系统光标 */

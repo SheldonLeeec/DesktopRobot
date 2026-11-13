@@ -1,7 +1,7 @@
 const {app,BrowserWindow,ipcMain}=require('electron');
 const path=require('node:path');const fs=require('node:fs');const assert=require('node:assert/strict');
 const calls=[];
-let state={friends:[{fp:'alice',nick:'小星星',state:'accepted',online:true},{fp:'offline',nick:'离线好友',state:'accepted',online:false},{fp:'new',nick:'新朋友',state:'incoming',online:true}],requests:[{id:'req1',fp:'alice',nick:'小星星',expires:Date.now()+60000}],note:''};
+let state={friends:[{fp:'alice',nick:'小星星',state:'accepted',online:true},{fp:'offline',nick:'离线好友',state:'accepted',online:false,lastSeenAt:Date.now()-12*60000,lastSeenText:'12 分钟前'},{fp:'new',nick:'新朋友',state:'incoming',online:true}],requests:[{id:'req1',fp:'alice',nick:'小星星',expires:Date.now()+60000}],note:''};
 ipcMain.handle('peer:command',(_e,a,q)=>{
  calls.push({a,q});
  if(a==='status')return {ok:true,status:{joined:true,peers:[{fp:'roommate',nick:'房间里的朋友'}],chat:[]}};
@@ -19,6 +19,12 @@ app.whenReady().then(async()=>{
  assert.equal(await w.webContents.executeJavaScript(`document.getElementById('tab-friends').hidden`),true,'收到申请不应抢走当前页');
  assert.notEqual(await w.webContents.executeJavaScript(`document.getElementById('friendBadge').textContent`),'','徽标要提示待处理申请');
  assert.equal(await w.webContents.executeJavaScript(`document.querySelector('[data-friend-action="join"][data-id="offline"]').disabled`),true);
+ /* 离线好友要带上「最后在线」：3 分钟内按分钟、超过按小时、超过 24 小时按天 */
+ const offSub = await w.webContents.executeJavaScript(`(()=>{
+   const n=[...document.querySelectorAll('#sideFriends .fmini')].find(x=>x.dataset.dmFp==='offline');
+   return n?n.querySelector('small').textContent:'';
+ })()`);
+ assert.ok(offSub.includes('12 分钟前在线'), '离线好友要显示最后在线时间，实际：' + offSub);
  await w.webContents.executeJavaScript(`document.querySelector('[data-friend-action="allow"]').click()`);await wait(100);
  assert.ok(calls.some(c=>c.a==='friends-answer'&&c.q.accept===true&&c.q.id==='req1'));
  await w.webContents.executeJavaScript(`document.querySelector('[data-friend-fp="alice"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:650,clientY:700}));`);

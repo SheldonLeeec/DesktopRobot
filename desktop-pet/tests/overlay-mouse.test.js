@@ -116,3 +116,26 @@ test('窗口销毁后所有写入变成空操作，不会抛异常', () => {
   queue.shift()();
   assert.equal(m.state().writes, 0);
 });
+
+/* 系统那边可能还挂着 WS_EX_TRANSPARENT，而我们缓存里写着「已经取消穿透」。
+   这时再写一次 false 等于什么都没发生 —— 必须让它真的经历一次状态迁移。
+   这是「鼠标移上去有反应、按下去一条事件都没有」的唯一解。 */
+test('toggle 会先写反值再写目标值', () => {
+  const { m, calls, tick } = setup(false);
+  m.set(false, 'hover'); tick();
+  assert.deepEqual(calls, [], '状态本来就对，不该写');
+  calls.length = 0;
+  m.force(false, 'native-repair', { toggle: true });
+  tick();
+  assert.deepEqual(calls, [true, false], '一次完整的迁移：穿透 → 取消穿透');
+  assert.equal(m.state().toggled, 1);
+});
+
+test('拖动中不做 toggle（不能为了修复把拖动扯断）', () => {
+  const { m, calls, tick } = setup(false);
+  m.beginDrag('test');
+  calls.length = 0;
+  m.force(false, 'repair', { toggle: true });
+  tick();
+  assert.deepEqual(calls, [], '拖动中一次都不写');
+});

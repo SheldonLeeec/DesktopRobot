@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.27.3",
+    "tag_name": "pet-v0.28.0",
     "draft": false,
     "prerelease": false,
-    "body": "好友私聊：不在同一房间也能聊，离线留言自动补发；语音消息：按住说话，气泡带时长和波形；右键朋友的桌宠能看到版本并提醒更新；彻底修复拖不动：穿透状态只保留一个出口，空闲时不再反复重建窗口",
+    "body": "聊天外观改成每个聊天单独设置（皮肤 / 背景 / 字号）；新增 15 款矢量壁纸与 10 款气泡；好友离线会显示最后在线时间；修好木牌弹窗挡住聊天、自定义背景不显示、超限热量文案等一批问题",
     "assets": [
       {
-        "name": "desktop-pet-0.27.3.zip",
-        "browser_download_url": "desktop-pet-0.27.3.zip",
-        "size": 493053
+        "name": "desktop-pet-0.28.0.zip",
+        "browser_download_url": "desktop-pet-0.28.0.zip",
+        "size": 727058
       },
       {
-        "name": "desktop-pet-0.27.3.json",
-        "browser_download_url": "desktop-pet-0.27.3.json",
-        "size": 13086
+        "name": "desktop-pet-0.28.0.json",
+        "browser_download_url": "desktop-pet-0.28.0.json",
+        "size": 18696
       },
       {
-        "name": "desktop-pet-0.27.3.sig",
-        "browser_download_url": "desktop-pet-0.27.3.sig",
+        "name": "desktop-pet-0.28.0.sig",
+        "browser_download_url": "desktop-pet-0.28.0.sig",
         "size": 86
       }
     ]

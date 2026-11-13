@@ -13,6 +13,7 @@ const { createOverlayMouse } = require('./overlay-mouse');
 const { diffState } = require('./peer-snapshot');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { execFile } = require('child_process');   // 只给 PEER_SHAKE_SELFTEST 用
 const { parseReminder } = require('./reminder-parse');
 const { AppWatch } = require('./app-watch');
@@ -28,13 +29,14 @@ const { PrankRunner } = require('./peer-prank');
 const { PetUpdater } = require('./peer-update');
 const voiceStore = require('./peer-voice');
 const { Dm } = require('./peer-dm');
+const { RoomChat } = require('./peer-room-chat');
 const { state: peerVersionState, menuTitle: peerMenuTitle } = require('./peer-version');
 const autoStart = require('./autostart');
 const {
   PeerIdentity, fingerprintOf, parseInvite, makeInvite,
   deriveRoomId, deriveEpoch, newRoomKey, newSecret
 } = require('./peer-identity');
-const { DEFAULT_PEER_CONFIG, validatePatch, pickPeerFields, publicSnapshot } = require('./peer-schema');
+const { DEFAULT_PEER_CONFIG, validatePatch, pickPeerFields, publicSnapshot, shouldAutoJoin } = require('./peer-schema');
 
 /* 调试/测试时用独立档案，别把假数据写进用户真实的 focus-state.json */
 if (process.env.PET_TMP_PROFILE) {
@@ -281,6 +283,12 @@ function createWindow() {
       if (process.env.PERF_TEST) console.log('stage-reset', JSON.stringify(r));
       try { if (win && !win.isDestroyed()) win.webContents.send('pet:stage-reset', r); } catch (e) {}
     }
+  });
+
+  /* 页面重载/重新加载：重新等渲染层 ready；如果之前已经进过房，允许再进一次 */
+  win.webContents.on('did-start-loading', () => {
+    rendererReady = false;
+    if (bootJoin) bootJoin.fired = false;
   });
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -976,6 +984,32 @@ function isSettingsSender(e) {
   return !!(settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents);
 }
 
+/* 开机自动进房：等「渲染层脚本就绪」和「主进程配置就绪」两个条件。
+   以前只在 did-finish-load 之后注册 once，页面先加载完就永远不触发；
+   再加 1500ms 纯等待，白慢一截。现在谁后到都由 maybeBootJoin 触发。 */
+let rendererReady = false;
+let bootJoin = null;      // { invite, fired }
+
+function maybeBootJoin() {
+  if (!bootJoin || bootJoin.fired || !rendererReady) return;
+  bootJoin.fired = true;
+  /* 排队期间用户可能已经主动退房 / 紧急停止。开机、页面重载、
+     5 秒兜底都只读同一份意图，不能各自恢复旧房。 */
+  if (!bootJoin.invite || !shouldAutoJoin(loadConfig())) {
+    bootJoin.invite = '';
+    return;
+  }
+  peerTrace('[peer] boot-join');
+  try { joinRoom(bootJoin.invite); } catch (e) {}
+}
+
+ipcMain.on('peer:ready', (e) => {
+  if (!win || win.isDestroyed() || e.sender !== win.webContents) return;
+  rendererReady = true;
+  peerTrace('[peer] renderer-ready');
+  maybeBootJoin();
+});
+
 function peerSend(cmd) {
   if (!win || win.isDestroyed()) return false;
   try {
@@ -988,6 +1022,7 @@ function peerSend(cmd) {
 
 let friends = null;
 let dm = null;
+let roomChat = null;
 
 /* 私聊实例跟着好友实例一起建：好友通道一上线就能收私聊，
    不用等面板先发一条命令，把回调装晚了会漏掉刚上线的第一条。 */
@@ -996,7 +1031,12 @@ function makeDm(f) {
     file: path.join(app.getPath('userData'), 'peer-dm-v1.json'),
     friends: f,
     voice: voiceStore,
+    images: { save: (q) => peerImageSave(q), pathOf: (id) => peerImagePathB64(id) },
     safe: safeStorage,
+    /* 私聊未读合并进桌宠头顶的红点；房间未读仍由渲染层自己上报。 */
+    onStatus: (st) => {
+      try { send({ type: 'badge', dm: Math.max(0, Number(st && st.unread) || 0) }); } catch (e) {}
+    },
     notify: (info) => {
       /* 人正看着这个会话才不打扰。只看窗口焦点不够：
          面板开着但在房间聊天页时，私聊该冒泡还是要冒。 */
@@ -1013,6 +1053,7 @@ function makeDm(f) {
     }
   });
   if (peerIdentity) dm.setOwner(peerIdentity.fp);
+  try { send({ type: 'badge', dm: Math.max(0, Number(dm.status().unread) || 0) }); } catch (e) {}
   f.onDm = (fp, m) => { try { dm.receive(fp, m); } catch (e) {} };
   f.onPulse = (fp) => { try { dm.kick(fp); } catch (e) {} };
   return dm;
@@ -1023,15 +1064,39 @@ function getDm() {
   return dm;
 }
 
+/* 房间聊天只在开了「聊天持久化」的房间落盘；默认关。 */
+function getRoomChat() {
+  if (!roomChat) {
+    roomChat = new RoomChat({
+      file: path.join(app.getPath('userData'), 'peer-room-chat-v1.json'),
+      safe: safeStorage,
+      onError: () => {}
+    });
+  }
+  return roomChat;
+}
+
 function getFriends() {
   if (!friends && peerIdentity) {
     const { Friends } = require('./peer-friends');
     friends = new Friends({ identity: peerIdentity, safe: safeStorage,
+      /* 版本随 presence 报给好友：对方据此判断该不该发照片、能不能等已读。
+         不传就永远是空串，等于把所有人都当旧版。 */
+      version: app.getVersion(),
+      /* 昵称同理：改完名字要让好友列表和房间成员都跟着变，
+         而不是等下次加好友才刷。 */
+      nick: loadConfig().peerNick || '',
       file: path.join(app.getPath('userData'), 'friends-v1.json'), transport: cmd => {
         if (cmd.action === 'friends-sync') { const cfg=loadConfig(); cmd.relayUrls=cfg.peerRelayUrls; cmd.turn=cfg.peerTurn; }
         return peerSend(cmd);
       },
       join: joinRoom,
+      /* 审批入房申请时用来核对「还是不是同一间房」。
+         只读刚连上的那一间；还没连上就返回空串，由 PeerFriends 决定怎么处理。 */
+      currentRoom: () => {
+        const s = peerHub && peerHub.status();
+        return s && s.joined ? String(s.roomId || '') : '';
+      },
       notify: text => { send({type:'say',text,ms:6000}); },   /* 只冒泡，不抢焦点 */
       room: () => {
         const cfg = loadConfig();
@@ -1052,12 +1117,121 @@ function getFriends() {
   return friends;
 }
 
+/* ---------------- 文本信箱 ----------------
+   独立成 service，主进程只做三件事：构造、start/stop、转发 IPC。
+   失败一律不抛到启动流程：信箱挂了不能拖垮桌宠。
+   默认 peerMailbox=false，关着时连文件都不会创建。 */
+let mailService = null;
+let mailStarting = null;
+
+function mailRelaysOf(cfg) {
+  const raw = String((cfg && cfg.peerMailRelays) || '').split(',');
+  /* 不用正则：这行被转义吃过一次，改成前缀判断更稳，也更直观。 */
+  const list = raw.map((x) => x.trim())
+    .filter((x) => x.slice(0, 6).toLowerCase() === 'wss://' && x.length > 6 && !/\s/.test(x))
+    .slice(0, 3);
+  /* 留空用两个公开中继。只发到收件人绑定的中继是 v2 的目标，
+     这一步先把「能收发」跑通；配了自己的中继就完全用自己的。 */
+  return list.length ? list : ['wss://relay.damus.io', 'wss://nos.lol'];
+}
+
+function getMail() {
+  if (mailService || !peerIdentity) return mailService;
+  const cfg = loadConfig();
+  let MailService = null;
+  try { ({ MailService } = require('./peer-mail-service')); } catch (e) { return null; }
+  let WS = null;
+  try { WS = require('ws'); } catch (e) {}
+  try {
+    mailService = new MailService({
+      dir: app.getPath('userData'),
+      safe: safeStorage,
+      identity: peerIdentity,
+      friends: getFriends(),
+      dm: getDm(),
+      relays: mailRelaysOf(cfg),
+      discoverable: cfg.peerDiscoverable === true,
+      acceptRequests: cfg.peerAcceptRequests !== false,
+      keepPendingText: cfg.peerKeepPendingText === true,
+      WebSocketImpl: WS,
+      log: (line) => peerTrace(line)
+    });
+  } catch (e) {
+    mailService = null;
+    return null;
+  }
+  mailService.on('mail', (m) => {
+    /* 只把「有信」这件事告诉面板，不带正文；正文在收件箱里按需读。 */
+    try { send({ type: 'peer-mail', kind: (m && m.kind) || '', from: (m && m.from) || '', nick: (m && m.nick) || '' }); } catch (e) {}
+    if (m && m.kind === 'request') {
+      try { send({ type: 'say', text: String(m.nick || '有人') + ' 想加你为好友', ms: 6000 }); } catch (e) {}
+    }
+  });
+  mailService.on('status', () => {
+    try { send({ type: 'peer-mail-status', status: mailService ? mailService.status() : null }); } catch (e) {}
+  });
+  return mailService;
+}
+
+/* 开/关都要幂等：用户可能连续点开关，也可能启动和保存同时触发。 */
+async function syncMail() {
+  const cfg = loadConfig();
+  const want = cfg.peerMailbox === true && !!peerIdentity;
+  if (!want) {
+    const old = mailService;
+    mailService = null;
+    if (old) { try { await old.stop(); } catch (e) {} }
+    return { ok: true, state: 'off' };
+  }
+  const s = getMail();
+  if (!s) return { ok: false, reason: 'init' };
+  if (mailStarting) return mailStarting;
+  const flags = {
+    discoverable: cfg.peerDiscoverable === true,
+    acceptRequests: cfg.peerAcceptRequests !== false
+  };
+  mailStarting = s.start()
+    /* 已经 ready 时 start() 会直接返回，开关变化必须单独应用：
+       否则用户关掉「可被发现」后，目录里那条绑定还在。 */
+    .then(async (r) => {
+      try { await s.applyFlags(flags); } catch (e) {}
+      return r;
+    })
+    .catch(() => ({ ok: false, reason: 'start' }))
+    .then((r) => {
+      mailStarting = null;
+      return r;
+    });
+  return mailStarting;
+}
+
+/* 面板/主窗口才能调用；覆盖层和设置页不给。动作白名单在 service.command 里。 */
+ipcMain.handle('peer:mail', async (e, action, arg) => {
+  const fromMain = !!(win && !win.isDestroyed() && e.sender === win.webContents);
+  const fromPanel = isPeerPanelSender(e);
+  if (!fromMain && !fromPanel) return { ok: false, reason: 'bad-sender' };
+  const s = getMail();
+  if (!s) return { ok: false, reason: 'off' };
+  try {
+    return await s.command(action, arg);
+  } catch (err) {
+    return { ok: false, reason: 'error' };
+  }
+});
+
 function peerConnectArgs(cfg, room) {
   return {
     action: 'connect',
     roomId: room.roomId,
     secret: room.secret,
     roomEpoch: room.roomEpoch,
+    /* 创建这个房间的人的指纹。当前版本没有管理权限，只用于在成员列表里
+       标出「房主」——「谁建的房」是用户最需要的一条社会信息。
+       邀请码里本来就带着它，以前解析完就丢了。 */
+    ownerFp: room.ownerFp || '',
+    /* 开了持久化的房间在连接时把旧记录带过去；没开就是空数组。
+       渲染层直接 seed 到 chatLog，不再逐条触发写盘。 */
+    history: getRoomChat().history(room.roomId),
     nick: cfg.peerNick || ('小蓝-' + String(peerIdentity ? peerIdentity.fp : '').slice(0, 2)),
     /* 本机版本号：随 hello 发出去，朋友右键我时能看到。
        打包后 app.getVersion() 读的是 package.json，和更新站点的版本同源。 */
@@ -1074,10 +1248,46 @@ function peerConnectArgs(cfg, room) {
   };
 }
 
+/* 记住「下次开机要不要自动进上次的房间」。
+   主动退房、紧急停止 → false；建房 / 手动进房 / 用户重新打开总开关 → true。
+   只改这一个字段，peerLastRoom 不动：用户还能手动进，只是不会被自动带回去。 */
+function setJoinIntent(on) {
+  const cfg = loadConfig();
+  const next = !!on;
+  if (cfg.peerJoinIntent === next) return next;
+  cfg.peerJoinIntent = next;
+  saveConfig(cfg);
+  return next;
+}
+
+/* 换房 / 退房 / 紧急停止时，把「已经伸到系统里」的东西收干净。
+   以前网络层 leave 只关传输，正在跑的晃窗脚本会继续跑到自己结束；
+   替身接触把本体藏起来的那条租约也没人释放。
+   cancel 不动 panicUntil：普通切房不是紧急停止，不该顺带封 30 分钟。 */
+function stopSystemEffects(reason) {
+  try { if (prank && typeof prank.cancel === 'function') prank.cancel(String(reason || 'leave')); } catch (e) {}
+  try { send({ type: 'ghost', on: false }); } catch (e) {}
+}
+
+/* 紧急停止的唯一入口：全局热键、面板/托盘以后加按钮，都从这里走。
+   以前热键那一条只 panic + leave，不清自动加入意图、也不取消入房申请，
+   于是「按了紧急停止，重启又被拉回同一间房」。
+   停止不等于退订好友通道：私聊还能正常收发。 */
+function panicAll() {
+  const r = prank ? prank.panic() : null;
+  setJoinIntent(false);
+  if (bootJoin) bootJoin.invite = '';
+  if (friends) { try { friends.cancelPending(); } catch (e) {} }
+  peerSend({ action: 'leave' });
+  try { send({ type: 'ghost', on: false }); } catch (e) {}
+  return r;
+}
+
 /* 建房 = 生成钥匙 + 口令 + 协调者指纹，写进 peerLastRoom，然后让渲染层去连 */
 function createRoom() {
   if (friends) friends.cancelPending();
   if (!peerIdentity) return { ok: false, reason: 'no-identity' };
+  stopSystemEffects('switch');
   const cfg = loadConfig();
   const roomKey = newRoomKey();
   const secret = newSecret();
@@ -1085,10 +1295,15 @@ function createRoom() {
     invite: makeInvite({ roomKey, secret, coordinatorFp: peerIdentity.fp }),
     roomId: deriveRoomId(roomKey),
     roomEpoch: deriveEpoch(roomKey),
-    secret: secret
+    secret: secret,
+    ownerFp: peerIdentity.fp
   };
   cfg.peerLastRoom = room.invite;
+  /* 自己建的房一定是「想进」的状态：清掉上次主动退出留下的意图 */
+  cfg.peerJoinIntent = true;
   saveConfig(cfg);
+  /* 手动建房后，页面重载也应该回到这间，而不是开机时那间 */
+  if (bootJoin) { bootJoin.fired = true; bootJoin.invite = room.invite; }
   try { clipboard.writeText(room.invite); } catch (e) {}
   peerSend(peerConnectArgs(cfg, room));
   return { ok: true, invite: room.invite, roomId: room.roomId, roomEpoch: room.roomEpoch };
@@ -1098,14 +1313,21 @@ function joinRoom(text) {
   if (friends) friends.cancelPending();
   const p = parseInvite(text);
   if (!p.ok) return { ok: false, reason: p.reason };
+  const invite = String(text).trim();
+  /* 手动/好友进房后，页面重载也应该回到这间；fired=true 防止旧的开机指令再来一次 */
+  if (bootJoin) { bootJoin.fired = true; bootJoin.invite = invite; }
+  stopSystemEffects('switch');
   const cfg = loadConfig();
-  cfg.peerLastRoom = String(text).trim();
+  cfg.peerLastRoom = invite;
+  /* 手动进房 = 明确的「想进」意图，清掉上次主动退出留下的标记 */
+  cfg.peerJoinIntent = true;
   saveConfig(cfg);
   const room = {
-    invite: cfg.peerLastRoom,
+    invite: invite,
     roomId: p.roomId,
     secret: p.secret,
-    roomEpoch: deriveEpoch(p.roomKey)
+    roomEpoch: deriveEpoch(p.roomKey),
+    ownerFp: p.coordinatorFp || ''
   };
   peerSend(peerConnectArgs(cfg, room));
   return { ok: true, invite: room.invite, roomId: room.roomId, roomEpoch: room.roomEpoch };
@@ -1116,6 +1338,21 @@ function togglePeers() {
   const muted = peerHub.status().muted;
   peerHub.setMuted(!muted);
   return !muted;
+}
+
+/* 当前该操作哪个房间：优先渲染层真的连上的那间；
+   还没报上来（老渲染层 / 刚启动 / 已离房）就退回配置里的上次房间。
+   持久化是本地开关，不该被「现在连没连上」卡住。 */
+function activeRoomId() {
+  try {
+    const s = peerHub && peerHub.status();
+    if (s && s.roomId) return String(s.roomId);
+  } catch (e) {}
+  try {
+    const p = parseInvite(loadConfig().peerLastRoom || '');
+    if (p && p.ok) return String(p.roomId || '');
+  } catch (e) {}
+  return '';
 }
 
 /* ---------------- 聊天照片：落盘 + 缩略图 ----------------
@@ -1194,6 +1431,19 @@ function peerImagePath(id) {
   return '';
 }
 
+/* 私聊发图：把已落盘的原图读成 base64 交给好友通道分片。 */
+function peerImagePathB64(id) {
+  const p = peerImagePath(id);
+  if (!p) return { ok: false, reason: 'missing' };
+  try {
+    const mime = IMG_EXT_MIME[path.extname(p).slice(1).toLowerCase()];
+    if (!mime) return { ok: false, reason: 'mime' };
+    return { ok: true, mime: mime, b64: fs.readFileSync(p).toString('base64') };
+  } catch (e) {
+    return { ok: false, reason: 'read' };
+  }
+}
+
 /* 重启后内存缓存是空的：第一次要缩略图就从磁盘现做一张。 */
 function peerImageThumb(id) {
   if (!imgIdOk(id)) return { ok: false };
@@ -1255,6 +1505,190 @@ ipcMain.handle('peer:image-full', (e, id) => {
 ipcMain.handle('peer:voice-src', (e, id) => {
   if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
   return voiceStore.src(String(id || ''));
+});
+
+/* ---------------- 聊天背景：用户上传的装饰图 ----------------
+ * 和聊天照片分开存：照片按消息 id 命名、跟着聊天记录清理，
+ * 背景是用户挑的皮肤资源，生命周期完全不同。
+ * 只存图，不存任何聊天内容；读盘路径按 id 白名单拼，不接受调用方传路径。 */
+const BG_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const BG_MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const BG_MAX_KEEP = 8;          // 换背景是试来试去的动作，不设上限会越堆越多
+const chatBgDir = () => path.join(app.getPath('userData'), 'chat-bg');
+const bgIdOk = (id) => /^bg-[a-f0-9]{8,24}$/.test(String(id || ''));
+
+function chatBgPath(id) {
+  if (!bgIdOk(id)) return '';
+  for (const ext of ['jpg', 'png', 'webp']) {
+    const p = path.join(chatBgDir(), String(id) + '.' + ext);
+    if (fs.existsSync(p)) return p;
+  }
+  return '';
+}
+
+function chatBgSave(q) {
+  const data = String((q && q.data) || '');
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(data);
+  if (!m) return { ok: false, reason: 'bad-data' };
+  let buf;
+  try { buf = Buffer.from(m[2], 'base64'); } catch (e) { return { ok: false, reason: 'bad-data' }; }
+  if (!buf.length || buf.length > 8 * 1024 * 1024) return { ok: false, reason: 'size' };
+  const img = nativeImage.createFromBuffer(buf);
+  if (img.isEmpty()) return { ok: false, reason: 'decode' };
+  const id = 'bg-' + crypto.randomBytes(8).toString('hex');
+  try {
+    fs.mkdirSync(chatBgDir(), { recursive: true });
+    fs.writeFileSync(path.join(chatBgDir(), id + '.' + BG_EXT[m[1]]), buf);
+  } catch (e) {
+    return { ok: false, reason: 'write' };
+  }
+  /* 只留最近 8 张 */
+  try {
+    const names = fs.readdirSync(chatBgDir()).filter((n) => /^bg-[a-f0-9]+\.(jpg|png|webp)$/.test(n));
+    if (names.length > BG_MAX_KEEP) {
+      const rows = names.map((n) => {
+        const p = path.join(chatBgDir(), n);
+        let t = 0;
+        try { t = fs.statSync(p).mtimeMs; } catch (e) {}
+        return { p: p, t: t };
+      }).sort((a, b) => a.t - b.t);
+      for (const row of rows.slice(0, names.length - BG_MAX_KEEP)) {
+        try { fs.unlinkSync(row.p); } catch (e) {}
+      }
+    }
+  } catch (e) {}
+  /* 平均亮度：面板据此判断要不要自动加深遮罩。
+     白底 + 白字是最典型的翻车方式，这个数字让界面能主动提示。 */
+  let lum = 0;
+  try {
+    const one = img.resize({ width: 1, height: 1 });
+    const b = one.toBitmap();     // BGRA
+    if (b && b.length >= 4) lum = (0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2]) / 255;
+  } catch (e) {}
+  return { ok: true, id: id, lum: Math.round(lum * 100) / 100 };
+}
+
+function chatBgGet(id) {
+  const p = chatBgPath(id);
+  if (!p) return { ok: false, reason: 'missing' };
+  try {
+    const buf = fs.readFileSync(p);
+    if (buf.length > 9 * 1024 * 1024) return { ok: false, reason: 'size' };
+    const mime = BG_MIME[path.extname(p).slice(1).toLowerCase()] || 'image/jpeg';
+    return { ok: true, data: 'data:' + mime + ';base64,' + buf.toString('base64') };
+  } catch (e) {
+    return { ok: false, reason: 'read' };
+  }
+}
+
+function chatBgDel(id) {
+  const p = chatBgPath(id);
+  if (!p) return { ok: true, gone: true };
+  try { fs.unlinkSync(p); } catch (e) {}
+  return { ok: true };
+}
+
+ipcMain.handle('peer:chat-bg-save', (e, q) => {
+  if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+  return chatBgSave(q || {});
+});
+ipcMain.handle('peer:chat-bg-get', (e, id) => {
+  if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+  return chatBgGet(String(id || ''));
+});
+ipcMain.handle('peer:chat-bg-del', (e, id) => {
+  if (!imgSenderOk(e)) return { ok: false, reason: 'bad-sender' };
+  return chatBgDel(String(id || ''));
+});
+
+/* ---------------- 每个聊天各自的背景 ----------------
+ * 房间一份、每个好友各一份：换私聊背景不该把群聊也换掉。
+ * 单独存一个文件而不是塞进 peer 配置：这是一张「会话 → 外观」的映射，
+ * 塞进扁平配置会变成几十个动态键，校验和迁移都麻烦。
+ * 没单独设过的会话回落到设置页里的「默认聊天背景」。 */
+const chatLookFile = () => path.join(app.getPath('userData'), 'peer-chat-look-v1.json');
+let chatLooks = null;
+const CHAT_BG_IDS = {"dusk": 1, "mint": 1, "paper": 1, "stars": 1, "sakura": 1, "aurora": 1, "ocean": 1, "sand": 1, "lavender": 1, "rain": 1, "forest": 1, "moon": 1, "peach": 1, "ink": 1, "glacier": 1};
+const CHAT_SKINS = {"plain": 1, "cat": 1, "dog": 1, "cloud": 1, "pixel": 1, "linen": 1, "jade": 1, "rose": 1, "noir": 1, "frost": 1};
+const bgValueOk = (v) => typeof v === 'string' && (v === '' || CHAT_BG_IDS[v] === 1 || /^bg-[a-f0-9]{8,24}$/.test(v));
+
+function cleanChatLook(o) {
+  const out = {};
+  if (!o || typeof o !== 'object') return out;
+  if (bgValueOk(o.bg)) out.bg = o.bg;
+  if (Number.isInteger(o.blur)) out.blur = Math.max(0, Math.min(24, o.blur));
+  if (Number.isInteger(o.dim)) out.dim = Math.max(0, Math.min(80, o.dim));
+  if (o.fit === 'cover' || o.fit === 'contain' || o.fit === 'tile') out.fit = o.fit;
+  /* 皮肤和字号也按会话存：同一个聊天换肤不该把别的聊天一起改掉 */
+  if (typeof o.skin === 'string' && CHAT_SKINS[o.skin] === 1) out.skin = o.skin;
+  if (o.font === 's' || o.font === 'm' || o.font === 'l') out.font = o.font;
+  return out;
+}
+
+function loadChatLooks() {
+  if (chatLooks) return chatLooks;
+  chatLooks = { room: {}, friends: {} };
+  try {
+    const raw = JSON.parse(fs.readFileSync(chatLookFile(), 'utf8'));
+    if (raw && typeof raw === 'object') {
+      chatLooks.room = cleanChatLook(raw.room);
+      if (raw.friends && typeof raw.friends === 'object') {
+        for (const fp of Object.keys(raw.friends).slice(0, 40)) {
+          if (/^[-\w]{22}$/.test(fp)) chatLooks.friends[fp] = cleanChatLook(raw.friends[fp]);
+        }
+      }
+    }
+  } catch (e) {}
+  return chatLooks;
+}
+
+function saveChatLooks() {
+  try {
+    const tmp = chatLookFile() + '.tmp';
+    fs.mkdirSync(path.dirname(chatLookFile()), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, room: chatLooks.room, friends: chatLooks.friends }));
+    fs.renameSync(tmp, chatLookFile());
+  } catch (e) {}
+}
+
+function publicChatLooks() {
+  const l = loadChatLooks();
+  return { room: l.room, friends: l.friends };
+}
+
+ipcMain.handle('peer:chat-look-get', (e) => {
+  if (!isPeerPanelSender(e)) return { ok: false, reason: 'bad-sender' };
+  return { ok: true, looks: publicChatLooks() };
+});
+ipcMain.handle('peer:chat-look-set', (e, key, patch) => {
+  if (!isPeerPanelSender(e)) return { ok: false, reason: 'bad-sender' };
+  const k = key === 'room' ? 'room' : String(key || '');
+  if (k !== 'room' && !/^[-\w]{22}$/.test(k)) return { ok: false, reason: 'bad-key' };
+  const cleaned = cleanChatLook(patch || {});
+  if (!patch || Object.keys(patch).some((field) => !Object.prototype.hasOwnProperty.call(cleaned, field))) {
+    return { ok: false, reason: 'unsupported-look' };
+  }
+  const l = loadChatLooks();
+  const next = Object.assign({}, k === 'room' ? l.room : (l.friends[k] || {}), cleaned);
+  if (k === 'room') l.room = next; else l.friends[k] = next;
+  saveChatLooks();
+  return { ok: true, looks: publicChatLooks() };
+});
+ipcMain.handle('peer:chat-look-reset', (e, key, only) => {
+  if (!isPeerPanelSender(e)) return { ok: false, reason: 'bad-sender' };
+  const k = key === 'room' ? 'room' : String(key || '');
+  if (k !== 'room' && !/^[-\w]{22}$/.test(k)) return { ok: false, reason: 'bad-key' };
+  const l = loadChatLooks();
+  const cur = k === 'room' ? l.room : l.friends[k];
+  /* 背景浮层里的「用默认」只该清背景，不能顺手把皮肤和字号也抹了 */
+  if (only === 'bg' && cur) {
+    for (const f of ['bg', 'blur', 'dim', 'fit']) delete cur[f];
+    if (!Object.keys(cur).length) {
+      if (k === 'room') l.room = {}; else delete l.friends[k];
+    }
+  } else if (k === 'room') l.room = {}; else delete l.friends[k];
+  saveChatLooks();
+  return { ok: true, looks: publicChatLooks() };
 });
 
 /* 麦克风被系统挡住时，把用户送到正确的那一页设置。
@@ -1586,6 +2020,7 @@ ipcMain.on('peer:drag', (e, on) => {
 
 let overlayHoverPrev = false;   // 渲染层说「鼠标在宠物上」
 let overlayInsideSince = 0;     // 光标连续落在命中盒里的起始时间
+let overlayTakeSince = 0;       // 光标连续「应该接管」的起始时间
 let overlayRepairAt = 0;        // 上一次「没收到 hover」的强制修复
 let overlayTakePrev = false;    // 上一次轮询判定是否「应该接管」
 ipcMain.on('peer:mouse', (e, active) => {
@@ -1653,6 +2088,48 @@ function overlayHwnd(win) {
     const b = win.getNativeWindowHandle();
     return b.length === 8 ? b.readBigUInt64LE(0).toString() : b.readUInt32LE(0).toString();
   } catch (e) { return ''; }
+}
+
+/* 覆盖层真实的原生样式。只看两个位：WS_EX_TRANSPARENT / WS_EX_TOPMOST。
+   为什么需要它：日志里出现过「take=1、我们以为已取消穿透、渲染层也能收到
+   转发来的 mousemove，但按下鼠标一条 pointerdown 都没有」。这是系统那边
+   还挂着穿透位的典型症状 —— 而 Electron 侧没有任何接口能查这个位。
+   一次 PowerShell 几百毫秒，所以只在「光标稳稳压在宠物上」时偶尔跑一次。 */
+let overlayStyleAt = 0;
+let overlayStyleBusy = false;
+let overlayStyleMismatch = 0;
+
+function probeNativeStyle(tag) {
+  const ov = peerHub && peerHub.overlay;
+  if (!ov || ov.isDestroyed() || overlayStyleBusy || overlayDragging) return;
+  overlayStyleBusy = true;
+  overlayStyleAt = Date.now();
+  const hwnd = overlayHwnd(ov);
+  if (!hwnd) { overlayStyleBusy = false; return; }
+  try {
+    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      path.join(__dirname, 'tools', 'win-style.ps1'), '-Hwnd', String(hwnd)],
+      { windowsHide: true, timeout: 4000, maxBuffer: 16 * 1024 }, (err, stdout) => {
+        overlayStyleBusy = false;
+        if (err) return;
+        const line = String(stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+        let r = null;
+        try { r = JSON.parse(line); } catch (e) { return; }
+        if (!r || r.err) return;
+        const belief = overlayMouse.state().applied;
+        if (belief === false && r.transparent === true) {
+          overlayStyleMismatch++;
+          peerTrace('[overlay] native-mismatch tag=' + tag + ' transparent=1 (we thought 0) #' + overlayStyleMismatch + ' -> toggle repair');
+          /* 反值→目标值，逼系统真的经历一次状态迁移 */
+          overlayMouse.force(false, 'native-repair', { toggle: true });
+          overlayMouse.syncNow('native-repair', true, true);
+        }
+        if (r.topmost === false) {
+          peerTrace('[overlay] native-topmost lost tag=' + tag + ' -> restore');
+          try { ov.setAlwaysOnTop(true, 'screen-saver'); } catch (e) {}
+        }
+      });
+  } catch (e) { overlayStyleBusy = false; }
 }
 
 function osTopAt(dipX, dipY, hwnd) {
@@ -1870,6 +2347,8 @@ function reconcileOverlayIgnore(tag) {
    而 _qcIgnore 仍记着旧值，导致之后所有下发都被跳过。把缓存与判定状态
    全部作废，并在随后几秒内多次强制重算 —— 窗口重建往往滞后于事件本身。 */
 function noteSessionResume(tag) {
+  /* 睡眠/锁屏醒来，信令可能已经悄悄断了；让渲染层在房间空着时重排一次发现 */
+  try { peerSend({ action: 'resume' }); } catch (e) {}
   const ov = peerHub && peerHub.overlay;
   if (!ov || ov.isDestroyed()) return;
   overlayMouse.invalidateCacheOnly();
@@ -1956,6 +2435,17 @@ function startOverlayHitPoll() {
       peerTrace('[overlay] repair no-hover ' + Math.round(now - overlayInsideSince) + 'ms');
       overlayMouse.force(false, 'repair');
     }
+    /* 光标稳稳压在宠物上超过 3 秒、我们又认为窗口「已取消穿透」时，
+       问一次系统真相。这是唯一能发现「缓存说 0、系统还是 1」的手段 ——
+       那种状态下鼠标移上去有反应（forward 的 mousemove 还在），
+       按下去却一条事件都没有，用户只会说「拖不动」。
+       30 秒最多跑一次，且只在非拖动时跑。 */
+    if (!take) overlayTakeSince = 0;
+    else if (!overlayTakeSince) overlayTakeSince = now;
+    if (take && !overlayDragging && now - overlayTakeSince > 3000 &&
+        overlayMouse.state().applied === false && now - overlayStyleAt > 60000) {
+      probeNativeStyle('rest');
+    }
     overlayTakePrev = take;
     if (probeDue(age, overlayProbeAt, now)) probeOverlayAlive(overlay);
     /* 只记录，不重发 setIgnoreMouseEvents：
@@ -2024,7 +2514,11 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     if (!fromPanel && !fromMain) return { ok: false, reason: 'bad-sender' };
     const q = arg || {};
     try {
-      if (a === 'dm-status') return Object.assign({ ok: true }, d.status());
+      if (a === 'dm-status') {
+        /* mail 表示「离线也能收」这件事现在是真的：
+           只在信箱 ready 时告诉面板，否则不要改文案。 */
+        return Object.assign({ ok: true, mail: !!(mailService && mailService.state === 'ready') }, d.status());
+      }
       if (a === 'dm-history') {
         const fp = String(q.fp || '');
         const r = friends && friends.rows.get(fp);
@@ -2032,11 +2526,33 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
         return {
           ok: true, fp: fp, nick: r.nick,
           online: friends.isOnline(fp),
+          persist: d.prefOf(fp),
           msgs: d.history(fp),
           status: d.status()
         };
       }
-      if (a === 'dm-send') return d.sendText(q.fp, q.text);
+      if (a === 'dm-send') {
+        /* 信箱开着且已连上：交给 MailDm 走「先 P2P、未确认再排队」。
+           它内部仍然先调 d.sendText，所以在线路径的行为完全不变；
+           没信箱/没地址时返回 p2p 结果，不会假装离线送达。 */
+        if (mailService && mailService.mailDm && mailService.state === 'ready') {
+          try {
+            const r = mailService.mailDm.send(q.fp, q.text, { emoji: q.emoji === true });
+            if (r && r.ok) {
+              if (r.via === 'mail') { try { mailService.inbox.flush().catch(() => {}); } catch (e) {} }
+              return r;
+            }
+          } catch (e) {}
+        }
+        return d.sendText(q.fp, q.text, { emoji: q.emoji === true });
+      }
+      if (a === 'dm-image') {
+        if (String(q.data || '').length > 520 * 1024) return { ok: false, reason: 'too-big' };
+        return d.sendImage(q.fp, { data: q.data, w: q.w, h: q.h });
+      }
+      if (a === 'dm-recall') return d.recall(q.fp, q.id);
+      if (a === 'dm-pref') return { ok: true, on: d.setPref(q.fp, q.on === true) };
+      if (a === 'dm-clear') return { ok: true, n: d.clear(q.fp) };
       if (a === 'dm-voice') {
         if (String(q.data || '').length > 1.4 * 1024 * 1024) return { ok: false, reason: 'too-big' };
         return d.sendVoice(q.fp, { data: q.data, dur: q.dur, peaks: q.peaks });
@@ -2050,6 +2566,46 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     } catch (e) {
       return { ok: false, reason: String(e.message || '私聊操作失败').slice(0, 100) };
     }
+  }
+
+  if (a.startsWith('chat-log-')) {
+    if (!fromPanel && !fromMain) return { ok: false, reason: 'bad-sender' };
+    const q = arg || {};
+    let id = String(q.roomId || '');
+    if (!id) id = activeRoomId();
+    const store = getRoomChat();
+    if (a === 'chat-log-load') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      return { ok: true, msgs: store.history(id), persist: store.prefOf(id) };
+    }
+    if (a === 'chat-log-put') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      return store.put(id, q.msg);
+    }
+    if (a === 'chat-log-recall') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      return store.recall(id, q.id);
+    }
+    if (a === 'chat-log-hide') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      return store.hide(id, q.id);
+    }
+    if (a === 'chat-log-clear') {
+      if (!id) return { ok: false, reason: 'no-room' };
+      const r = store.clear(id);
+      /* 只有清的就是当前这间，才让渲染层把屏幕上的记录一起抹掉 */
+      try { if (activeRoomId() === id) peerSend({ action: 'chat-clear' }); } catch (e) {}
+      return Object.assign({ ok: true }, r);
+    }
+    if (a === 'chat-log-pref') {
+      if (!id) return { ok: false, reason: 'no-room' };
+      const on = store.setPref(id, q.on === true);
+      try {
+        if (on && activeRoomId() === id) peerSend({ action: 'chat-reseed' });
+      } catch (e) {}
+      return { ok: true, on: on, roomId: id };
+    }
+    return { ok: false, reason: 'unknown-action' };
   }
 
   if (a === 'identity') {
@@ -2096,12 +2652,24 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
   if (a === 'set') {
     const vr = validatePatch(arg || {});
     if (!vr.ok) return { ok: false, errors: vr.errors };
-    const cfg = Object.assign({}, loadConfig(), vr.value);
+    const prevCfg = loadConfig();
+    const cfg = Object.assign({}, prevCfg, vr.value);
+    /* 用户把「开机自动进房」从关切回开，等于重新授权一次：
+       清掉上次主动退出留下的意图，否则开关看着是开的却永远不进房。
+       只认「关 → 开」这一次变化，保存其它设置不会顺手把意图改回来。 */
+    if (prevCfg.peerAutoJoin === false && cfg.peerAutoJoin === true) cfg.peerJoinIntent = true;
     /* 开机自启的真实状态由系统说了算：写失败时把配置回填成实际值，
        别让设置页显示「已开启」而登录项里其实什么都没有。 */
     if ('peerAutoStart' in vr.value) cfg.peerAutoStart = applyAutoStart(vr.value.peerAutoStart);
     saveConfig(cfg);
     if (peerHub) peerHub.setSnapshot(peerHub.lastSnap || { peers: [] });
+    /* 信箱开关、可发现性、中继列表都可能刚变过。异步同步，不阻塞保存响应：
+       连中继最多 6 秒，不能让设置页卡在那里。 */
+    if ('peerMailbox' in vr.value || 'peerDiscoverable' in vr.value ||
+        'peerMailRelays' in vr.value || 'peerAcceptRequests' in vr.value ||
+        'peerKeepPendingText' in vr.value) {
+      syncMail().catch(() => {});
+    }
     /* 开关类设置改完要立刻作用在当前会话上，不能等下次重连。
        以前 hideReceipts 只在 connect 时读取，用户打开开关仍会继续看到回执提示。 */
     peerSend({
@@ -2111,6 +2679,13 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       shareActivity: cfg.peerShareActivity !== false,
       note: cfg.peerNote || ''
     });
+    /* 改昵称：两条路都要立刻生效 ——
+       好友列表走 presence（setNick 会给每个好友补发一次心跳），
+       同房间的人走 hello（渲染层收到 nick 后重播一次）。 */
+    if ('peerNick' in vr.value) {
+      try { if (friends) friends.setNick(String(cfg.peerNick || '')); } catch (e) {}
+      peerSend({ action: 'nick', nick: String(cfg.peerNick || '') });
+    }
     if ('peerNote' in vr.value) send({ type: 'note', text: cfg.peerNote || '' });
     return { ok: true, cfg: publicSnapshot(cfg) };
   }
@@ -2175,17 +2750,36 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       ok: peerSend({
         action: a,
         on: q.on !== false,
-        id: String(q.id || '').slice(0, 64)
+        id: String(q.id || '').slice(0, 64),
+        /* 已读心跳要带房间号：渲染层用它丢掉「切房后才到」的旧心跳，
+           否则迟到的一次 on:true 会把新房间的未读直接清零。 */
+        roomId: String(q.roomId || '').slice(0, 64)
       })
     };
   }
   if (a === 'overlay-ready') { if (peerHub) peerHub.setReady(); return { ok: true }; }
   if (a === 'status') {
     const s = peerHub ? peerHub.status() : null;
-    if (s) s.conn = peerConnectResult;
+    if (s) {
+      /* 渲染层还没上报房间号时用上次的房间补上：
+         面板要拿它读「聊天持久化」开关，不能因为这一帧没带就显示未连接。 */
+      if (!s.roomId) s.roomId = activeRoomId();
+      s.conn = peerConnectResult;
+      s.roomPersist = !!(s.roomId && getRoomChat().prefOf(s.roomId));
+    }
     return { ok: true, status: s };
   }
-  if (a === 'leave') { if (friends) friends.cancelPending(); peerConnectResult = null; peerSend({ action: 'leave' }); return { ok: true }; }
+  if (a === 'leave') {
+    if (friends) friends.cancelPending();
+    peerConnectResult = null;
+    /* 主动退房是「这次我不想再进」：清掉自动加入意图。
+       不这样做的话，退房后重启或面板页面重载又会被开机流程拉回原房间。 */
+    setJoinIntent(false);
+    if (bootJoin) bootJoin.invite = '';
+    stopSystemEffects('leave');
+    peerSend({ action: 'leave' });
+    return { ok: true };
+  }
   if (a === 'greet') { peerSend({ action: 'greet-local' }); return { ok: true }; }
   if (a === 'duo-local') { peerSend({ action: 'duo-local', id: arg && arg.id }); return { ok: true }; }
   /* 替身接触期间把本地桌宠藏起来。只允许访客层和自己人调。 */
@@ -2217,9 +2811,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     return { ok: true, status: prank ? prank.status() : null };
   }
   if (a === 'panic') {
-    const r = prank ? prank.panic() : null;
-    peerSend({ action: 'leave' });
-    return { ok: true, result: r };
+    return { ok: true, result: panicAll() };
   }
   if (a === 'say' || a === 'act' || a === 'pat' || a === 'duo' || a === 'connect') {
     return { ok: peerSend(Object.assign({}, arg || {}, { action: a })) };
@@ -2274,8 +2866,10 @@ ipcMain.handle('pet:app-now', (e) => {
 
 ipcMain.on('peer:log', (e, line) => {
   const _txt = String(line || '');
-  if (!process.env.PEER_DIAG && !_txt.startsWith('[drag]') && !_txt.startsWith('[overlay]') &&
-      !_txt.startsWith('[js]')) return;
+  /* [peer] 是里程碑（每次启动 ~10 行），正常也落盘，用来量进房耗时；
+     其余诊断仍只在 PEER_DIAG=1 时写。 */
+  const KEEP = ['[drag]', '[overlay]', '[js]', '[peer] '];
+  if (!process.env.PEER_DIAG && !KEEP.some((p) => _txt.startsWith(p))) return;
   const okSender = !!(win && !win.isDestroyed() && e.sender === win.webContents) ||
     !!(peerHub && peerHub.overlayWin() === e.sender);
   if (!okSender) return;
@@ -2875,7 +3469,8 @@ const DIET_SYS = `你是饮食记录解析器。用户会用一句话说吃了�
 2. grams 按中国常见份量估：一碗米饭 200g、一碗面 450g、一盘炒菜 250g、一个鸡蛋 50g、
    一杯牛奶 250g、一个苹果 200g、一根香蕉 120g、一杯奶茶 500g
 3. 用户说了份量（半碗、两个、小份）就按他说的换算
-4. 复合名整串保留：「草莓牛奶」不是草莓 + 牛奶，「蛋白粉」不是蛋白，「牛肉三明治」不是牛肉 + 三明治
+4. 复合名整串保留：「草莓牛奶」不是草莓 + 牛奶，「蛋白粉」不是蛋白，
+   「咖喱面包鸡」是一道菜，不是面包 + 咖喱鸡，「牛肉三明治」不是牛肉 + 三明治
 5. 用户没说份量、又不是家常菜时，给 per100（每 100g 的能量、蛋白、脂肪、碳水），
    basis 写 "estimate"；不要输出整餐总热量
 6. 用户直接说了整餐热量（「这顿 200 大卡」）时，填 kcalGiven，不要改 grams
@@ -2947,8 +3542,11 @@ ipcMain.handle('diet:analyze', async (e, payload) => {
     : '';
   if (!text && !image) return { ok: false, error: '说一句或粘张照片' };
 
-  const local = text ? parseMeal(text) : { slot: '', items: [], hit: false, kcal: 0 };
-  /* needsModel：本地只拼出个大概（比如「草莓牛奶」），得让模型整体看一眼 */
+  const local = text ? parseMeal(text) : { slot: '', items: [], hit: false, kcal: 0, unexplained: false };
+  /* needsModel：本地只拼出个大概（比如「草莓牛奶」），得让模型整体看一眼
+     unexplained：句子里还有没认出来的东西（「咖喱面包鸡」+「冬阴功汤」）。
+     只要命中这一条就必须问模型 —— 否则认出一个「两碗米饭」就直接入账，
+     剩下的菜被静默丢掉，表现就是「句子一长就降智」。 */
   const needsModel = local.items.some((i) => i.needsModel);
   const solid = local.items.filter((i) => !i.assumed && !i.needsModel);
   let items = local.items;
@@ -2971,7 +3569,7 @@ ipcMain.handle('diet:analyze', async (e, payload) => {
   }
 
   // 2) 没图（或图失败但文字在）：本地能拼出「带份量」的结果就直接用，否则问文本模型
-  if (!items.length || (source === 'text' && (needsModel || !local.hit || !solid.length) && dietEngine.data.settings.useModel)) {
+  if (!items.length || (source === 'text' && (needsModel || local.unexplained || !local.hit || !solid.length) && dietEngine.data.settings.useModel)) {
     if (dietEngine.data.settings.useModel) {
       try {
         const ai = await askDietModel(text, local.slot || slot || 'lunch');
@@ -3002,10 +3600,13 @@ ipcMain.handle('diet:analyze', async (e, payload) => {
     const left = s.energy.delta;
     const tail = left >= 0 ? `今天还剩 ${left}` : `今天超了 ${-left}`;
     const typed = meal.override ? `（按你说的 ${meal.override} 大卡记的）` : '';
+    /* 还是本地解析的结果，而且句子里有成串没认出来的字：明说一句，
+       别让用户以为整句都记上了。 */
+    const partial = source === 'text' && local.unexplained ? '（有部分没认出来，可以补一句）' : '';
     return {
       ok: true,
       mealId: meal.id,
-      reply: `记下了：${names}，约 ${meal.totals.kcal} kcal${typed}。${tail}`
+      reply: `记下了：${names}，约 ${meal.totals.kcal} kcal${typed}。${tail}${partial}`
     };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err).slice(0, 120) };
@@ -3978,7 +4579,7 @@ if (!gotLock) {
       ['CommandOrControl+Alt+O', togglePeers],
       ['CommandOrControl+Alt+M', openPeerPanel],
       ['CommandOrControl+Alt+H', toggleWin],
-      ['CommandOrControl+Alt+Shift+X', () => { if (prank) prank.panic(); peerSend({ action: 'leave' }); }]
+      ['CommandOrControl+Alt+Shift+X', () => { try { panicAll(); } catch (e) {} }]
     ], (key, fallback) => console.warn('[shortcut]', key, fallback ? 'fallback: ' + fallback : 'unavailable'));
     initAnswerHotkey();
 
@@ -4011,6 +4612,9 @@ if (!gotLock) {
       peerIdentity = null;
     }
 
+    /* 信箱默认关：只有用户显式打开过才在启动时连中继。 */
+    if (loadConfig().peerMailbox === true) syncMail().catch(() => {});
+
     try {
       peerHub = new PeerHub({
         getPetWin: () => win,
@@ -4022,6 +4626,14 @@ if (!gotLock) {
         if (win && !win.isDestroyed()) win.webContents.send('pet:anchor', a);
       });
       peerHub.on('input-reset', (event) => resetOverlayInput(!!event.clearRects));
+      /* 从隐藏切回可见：原生窗口刚走完一次显示流程，穿透位不可信。
+         做一次「反值→目标值」，别让用户看到宠物却点不动。 */
+      peerHub.on('shown', () => {
+        try {
+          const st = overlayMouse.state();
+          overlayMouse.reassert('shown', st.want === false);
+        } catch (e) {}
+      });
       peerHub.start();
     } catch (e) {
       peerHub = null;
@@ -4089,13 +4701,20 @@ if (!gotLock) {
       }, 10000);
     }
 
-    /* 开机自动进上次的房间。等页面加载完再发，否则渲染层还没订阅 */
-    if (bootCfg.peerAutoJoin !== false && bootCfg.peerLastRoom && win) {
-      win.webContents.once('did-finish-load', () => {
-        setTimeout(() => {
-          try { joinRoom(bootCfg.peerLastRoom); } catch (e) {}
-        }, 1500);
-      });
+    /* 开机自动进上次的房间：渲染层会发 peer:ready，主进程这边配置也已就绪。
+       谁先谁后都行；5 秒兜底只给旧渲染层/脚本异常用，正常路径不等待。
+       判定统一走 shouldAutoJoin：总开关、上次是否主动退出、有没有邀请码，
+       三个条件必须同时满足，别在这里自己再写一遍。 */
+    const bootPeer = loadConfig();
+    if (shouldAutoJoin(bootPeer) && win) {
+      bootJoin = { invite: bootPeer.peerLastRoom, fired: false };
+      maybeBootJoin();
+      setTimeout(() => {
+        if (bootJoin && !bootJoin.fired) {
+          rendererReady = true;
+          maybeBootJoin();
+        }
+      }, 5000);
     }
 
     /* 登录项可能被系统清理（换目录、清理启动项、更新后路径变了）。
@@ -5003,7 +5622,13 @@ if (!gotLock) {
 
   app.on('will-quit', () => {
     try { stage?.restore('quit'); } catch (e) {}
+    try { roomChat?.flush(); } catch (e) {}
+    /* 「最后在线」平时一分钟才落一次盘，刚好在两次之间退出会丢最近一分钟。
+       退出前强制补写一次，好友那边看到的时间才不会停在更早。 */
+    try { if (friends) { friends.lastPersist = 0; friends.touch(Date.now()); } } catch (e) {}
     try { peerHub?.close(); } catch (e) {}
+    /* 先停订阅再退出：mailbox.close() 会刷盘，别让 outbox 停在半个事务上 */
+    try { if (mailService) mailService.stop(); } catch (e) {}
     /* 只有 auto 模式才在退出时替换；notify 模式留给用户自己点 */
     try {
       if (updater && loadConfig().peerUpdateMode === 'auto') updater.applyOnQuit();

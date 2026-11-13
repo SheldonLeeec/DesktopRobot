@@ -689,10 +689,12 @@
   /* 进入立刻接管，离开延迟 140ms 并再用「外扩一圈」的盒子确认一次。
      不做滞回的话，鼠标停在判定边界上会让穿透/非穿透几赫兹地来回切，
      光标就在桌面箭头和 grab 之间不停闪。 */
+  let hoverSince = 0;   // 光标连续停在宠物上的起点，用来给「补拖动」设门槛
   function mouseInput(active) {
     const now = performance.now();
     if (active) {
       if (offTimer) { clearTimeout(offTimer); offTimer = 0; }
+      if (!mouseActive) hoverSince = Date.now();
       if (mouseActive && now - mouseSentAt < 700) return;
       mouseActive = true;
       mouseSentAt = now;
@@ -704,6 +706,7 @@
       offTimer = 0;
       if (lastCursor && hitPet(lastCursor.x, lastCursor.y, true)) return;
       mouseActive = false;
+      hoverSince = 0;
       mouseSentAt = performance.now();
       try { if (api.peerMouse) api.peerMouse(false); } catch (e) {}
     }, 140);
@@ -794,6 +797,22 @@
       return;
     }
     lastCursor = { x: e.clientX, y: e.clientY };
+    /* 按下被吞掉时的自愈：左键明明是按下状态、我们却没有 drag。
+       说明 pointerdown/mousedown 至少有一个没到页面（系统把窗口当成了穿透，
+       但 forward 的 mousemove 还在送过来）。只要鼠标一动，就地把拖动接起来 ——
+       用户的感觉是「按下去有点顿，但一拖就跟上了」，而不是「怎么都拖不动」。
+       命中判定放在这里做，跟 pointerdown 走的是同一套。 */
+    if ((e.buttons & 1) === 1 && e.buttons === 1 &&
+        hoverSince && Date.now() - hoverSince > 250) {
+      const n = hitPet(e.clientX, e.clientY);
+      if (n) {
+        diag('press-recovered x=' + Math.round(e.clientX) + ',' + Math.round(e.clientY) +
+          ' ' + String(n.fp).slice(0, 4));
+        try { Q.director.cancel(n.fp, 'local-drag'); } catch (err) {}
+        beginDrag(n, e, 'mouse');
+        return;
+      }
+    }
     mouseInput(!!hitPet(e.clientX, e.clientY));
   });
   /* 右键某位朋友：弹一个短菜单，只放最常用的四个动作。

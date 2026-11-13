@@ -313,12 +313,11 @@ class PrankRunner extends EventEmitter {
     this.emit('prank', row);
   }
 
-  panic() {
-    this.panicUntil = Date.now() + 30 * 60 * 1000;
-
-    /* 杀进程不会执行脚本的 finally，窗口会停在偏移位置。
-       所以先记下状态文件里的原始坐标，再用脚本让它自己归位。
-       以前这里直接把状态文件删了 —— 等于把唯一的恢复依据扔掉。 */
+  /* 停掉正在跑的系统效果并让窗口/鼠标归位，但**不**进入 30 分钟拒绝期。
+     换房、退房、关面板都该走这里：普通收尾不该被当成紧急停止。
+     杀进程不会执行脚本的 finally，所以先用状态文件里的原始坐标让它自己回去。
+     每步都可重复调用：没有子进程、没有状态文件时直接跳过。 */
+  cancel(reason) {
     let restore = null;
     try {
       if (fs.existsSync(this.stateFile)) {
@@ -338,7 +337,14 @@ class PrankRunner extends EventEmitter {
     } else {
       try { if (fs.existsSync(this.stateFile)) fs.unlinkSync(this.stateFile); } catch (e) {}
     }
+    this.lastCancel = { at: Date.now(), reason: String(reason || '') };
+    return { ok: true };
+  }
 
+  panic() {
+    this.panicUntil = Date.now() + 30 * 60 * 1000;
+    /* 归位逻辑只留一份：panic = cancel + 拒绝期，别写两套清理 */
+    this.cancel('panic');
     this.emit('panic', { until: this.panicUntil });
     return { ok: true, until: this.panicUntil };
   }

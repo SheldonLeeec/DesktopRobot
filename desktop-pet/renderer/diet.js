@@ -10,6 +10,7 @@
   const el = {
     date: $('[data-date]'),
     left: $('[data-left]'),
+    leftLab: $('[data-left-lab]'),
     in: $('[data-in]'),
     target: $('[data-target]'),
     bar: $('[data-bar]'),
@@ -169,8 +170,12 @@
 
     el.date.textContent = fmtDate(s.date);
     const left = s.energy.delta;
+    const over = left < 0;
     el.left.innerHTML = `${Math.abs(left)}<small>kcal</small>`;
-    el.left.classList.toggle('over', left < 0);
+    el.left.classList.toggle('over', over);
+    /* 超了就不能再写「还能吃 100」：数字是绝对值，标签必须跟着翻，
+       否则看起来像还剩 100 大卡的额度。 */
+    if (el.leftLab) el.leftLab.textContent = over ? '已超出' : '还能吃';
     el.in.textContent = s.energy.intake;
     el.target.textContent = s.energy.target;
 

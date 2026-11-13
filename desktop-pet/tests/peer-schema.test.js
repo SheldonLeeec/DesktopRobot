@@ -110,3 +110,29 @@ test('恶作剧冷却/小时上限接受数字（整份保存时不再报 type�
   assert.equal(S.validatePatch({ peerPrankCooldown: '120' }).ok, false);
   assert.equal(S.validatePatch({ peerPrankCooldown: 45 }).ok, false);
 });
+
+test('聊天外观字段：皮肤/背景白名单，模糊和暗化夹在范围内', () => {
+  const ok = S.validatePatch({
+    peerBubbleSkin: 'cat', peerChatBg: 'dusk', peerChatBgBlur: 12,
+    peerChatBgDim: 50, peerChatBgFit: 'contain', peerChatFont: 'l'
+  });
+  assert.equal(ok.ok, true, JSON.stringify(ok.errors));
+  assert.equal(ok.value.peerBubbleSkin, 'cat');
+  assert.equal(ok.value.peerChatBgDim, 50);
+  /* 自定义背景 id 走 string 通道，长度和格式由主进程再校验一次 */
+  assert.equal(S.validatePatch({ peerChatBg: 'bg-1234abcd' }).ok, true);
+  assert.equal(S.validatePatch({ peerBubbleSkin: 'dragon' }).ok, false);
+  assert.equal(S.validatePatch({ peerChatFont: 'xl' }).ok, false);
+  assert.equal(S.validatePatch({ peerChatBgBlur: 25 }).ok, false);
+  assert.equal(S.validatePatch({ peerChatBgDim: -1 }).ok, false);
+  assert.equal(S.validatePatch({ peerChatBgFit: 'stretch' }).ok, false);
+});
+
+test('自动进房意图：主动退出后即使总开关还开着也不再自动进', () => {
+  const base = Object.assign({}, S.DEFAULT_PEER_CONFIG, { peerLastRoom: 'QC2.x.y.z' });
+  assert.equal(S.shouldAutoJoin(base), true);
+  assert.equal(S.shouldAutoJoin(Object.assign({}, base, { peerJoinIntent: false })), false);
+  assert.equal(S.shouldAutoJoin(Object.assign({}, base, { peerAutoJoin: false })), false);
+  assert.equal(S.shouldAutoJoin(Object.assign({}, base, { peerLastRoom: '' })), false);
+  assert.equal(S.shouldAutoJoin(null), false);
+});

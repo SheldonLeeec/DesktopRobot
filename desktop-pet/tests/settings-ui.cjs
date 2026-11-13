@@ -174,6 +174,11 @@ app.whenReady().then(async () => {
       document.getElementById('swDWater').click();
       document.getElementById('swDFast').click();
       document.getElementById('swAutoPage').click();
+      /* 信箱：先开总开关，才能开「可被发现」 */
+      document.getElementById('swMailbox').click();
+      document.getElementById('swDiscover').click();
+      document.getElementById('swMailKeep').click();
+      document.getElementById('mailRelays').value = 'wss://relay.example';
       document.getElementById('save').click();
     `);
     await pause(260);
@@ -199,7 +204,22 @@ app.whenReady().then(async () => {
     assert.equal(saved.peerAutoJoin, true, '启动回房要跟着保存');
     assert.equal(saved.peerUpdateMode, 'auto', '更新方式要跟着保存');
     assert.equal(saved.peerUpdateEvery, 15, '检查频率要跟着保存');
+    assert.equal(saved.peerMailbox, true, '信箱开关要跟着保存');
+    assert.equal(saved.peerDiscoverable, true, '可被发现要跟着保存');
+    assert.equal(saved.peerKeepPendingText, true, '保留正文要跟着保存');
+    assert.equal(saved.peerAcceptRequests, true, '陌生人提醒要跟着保存');
+    assert.equal(saved.peerMailRelays, 'wss://relay.example', '自定义中继要跟着保存');
     results.push('save payload');
+
+    /* 关信箱必须联动关掉「可被发现」：没有信箱就发不出绑定 */
+    await read(`document.getElementById('swMailbox').click()`);
+    const linked = await read(`({
+      box: document.getElementById('swMailbox').classList.contains('on'),
+      discover: document.getElementById('swDiscover').classList.contains('on')
+    })`);
+    assert.equal(linked.box, false);
+    assert.equal(linked.discover, false, '关信箱要顺手关掉可被发现');
+    results.push('mailbox link');
 
     const dietSaved = await read(`window.__dietSaved`);
     const prof = dietSaved.find((x) => x[0] === 'profile');

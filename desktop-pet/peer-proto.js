@@ -357,7 +357,7 @@
           p.area = Array.isArray(q.area) && q.area.length === 2
             ? [clampNum(q.area[0], 1, 32768, 1920), clampNum(q.area[1], 1, 32768, 1080)]
             : null;
-          p.caps = Array.isArray(q.caps) ? q.caps.slice(0, 8).map((x) => str(x, 16)) : [];
+          p.caps = Array.isArray(q.caps) ? q.caps.slice(0, 16).map((x) => str(x, 16)) : [];
           /* 版本号只收 x.y.z：右键菜单要拿它和本机比，
              乱七八糟的字符串不进成员表。老版本没有这个字段，留空。 */
           p.ver = /^\d+\.\d+\.\d+$/.test(String(q.ver || '')) ? String(q.ver).slice(0, 16) : '';

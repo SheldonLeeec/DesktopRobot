@@ -98,9 +98,7 @@
     background: linear-gradient(90deg, #7d4f26, #b57f4b 45%, #7d4f26);
     box-shadow: 0 1px 2px rgba(0,0,0,.35);
   }
-  /* 立了牌子，气泡往上让一格，别压在木板上 */
-  .qc-bot[data-sign="1"] .qc-bot-bubble,
-  .qc-peer[data-sign="1"] .qc-bot-bubble { bottom: 48px; }
+  /* 气泡就直接压在木牌上：尾巴要始终指着机器人，抬起来反而像在跟空气说话 */
 
   /* ---------------- 鼠标悬停：他现在在干什么 ---------------- */
   .qc-act-chip {
