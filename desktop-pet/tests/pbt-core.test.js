@@ -769,7 +769,8 @@ test('PBT 笔迹：连续 add / undo / clear 后仍满足所有上限', () => {
       let list = [];
       for (const o of ops) {
         const pts = [];
-        for (let i = 0; i < o.n; i++) pts.push([Math.floor(Math.random() * 1200), Math.floor(Math.random() * 1200)]);
+        /* 不用 Math.random：属性测试必须可复现，点的坐标由输入确定。 */
+        for (let i = 0; i < o.n; i++) pts.push([(o.n * 37 + i * 53) % 1200, (o.n * 91 + i * 17) % 1200]);
         C.applyOp(list, { op: o.op, sid: o.sid, c: 3, w: 2, pts: pts });
         assert.ok(list.length <= C.MAX_STROKES, '笔画超过上限');
         for (const s of list) {

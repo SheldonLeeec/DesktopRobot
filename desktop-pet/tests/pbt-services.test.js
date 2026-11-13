@@ -95,6 +95,7 @@ test('PBT 服务·自习室：随机操作序列不抛错，状态始终合法',
     runs: 120,
     gens: [gen.array(gen.record({
       op: gen.pick(['create', 'join', 'leave', 'pause', 'resume', 'skip', 'end', 'tick', 'remote', 'suspend', 'resumeOS']),
+      node: gen.int(0, 2),
       dt: gen.int(0, 30 * 60 * 1000),
       from: gen.pick([A, B, Cc, 'Z'.repeat(21), '']),
       sid: gen.pick(['sid-abc123', '', 'x', 'sid-' + 'y'.repeat(30)]),
@@ -110,7 +111,7 @@ test('PBT 服务·自习室：随机操作序列不抛错，状态始终合法',
 
       for (const o of ops) {
         for (const n of nodes) n.box.now += o.dt;
-        const n = nodes[Math.floor(Math.random() * nodes.length)];
+        const n = nodes[o.node % nodes.length];
         assert.doesNotThrow(() => {
           if (o.op === 'create') n.svc.create({ mode: [5, 1], rounds: 2 });
           else if (o.op === 'join') n.svc.join();
@@ -179,6 +180,7 @@ test('PBT 服务·小游戏：随机操作与脏包不崩，答案不泄漏', ()
     gens: [gen.array(gen.record({
       op: gen.pick(['invite:rps', 'invite:gomoku', 'invite:draw', 'accept', 'join', 'move', 'pick',
         'guess', 'stroke', 'leave', 'tick', 'restart', 'junk']),
+      node: gen.int(0, 2),
       from: gen.pick([A, B, Cc, 'Z'.repeat(21), '']),
       x: gen.int(-5, 20),
       y: gen.int(-5, 20),
@@ -194,7 +196,7 @@ test('PBT 服务·小游戏：随机操作与脏包不崩，答案不泄漏', ()
 
       for (const o of ops) {
         for (const n of nodes) n.box.now += o.dt;
-        const n = nodes[o.op === 'junk' ? Math.floor(Math.random() * nodes.length) : 0];
+        const n = nodes[o.op === 'junk' ? (o.node % nodes.length) : 0];
         assert.doesNotThrow(() => {
           if (o.op.startsWith('invite:')) n.svc.inviteGame(o.op.slice(7));
           else if (o.op === 'accept') {
