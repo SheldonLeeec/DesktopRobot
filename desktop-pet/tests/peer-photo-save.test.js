@@ -46,3 +46,17 @@ test('合影保存：取消对话框不写文件', async () => {
   assert.equal(r.reason, 'cancel');
   assert.equal(fs.existsSync(path.join(dir, 'shot.png')), false);
 });
+
+test('合影保存：4MB 上限，超过一个字节就拒绝', async () => {
+  const { handler, dir } = rig();
+  const over = 'A'.repeat(Math.ceil((4 * 1024 * 1024 + 1) / 3) * 4);
+  assert.equal((await handler({}, { dataUrl: 'data:image/png;base64,' + over })).reason, 'too-large');
+  assert.equal(fs.existsSync(path.join(dir, 'shot.png')), false);
+});
+
+test('合影保存：空载荷与畸形 base64 都拒绝', async () => {
+  const { handler } = rig();
+  assert.equal((await handler({}, {})).reason, 'bad-image');
+  assert.equal((await handler({}, { dataUrl: 'data:image/png;base64,' })).reason, 'bad-image');
+  assert.equal((await handler({}, { dataUrl: 'data:image/png;base64,%%%%' })).reason, 'bad-image');
+});

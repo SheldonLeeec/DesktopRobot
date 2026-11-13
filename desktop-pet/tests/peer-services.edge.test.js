@@ -224,7 +224,7 @@ test('小游戏：房主忽略 state，非房主的 state 被拒', () => {
   assert.equal(a.svc.onRemote({
     s: 'state', gid: a.svc.session.gid, kind: 'gomoku', host: A, rev: 1,
     players: [[A, '小星'], [B, '阿满']], state: {}, phase: 'playing', round: 1, rounds: 1, at: T0
-  }, A).reason, 'host-ignores-state');
+  }, A).reason, 'self');   // 自发包先被 self 守卫挡掉（host 正常不会收到自己的 state）
   assert.equal(a.svc.onRemote({
     s: 'state', gid: a.svc.session.gid, kind: 'gomoku', host: B, rev: 1,
     players: [[A, '小星'], [B, '阿满']], state: {}, phase: 'playing', round: 1, rounds: 1, at: T0

@@ -301,3 +301,16 @@ test('draw 类型装得下 30 点 + 元数据', () => {
   assert.equal(v.ok, true, '笔迹分片应通过：' + v.reason);
   assert.ok(v.size <= 2048, '实际 ' + v.size + ' 字节');
 });
+
+/* 画猜快照分片：24 点一批，带 sid/idx/n/fp，必须仍在 draw 预算内 */
+test('draw 快照分片：24 点 + 全部元数据仍不超 2048 字节', () => {
+  const pts = [];
+  for (let i = 0; i < 24; i++) pts.push([1000, 1000]);
+  const payload = {
+    gid: 'g-abcdefgh', op: 'snapshot', sid: 's'.repeat(24), fp: 'A'.repeat(22),
+    c: 1000, w: 8, idx: 1980, n: 2000, pts: pts
+  };
+  const v = P.validateEnvelope(env({ type: 'draw', payload: payload }));
+  assert.equal(v.ok, true, '快照分片应通过：' + v.reason);
+  assert.ok(v.size <= 2048, '快照分片实际 ' + v.size + ' 字节');
+});

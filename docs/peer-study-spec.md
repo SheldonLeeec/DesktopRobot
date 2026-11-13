@@ -356,10 +356,12 @@ roundComplete 必须由主进程状态机产生，不允许 renderer 调用任�
 | 状态版本 | state 增加 `rev`；旧 revision 直接拒绝，迟到包不能把新状态覆盖回去 |
 | 暂停阶段 | state 带 `pausedPhase`，客机从暂停恢复时回到正确的 focus/break |
 | 睡眠 | `powerMonitor` suspend：host 立刻暂停并广播，醒来保持暂停等用户点继续；普通成员醒来发 `study-sync` 对齐。睡眠时间不计入 `activeMs` |
-| 轮结束提示 | 活动条显示「休息 04:12 · 上轮 3 人完成 · 下一轮 25 分钟」；详情显示我的有效分钟与达标线 |
+| 轮结束提示 | 活动条显示「休息 04:12 · 上轮 3 人完成 · 下一轮 25 分钟」；详情显示我的有效分钟与达标线；聊天里另插一条系统消息「本轮专注结束 · N 人完成 · 休息 X 分钟」（只在本机，不广播不落盘） |
+| 时钟回拨 | `remaining/track/tick` 都以「见过的最大时间」推进；NTP 校时或手动改表把时钟拨回去，倒计时不会倒退，一轮不能被无限延长 |
+| 会话 ID 校验 | `create` 与 `sanitizeWire` 同口径：`[\w-]{6,32}`，超长直接拒，不静默截断，避免本地建得出、对端整包丢弃 |
 | 火花接口 | host 与 guest 都只对「和自己有有效配对」的人记 `study`；加入太晚、重叠不足都不会产生火花 |
 
-验收：`tests/study-session.test.js` 12 → 17 项，覆盖 80%、5 分钟轮、配对重叠、席位、wire 往返；`tests/peer-study.test.js` 11 → 17 项，覆盖晚加入不记、guest 补记、旧 revision、席位、睡眠。面板验收增加自定义模式与参与分钟断言。
+验收：`tests/study-session.test.js` 12 → 17 项，覆盖 80%、5 分钟轮、配对重叠、席位、wire 往返；`tests/peer-study.test.js` 11 → 17 项，覆盖晚加入不记、guest 补记、旧 revision、席位、睡眠。面板验收增加自定义模式与参与分钟断言。第二轮另有 `pbt-core` / `pbt-services` 用固定种子随机打状态机与时钟回拨。
 
 ### 13.2 仍然没做
 

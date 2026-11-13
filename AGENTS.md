@@ -89,7 +89,8 @@ pet-release-site/       ← 下载页 + 所有安装包 + 索引（会被整个�
 ```bash
 # ① 回归
 cd desktop-pet
-npm test                                  # 期望 868 通过
+npm test                                  # 期望 910 通过
+PBT_SEED=7 npm test                       # 换随机种子重跑属性/模糊测试
 ./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 期望 12 项 PASS
 
 # ② 落版（DEVLOG 落成分割线）并取一句话说明
@@ -220,15 +221,15 @@ done
 
 ```bash
 cd desktop-pet
-npm test                                                          # 逻辑回归（期望 868 通过）
+npm test                                                          # 逻辑回归（期望 910 通过）
 npm run check                                                     # 结构体检（大文件 / 死代码 / 重复）
 ./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 设置页交互
 ./node_modules/electron/dist/electron.exe tools/audit-ui.js       # 文字对比度（<3 会列出来）
 ./node_modules/electron/dist/electron.exe tools/shot-windows.js   # 各窗口截图到 %TEMP%\qc-shots
 ```
 
-# 联机面板：功能验收 + 多场景布局（长昵称 / 8 人 / 最小窗口 / 叠层 / 深色）
-for t in peer-study-ui peer-game-ui peer-spark-ui peer-bond-ui peer-layout-scenarios-ui; do
+# 联机面板：功能验收 + 多场景布局 + 真服务集成（长昵称 / 8 人 / 最小窗口 / 叠层 / 深色 / 缩放 / XSS）
+for t in peer-study-ui peer-game-ui peer-spark-ui peer-bond-ui peer-layout-scenarios-ui peer-integration-ui; do
   ./node_modules/electron/dist/electron.exe tests/$t.cjs
 done
 

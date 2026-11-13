@@ -229,6 +229,7 @@ class StudyService {
     const wire = S.sanitizeWire(raw);
     if (!wire) return { ok: false, reason: 'bad-payload' };
     const me = this.self().fp;
+    if (!me || fromFp === me) return { ok: false, reason: 'self' };
     const host = this.isHost();
     const now = this.clock();
 
@@ -267,6 +268,9 @@ class StudyService {
             this.onRound({
               sid: this.session.sid, round: done,
               roundMin: this.session.mode.focus,
+              breakMin: this.session.mode.break,
+              last: this.session.phase === S.DONE,
+              validCount: S.popcount(this.session.validMask),
               hostFp: this.session.hostFp, members: peers
             });
           } catch (e) {}
@@ -374,6 +378,9 @@ class StudyService {
             sid: this.session.sid,
             round: r.completedRound,
             roundMin: this.session.mode.focus,
+            breakMin: this.session.mode.break,
+            last: !!r.ended,
+            validCount: r.valid.length,
             hostFp: this.session.hostFp,
             members: peers
           });

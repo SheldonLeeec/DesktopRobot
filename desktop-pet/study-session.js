@@ -199,8 +199,8 @@
   /* 累计有效专注区间。只有 host 调用；离线、暂停、休息都不计。 */
   function track(s, now, onlineFps) {
     if (!s) return;
-    if (onlineFps) markPresence(s, onlineFps, now);
-    const t = Number(now) || 0;
+    const t = Math.max(Number(now) || 0, Number(s.lastTickAt) || 0);
+    if (onlineFps) markPresence(s, onlineFps, t);
     const from = Number(s.lastTickAt) || t;
     s.lastTickAt = t;
     if (s.phase !== FOCUS || !isRunning(s)) return;
@@ -307,9 +307,13 @@
    */
   function create(opts) {
     const o = opts || {};
-    const sid = String(o.sid || '').slice(0, 32);
+    const rawSid = String(o.sid || '');
+    /* 不静默截断：40 个字符的 id 截成 32 后可能和另一个 id 撞车。 */
+    const sid = rawSid.length > 32 ? '' : rawSid;
     const hostFp = cleanFp(o.hostFp);
-    if (!sid || !hostFp) return null;
+    /* sid 必须和 sanitizeWire 同一口径：本地建得出、对端收不下的 id
+       会让整个 state 被静默丢弃，表现成「发起了但没人看得到」。 */
+    if (!/^[\w-]{6,32}$/.test(sid) || !hostFp) return null;
     const now = Number(o.now) || 0;
     const mode = normMode(o.mode);
     const rounds = int(o.rounds, 1, LIMITS.maxRounds, 4);
@@ -360,7 +364,10 @@
   function remaining(s, now) {
     if (!s) return 0;
     if (!isRunning(s)) return Math.max(0, Math.round(s.remainMs || 0));
-    const dt = Math.max(0, (Number(now) || 0) - s.baseAt);
+    /* 用「见过的最大时间」推进：NTP 校时/手动改表把时钟拨回去时，
+       倒计时不能跟着倒回去，否则一轮可以被无限延长。 */
+    const nowMs = Math.max(Number(now) || 0, Number(s.lastTickAt) || 0);
+    const dt = Math.max(0, nowMs - s.baseAt);
     return Math.max(0, Math.round((s.remainMs || 0) - dt));
   }
 
@@ -443,6 +450,8 @@
   /* 主进程每秒调一次；到点才推进，不靠 setInterval 的精度。 */
   function tick(s, now) {
     if (!s) return { completedRound: 0, ended: false, changed: false };
+    /* 记录时间高水位：即使只调 tick 不调 track，时钟回拨也不会让倒计时倒退。 */
+    s.lastTickAt = Math.max(Number(now) || 0, Number(s.lastTickAt) || 0);
     if (!isRunning(s)) return { completedRound: 0, ended: false, changed: false };
     if (remaining(s, now) > 0) return { completedRound: 0, ended: false, changed: false };
     const r = advance(s, now);
@@ -486,7 +495,8 @@
     if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
     const s = KINDS.indexOf(String(p.s || '')) >= 0 ? String(p.s) : '';
     if (!s) return null;
-    const sid = String(p.sid || '').slice(0, 32);
+    /* 和 create 同口径：超长 id 不静默截断，避免两个 id 截完撞在一起。 */
+    const sid = String(p.sid || '');
     if (!/^[\w-]{6,32}$/.test(sid)) return null;
     const out = { s: s, sid: sid };
     if (s === 'state') {
@@ -519,7 +529,8 @@
       s: 'state',
       sid: s.sid,
       host: s.hostFp,
-      rev: s.rev || 1,
+      /* rev=0 也是合法值，不能用 `|| 1` 把它抬成 1。 */
+      rev: Number.isFinite(Number(s.rev)) ? Number(s.rev) : 1,
       mode: [s.mode.focus, s.mode.break],
       rounds: s.rounds,
       round: s.round,

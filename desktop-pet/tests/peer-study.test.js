@@ -71,7 +71,8 @@ test('非 host 的 state 被拒；join 只能由 host 处理', () => {
   };
   assert.equal(svc.onRemote(wire, HOST).ok, true);
   // 另一个成员冒充 host 发 state
-  assert.equal(svc.onRemote(Object.assign({}, wire, { host: PEER }), PEER).reason, 'not-authority');
+  /* 自己签发的包不会回到自己，先被 self 守卫挡掉 */
+  assert.equal(svc.onRemote(Object.assign({}, wire, { host: PEER }), PEER).reason, 'self');
   // 非 host 收到 join 不处理
   assert.equal(svc.onRemote({ s: 'join', sid: wire.sid, nick: 'x' }, PEER).ok, false);
   assert.equal(box.sent.length, 0);

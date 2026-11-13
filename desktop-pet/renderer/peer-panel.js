@@ -1264,7 +1264,10 @@
     const fp = String((p && p.fp) || '');
     /* 预设优先于本地缓存照片：从照片切回预设时，avatarMap 里可能还留着
        旧照片的 dataURL，先看图就会一直显示旧头像。 */
-    const preset = p && p.av && p.av.k === 'preset' ? AVATAR_ICONS[p.av.i] : '';
+    /* 用 hasOwnProperty 而不是直接下标：好友可以把 i 写成 __proto__ /
+       constructor，直接查表会拿到 Object.prototype，头像变成 [object Object]。 */
+    const preset = p && p.av && p.av.k === 'preset' && typeof p.av.i === 'string' &&
+      Object.prototype.hasOwnProperty.call(AVATAR_ICONS, p.av.i) ? AVATAR_ICONS[p.av.i] : '';
     if (preset) return '<i>' + preset + '</i>';
     const img = avatarMap.get(fp);
     if (img) return '<img src="' + img + '" alt="">';

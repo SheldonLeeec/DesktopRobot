@@ -153,7 +153,8 @@ test('非 host 伪造 state 会被拒', () => {
     state: { board: 'x', turn: 1, seq: 0, last: [-1, -1], winner: 0, reason: '', deadline: 0, colors: {} },
     at: T0
   };
-  assert.equal(b.svc.onRemote(fake, B).reason, 'not-authority');
+  /* B 自己是发送方：自发包在权威检查之前就被挡掉 */
+  assert.equal(b.svc.onRemote(fake, B).reason, 'self');
   assert.equal(a.svc.onRemote(fake, B).ok, false);
 });
 

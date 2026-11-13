@@ -387,6 +387,9 @@ class GameService {
     const wire = GS.sanitizeWire(raw);
     if (!wire) return { ok: false, reason: 'bad-payload' };
     const me = this.self();
+    /* 自己签名发出的包不会回到自己；收到就说明调用方把来源传错了，
+       或者有人在伪造。放进来会让本机凭空「接受一份自己当 host 的状态」。 */
+    if (!me.fp || fromFp === me.fp) return { ok: false, reason: 'self' };
     const now = this.clock();
     const room = this.room();
 

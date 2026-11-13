@@ -399,6 +399,7 @@ COST: game 4, draw 1
 | 观战人数 | `status.view.spectators` = 房间内未入座人数；画猜底部显示「观战 N」 |
 | 猜错列表 | 猜错内容由 host 广播 `guess-note`，所有人看到「猜错：阿满「鸟」」；正确答案仍只发给画的人 |
 | 断线重连 | 没有会话时每 15 秒发一次 `sync` 探针；host 有局就回全量 state，画猜再补快照 |
+| 自发包 | `onRemote` 先拒绝 `fromFp === 自己`；自己签发的包不会回到自己，收到就说明来源传错或被伪造，不能拿来「自己当 host」建局 |
 | 快照渲染 | `game-status` 在 `afterSeq=0` 时带 `snapshot`；面板优先用快照重建画布 |
 
 验收：`tests/draw-codec.test.js` 6 → 7；`tests/game-draw.test.js` 9 → 13（离场三种情况）；`tests/peer-game.test.js` 10 → 15（快照、离场、掉线 90 秒、猜错、观战）。面板验收增加快照像素、猜错列表、观战人数断言。

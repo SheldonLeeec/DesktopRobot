@@ -2674,6 +2674,15 @@ function getStudy() {
         } catch (e) {}
         /* 关系订阅同一个事实：一场自习的同一轮只加一次亲密度。 */
         try { bondHost.note('study', info.members, 'study:' + info.sid + ':' + info.round); } catch (e) {}
+        /* 规格要求轮结束在聊天里留一条系统消息；只在本机插，不广播。 */
+        const n = Number(info.validCount) || 0;
+        const b = Number(info.breakMin) || 0;
+        if (n > 0) {
+          send({
+            type: 'chat-sys',
+            text: '本轮专注结束 · ' + n + ' 人完成' + (!info.last && b > 0 ? ' · 休息 ' + b + ' 分钟' : '')
+          });
+        }
       },
       log: (line) => peerTrace('[study] ' + line)
     });

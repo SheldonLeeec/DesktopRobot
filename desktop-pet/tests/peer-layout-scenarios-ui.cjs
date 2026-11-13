@@ -22,23 +22,30 @@ const PEERS = Array.from({ length: 7 }, (_, i) => 'P' + i + 'x'.repeat(20));
 /* 火花要 12 位不同好友，避免 Map 按指纹去重后只剩 7 个 */
 const SPARK_FPS = Array.from({ length: 12 }, (_, i) => 'K' + i + 'x'.repeat(20));
 const LONG = '很长的昵称一二三四五六七八九十甲乙丙丁';
+/* 昵称和消息都塞一段会执行的 HTML：任何一处忘了转义，__xss 就会被置 1。 */
+const XSS = '<img src=x onerror="window.__xss=1">';
 const ROOM = 'room-layout';
+/* 接近协议上限的一条消息：换行、emoji 组合、RTL 覆盖字符都在里面。 */
+const LONG_MSG = ('这是一条很长的消息，用来检查换行和滚动，不应该把聊天区撑宽。').repeat(30) +
+  ' 👨‍👩‍👧‍👦 🇨🇳 \u202eRTL\u202c ' + 'x'.repeat(120);
 
 const calls = [];
+let emptyRoom = false;
 
 function peerList() {
   return PEERS.map((fp, i) => ({
-    fp, nick: (LONG.slice(0, 20) + i).slice(0, 24),
-    display: (LONG.slice(0, 20) + i).slice(0, 24),
+    fp, nick: i === 6 ? XSS : (LONG.slice(0, 20) + i).slice(0, 24),
+    display: i === 6 ? XSS : (LONG.slice(0, 20) + i).slice(0, 24),
     state: 'present', note: '', act: '', actn: '', av: { k: 'preset', i: 'fox', v: '' },
-    online: i < 6
+    online: i < 6,
+    av: i === 6 ? { k: 'preset', i: '__proto__' } : { k: 'preset', i: 'fox', v: '' }
   }));
 }
 
 function studyView() {
   const members = [{ fp: SELF, nick: '我自己', self: true, host: true, roundsDone: 3, activeMs: 21 * 60000, online: true, valid: true }]
     .concat(PEERS.map((fp, i) => ({
-      fp, nick: (LONG.slice(0, 20) + i).slice(0, 24), self: false, host: false,
+      fp, nick: i === 6 ? XSS : (LONG.slice(0, 20) + i).slice(0, 24), self: false, host: false,
       roundsDone: 2, activeMs: (18 + i) * 60000, online: i < 5, valid: i < 4
     })));
   return {
@@ -52,7 +59,7 @@ function studyView() {
 
 let drawer = SELF;
 function gameView() {
-  const players = [{ fp: SELF, nick: '我自己' }].concat(PEERS.map((fp, i) => ({ fp, nick: (LONG.slice(0, 20) + i).slice(0, 24) })));
+  const players = [{ fp: SELF, nick: '我自己' }].concat(PEERS.map((fp, i) => ({ fp, nick: i === 6 ? XSS : (LONG.slice(0, 20) + i).slice(0, 24) })));
   const scores = {};
   players.forEach((p, i) => { scores[p.fp] = i * 40; });
   return {
@@ -122,24 +129,36 @@ function bondBonds() {
 ipcMain.handle('peer:command', (_e, a, q) => {
   calls.push({ a, q });
   if (a === 'status') {
+    if (emptyRoom) {
+      return { ok: true, status: { joined: true, roomId: ROOM, room: '空房间', selfFp: SELF, peers: [], chat: [], unread: 0, roomPersist: false } };
+    }
     return {
       ok: true,
       status: {
         joined: true, roomId: ROOM, room: '布局测试群', selfFp: SELF,
-        peers: peerList(), chat: [], unread: 0, roomPersist: false
+        peers: peerList(),
+        chat: [
+          { id: 'c-long-1', fp: PEERS[0], nick: LONG, text: LONG_MSG, at: Date.now() - 60000 },
+          { id: 'c-long-2', self: true, fp: SELF, nick: '我', text: '收到，短消息在这', at: Date.now() - 30000 },
+          { id: 'c-xss', fp: PEERS[6], nick: XSS, text: XSS, at: Date.now() - 10000 }
+        ],
+        unread: 0, roomPersist: false
       }
     };
   }
   if (a === 'study-status') {
+    if (emptyRoom) return { ok: true, view: { active: false, phase: 'idle', members: [] }, room: { joined: true, roomId: ROOM, count: 0 }, canStart: false, reason: 'no-friend' };
     return { ok: true, view: studyView(), room: { joined: true, roomId: ROOM, count: 7 }, canStart: false, reason: 'busy' };
   }
   if (a === 'game-status') {
+    if (emptyRoom) return { ok: true, view: { active: false, phase: 'idle', players: [] }, invite: null, canInvite: false, needsSnapshot: false, strokes: [], strokeSeq: 0 };
     return {
       ok: true, view: gameView(), invite: null, canInvite: false,
       needsSnapshot: false, snapshot: null, snapVersion: 0, strokes: [], strokeSeq: 0
     };
   }
   if (a === 'spark-status') {
+    if (emptyRoom) return { ok: true, today: '2026-11-14', pairs: [], tasks: { daily: [], weekly: [] }, remind: true, zone: 'UTC' };
     return {
       ok: true, today: '2026-11-14', remind: true, zone: 'UTC',
       pairs: sparkPairs(),
@@ -166,6 +185,7 @@ ipcMain.handle('peer:command', (_e, a, q) => {
     };
   }
   if (a === 'bond-status') {
+    if (emptyRoom) return { ok: true, bonds: [], incoming: [], outgoing: [], limits: {}, remind: true };
     return {
       ok: true, today: '2026-11-14', bonds: bondBonds(), incoming: [], outgoing: [],
       limits: {
@@ -554,7 +574,94 @@ app.whenReady().then(async () => {
     const bcard2 = await L('r("#bondMask .bnd-card")');
     assert.ok(bcard2.h <= tab2.h + 1, '换主题后卡片高度不能溢出');
 
-    console.log('PASS layout UI: bars / study-8 / draw-8 / overlay / narrow / spark-12 / bond / dark');
+    /* ---------- H2. 火花 + 关系同时打开：层级与关闭顺序 ---------- */
+    await js(`document.getElementById('sparkMini').click()`);
+    await wait(500);
+    await js(`document.getElementById('bondMini').click()`);
+    await wait(700);
+    assert.equal(await L('vis("#sparkMask")'), true, '火花应还开着');
+    assert.equal(await L('vis("#bondMask")'), true, '关系应打开');
+    const zPair = { spark: await L('zi("#sparkMask")'), bond: await L('zi("#bondMask")') };
+    assert.ok(zPair.bond > zPair.spark, '后打开的关系应盖在火花上：' + JSON.stringify(zPair));
+    const hitInBond = await js(`(() => { const e = document.elementFromPoint(${Math.round(tab2.l + tab2.w / 2)}, ${Math.round(tab2.t + tab2.h / 2)}); return !!(e && e.closest && e.closest('#bondMask')); })()`);
+    assert.equal(hitInBond, true, '点击应命中关系层');
+    await js(`document.getElementById('bondClose').click()`);
+    await wait(300);
+    assert.equal(await L('vis("#bondMask")'), false);
+    assert.equal(await L('vis("#sparkMask")'), true, '关掉关系后火花还在，不能被一起关掉');
+    await js(`document.getElementById('sparkClose').click()`);
+    await wait(200);
+
+    /* ---------- I. 长消息：换行、RTL、emoji 都不能撑破聊天区 ---------- */
+    const logBox = await L('r("#log")');
+    const bubbles = await L('rs("#log .bubble")');
+    assert.ok(bubbles.length >= 2, '长消息和短消息都要渲染');
+    for (const b of bubbles) {
+      assert.ok(b.r <= logBox.r + 1, '气泡不能超出消息区右边界：' + JSON.stringify(b) + ' / ' + JSON.stringify(logBox));
+      assert.ok(b.w <= logBox.w + 1, '气泡不能比消息区还宽');
+    }
+    const longBubble = bubbles[0];
+    assert.ok(longBubble.h > 60, '长消息应该换行成多行，而不是被裁成一行');
+    assert.equal(await L('hOver("#log")').then((o) => o.over), false, '长消息不能让消息区横向滚动');
+    assert.deepEqual(pairOverlaps(bubbles), [], '相邻消息不能互相压住');
+    const scrolled = await js('(()=>{const l=document.getElementById("log");l.scrollTop=l.scrollHeight;return {top:l.scrollTop,sh:l.scrollHeight,ch:l.clientHeight};})()');
+    assert.ok(scrolled.top > 0, '消息超过一屏时必须能滚到底：' + JSON.stringify(scrolled));
+
+    /* ---------- J. 缩放：150% / 200% 下布局不塌 ---------- */
+    w.setSize(1200, 800);
+    await wait(400);
+    for (const z of [1.5, 2]) {
+      w.webContents.setZoomFactor(z);
+      await wait(600);
+      const zTab = await L('r("#tab-chat")');
+      assert.ok(zTab.w > 200, z + 'x 下聊天区仍有宽度：' + zTab.w);
+      const zBody = await L('hOver("body")');
+      assert.equal(zBody.over, false, z + 'x 下整页不能横向滚动：' + JSON.stringify(zBody));
+      const zs1 = await L('r("#qcStudyBar")');
+      const zg1 = await L('r("#qgBar")');
+      assert.equal(await L(`ov(${JSON.stringify(zs1)}, ${JSON.stringify(zg1)})`), false, z + 'x 下两条活动条不能重叠');
+      assert.equal(await L(`inside("#qcStudyBar", ${JSON.stringify(zTab)})`), true, z + 'x 下自习条不能出界');
+      assert.equal(await L(`inside("#qgBar", ${JSON.stringify(zTab)})`), true, z + 'x 下游戏条不能出界');
+      const zLog = await L('hOver("#log")');
+      assert.equal(zLog.over, false, z + 'x 下消息区不能横向滚动');
+      if (z === 2) {
+        /* 200% 是最坏的可访问性场景：弹层仍要在视口里，并且能滚到底。 */
+        await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+        await wait(500);
+        const zCard = await L('r("#qcStudySheet .qs-card")');
+        assert.ok(zCard.h <= zTab.h + 1, '200% 下自习卡片不能超出聊天区：' + zCard.h + ' vs ' + zTab.h);
+        assert.ok(zCard.w <= zTab.w + 1, '200% 下自习卡片不能超宽：' + zCard.w + ' vs ' + zTab.w);
+        const zScroll = await js('(()=>{const b=document.querySelector("#qcStudySheet .qs-bd");return {need:b.scrollHeight>b.clientHeight,h:b.clientHeight,sh:b.scrollHeight};})()');
+        assert.ok(zScroll.sh >= zScroll.h, '200% 下详情不能丢内容');
+        await js('document.querySelector("#qcStudySheet .qs-bd").scrollTop = 99999');
+        await wait(200);
+        const zEnd = await L('r("#qsEnd")');
+        assert.ok(zEnd.b <= zCard.b + 1 && zEnd.b > zCard.t, '200% 下滚到底要能看到结束按钮');
+        await js(`document.getElementById('qsClose').click()`);
+        await wait(200);
+      }
+    }
+
+    w.webContents.setZoomFactor(1);
+    await wait(300);
+
+    /* ---------- K. XSS：昵称和消息只能是文本 ---------- */
+    assert.equal(await js('window.__xss || 0'), 0, '恶意 HTML 被执行了');
+    assert.equal(await js('document.body.textContent.indexOf("[object Object]")'), -1, '原型键名不能把头像渲染成对象');
+    assert.equal(await js('document.querySelectorAll(\'img[src="x"]\').length'), 0, '注入出了真的 img 元素');
+    const bodyText = await js('document.body.textContent');
+    assert.ok(bodyText.indexOf('<img src=x') >= 0, '恶意字符串应作为纯文本显示');
+
+    /* ---------- L. 空房间：活动条/入口应该收起，而不是留一条空壳 ---------- */
+    emptyRoom = true;
+    await wait(8200);
+    assert.equal(await L('vis("#qcStudyBar")'), false, '空房间不该显示自习条');
+    assert.equal(await L('vis("#qgBar")'), false, '空房间不该显示游戏条');
+    assert.equal(await L('vis("#sparkMini")'), false, '没有火花好友时不该显示火花入口');
+    assert.equal(await L('vis("#bondMini")'), false, '没有关系时不该显示关系入口');
+    assert.equal(await L('hOver("body")').then((o) => o.over), false, '空状态不能冒出横向滚动');
+    assert.equal(await js('window.__xss || 0'), 0);
+    console.log('PASS layout UI: bars / study-8 / draw-8 / overlay / narrow / spark-12 / bond / dark / long-text / zoom');
     w.destroy();
     app.exit(0);
   } catch (e) {

@@ -43,6 +43,8 @@ const INVITE_TTL = 7 * DAY_MS;
 const END_KEEP = 30 * DAY_MS;
 const REBIND_BLOCK = 7 * DAY_MS;
 const MAX_NICK = 6;
+  /* 同时挂着的「别人发给我」的邀请上限。再多也没有 UI 能处理过来。 */
+  const MAX_PENDING_IN = 24;
 
 const STATES = ['offered', 'accepting', 'active', 'ended', 'expired', 'declined'];
 
@@ -304,6 +306,18 @@ function canOffer(bonds, peerFp, type, now) {
   return { ok: true };
 }
 
+/* 解除后 7 天内不许和同一人重建同一类型。发起和收邀请两个方向都要查，
+   否则对方换个新 bondId 发过来就能绕过本机的冷却。 */
+function rebindBlocked(bonds, peerFp, type, now) {
+  const t = sanitizeType(type);
+  const fp = String(peerFp || '');
+  if (!t || !fp) return false;
+  const at = Number(now) || Date.now();
+  return (Array.isArray(bonds) ? bonds : []).some((b) =>
+    b && b.peerFp === fp && b.type === t && b.state === 'ended' &&
+    at - (b.endedAt || 0) < REBIND_BLOCK);
+}
+
 /* 同意前看的是「已生效 + 我自己正在发起的」；别的来信邀请还没占名额，
    否则两个人同时申请 cp 时，第二条会在同意前就被自己挡掉。 */
 function canAccept(bonds, type) {
@@ -421,7 +435,7 @@ module.exports = {
   INVITE_TTL,
   END_KEEP,
   REBIND_BLOCK,
-  MAX_NICK,
+  MAX_NICK, MAX_PENDING_IN,
   STATES,
   sha256,
   newBondId,
@@ -448,6 +462,7 @@ module.exports = {
   hasActiveWith,
   pendingWith,
   canOffer,
+  rebindBlocked,
   canAccept,
   sameOutfit,
   wearOf,

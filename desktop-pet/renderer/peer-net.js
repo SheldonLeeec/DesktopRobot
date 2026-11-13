@@ -1922,6 +1922,14 @@
     });
   }
 
+  /* 主进程发来的本地系统消息（例如自习一轮结束）：只进聊天，不落盘、不广播。 */
+  try {
+    if (api.onCmd) api.onCmd((cmd) => {
+      const t = cmd && cmd.type === 'chat-sys' ? String(cmd.text || '').trim().slice(0, 120) : '';
+      if (t) pushChat({ sys: true, text: t });
+    });
+  } catch (e) {}
+
   /* 脚本和 pet:cmd 订阅都就位了，告诉主进程可以发开机进房指令。
      主进程同时等这个和配置就绪，谁后到都不会漏。 */
   try { if (api.peerReady) api.peerReady(); } catch (e) {}

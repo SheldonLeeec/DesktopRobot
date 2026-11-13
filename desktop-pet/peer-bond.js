@@ -348,6 +348,26 @@ class BondService {
       this._send(from, 'bond-decline', { k: 'decline', bondId: w.bondId, reason: '已有关系' });
       return { ok: false, reason: 'already-bound' };
     }
+    /* 刚解除的 7 天冷却对「对方发来的邀请」同样生效。 */
+    if (BC.rebindBlocked(this.bonds, from, w.type, now)) {
+      this._send(from, 'bond-decline', { k: 'decline', bondId: w.bondId, reason: '刚解除，7 天后再试' });
+      return { ok: false, reason: 'cooldown' };
+    }
+    /* 同一个好友、同一种关系只保留一条待回应邀请。
+       否则对方换个 bondId 重发就能把 bonds 列表和磁盘文件刷爆。 */
+    const pendingIn = this.bonds.filter((x) => x.incoming &&
+      (x.state === 'offered' || x.state === 'accepting'));
+    const same = pendingIn.find((x) => x.peerFp === from && x.type === w.type);
+    if (same) {
+      this._send(from, 'bond-decline', { k: 'decline', bondId: w.bondId, reason: '已有一条待回应邀请' });
+      return { ok: false, reason: 'duplicate', existing: same.bondId };
+    }
+    /* 全局待回应上限：多个好友同时申请 cp 是正常的，但不需要无限条。
+       超出的直接拒，避免 UI 和磁盘被大量「挂着不处理」的邀请拖垮。 */
+    if (pendingIn.length >= BC.MAX_PENDING_IN) {
+      this._send(from, 'bond-decline', { k: 'decline', bondId: w.bondId, reason: '邀请太多，稍后再试' });
+      return { ok: false, reason: 'busy' };
+    }
     /* 只挡「已经生效」和「我自己正在发起的」；多封来信可以同时挂着，
        先同意的那条生效，其余在同意时再拒。 */
     if (BC.countType(this.bonds, w.type, false) >= BC.limitOf(w.type)) {
@@ -483,6 +503,9 @@ class BondService {
   _onSync(from, w) {
     const now = this.clock();
     const b = this._find(w.bondId);
+    /* 别人不能替另一段关系写墓碑：bondId 存在但主人不是发件人时直接拒，
+       否则可以用一条 sync 把别人的 bondId 塞进本机墓碑表。 */
+    if (b && b.peerFp !== from) return { ok: false, reason: 'not-found' };
     if (w.state === 'ended') {
       if (b && b.peerFp === from && b.state !== 'ended') {
         b.state = 'ended';
