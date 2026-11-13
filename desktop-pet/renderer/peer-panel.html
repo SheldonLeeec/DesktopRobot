@@ -979,6 +979,15 @@
   }
   .emoji-pop button:disabled { opacity: .4; cursor: not-allowed; }
   .inputrow { display: flex; gap: 8px; align-items: flex-end; }
+  /* 面板最小宽度 460：扣掉导航和侧栏后聊天区只剩 130 多，
+     三个 34px 的圆按钮 + 间距会顶出聊天区 4px。窄窗时收一档。 */
+  @media (max-width: 620px) {
+    .composer { padding: 7px 8px 10px; }
+    .inputrow { gap: 5px; }
+    .inputrow .photo { flex-basis: 30px; width: 30px; height: 30px; font-size: 14px; }
+    .composer .emoji-pop { right: 8px; }
+    .composer .more-pop { right: 8px; }
+  }
   .inputrow textarea {
     flex: 1; min-width: 0; height: 34px; max-height: 96px; resize: none;
     background: rgba(255, 255, 255, .055);

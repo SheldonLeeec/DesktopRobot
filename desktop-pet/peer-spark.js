@@ -225,6 +225,8 @@ class SparkService {
       /* 对端最多只能冻结 7 天，不能用一个远期日期把火花永久冻住。 */
       const max = SC.addDays(this.today(), 7);
       row.frozenUntil = w.until > max ? max : w.until;
+      /* 对端发来的冻结也要记起点，否则连续段没法用它补齐。 */
+      if (!row.frozenFrom) row.frozenFrom = this.today();
       this.save();
       return { ok: true };
     }
@@ -433,6 +435,8 @@ class SparkService {
 
     for (const [fp, friend] of this._friends()) {
       const row = this._row(fp);
+      const settled = SC.settleFreeze(row, today);
+      if (settled.added) dirty = true;
       const g = SC.grantCards(row, today);
       if (g.granted) dirty = true;
       const p = SC.autoProtect(row, today);
@@ -481,8 +485,11 @@ class SparkService {
     const friends = this._friends();
     const rows = [];
     let granted = 0;
+    let settled = 0;
     for (const [fp, f] of friends) {
       const row = this._row(fp);
+      /* 打开面板时先把冻结日结算掉，不然要等下一次 tick 才看到连续段恢复。 */
+      settled += SC.settleFreeze(row, today).added;
       granted += SC.grantCards(row, today).granted;
 
       const s = SC.summary(row, today);
@@ -494,7 +501,7 @@ class SparkService {
         av: f.av || null
       }, s));
     }
-    if (granted) this.save();
+    if (granted || settled) this.save();
     rows.sort((a, b) => (b.streak - a.streak) || (b.value - a.value));
     return {
       ok: true,
@@ -512,6 +519,7 @@ class SparkService {
     if (!this._can(id)) return { ok: false, reason: 'not-friend' };
     const today = this.today();
     const row = this._row(id);
+    if (SC.settleFreeze(row, today).added) this.save();
     const s = SC.summary(row, today);
     const counts = (row.counts && row.counts[today]) || {};
     return {

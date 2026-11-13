@@ -234,7 +234,16 @@ class StudyService {
 
     if (wire.s === 'state') {
       if (fromFp !== wire.host) return { ok: false, reason: 'not-authority' };
-      if (this.session && this.session.sid !== wire.sid) return { ok: false, reason: 'other-session' };
+      /* 两个人几乎同时点「开始」：本地这局如果只有我自己，就让位给
+         host 指纹较小的一方，避免房间里出现两份互不相认的会话。
+         已经有人加入的会话不让位 —— 那些人已经在看这个倒计时了。 */
+      if (this.session && this.session.sid !== wire.sid) {
+        const alone = (this.session.members || []).length <= 1;
+        if (!alone || this.session.hostFp <= wire.host) return { ok: false, reason: 'other-session' };
+        this.log('study-yield sid=' + this.session.sid + ' to=' + wire.sid);
+        this.session = null;
+        this.clearedAt = 0;
+      }
       /* 同一个 sid 换个 host 来发 = 想抢权威。直接拒，不交给 applyState 静默忽略。 */
       if (this.session && wire.host !== this.session.hostFp) return { ok: false, reason: 'not-authority' };
       /* 旧 revision 不能把新状态覆盖回去。 */
@@ -279,6 +288,12 @@ class StudyService {
     if (wire.sid !== this.session.sid) return { ok: false, reason: 'stale' };
     if (wire.s === 'join') {
       this._presence(this.room(), now);
+      if (S.memberOf(this.session, fromFp)) return { ok: true, duplicate: true };
+      if (this.session.members.length >= S.LIMITS.maxMembers) {
+        /* 满员要明确回绝：否则对方会一直显示「已加入」但永远没有倒计时。 */
+        this.log('study-join-full fp=' + fromFp);
+        return { ok: false, reason: 'full' };
+      }
       if (S.addMember(this.session, fromFp, wire.nick, now)) {
         this.log('study-join-in fp=' + fromFp);
         this._broadcast(true);

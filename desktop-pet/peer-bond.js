@@ -825,8 +825,12 @@ class BondService {
     active.sort((a, b) => b.days - a.days);
     const limits = {};
     for (const t of BC.TYPES) {
+      /* used 必须和 canOffer 同一口径：只算已生效 + 我主动发起的。
+         收到的邀请还没占名额（先同意者生效），把它算进来会让 UI
+         把一个本可以发起的类型显示成「已满」。 */
       limits[t] = {
-        used: BC.countType(this.bonds, t, true),
+        used: BC.countType(this.bonds, t, false),
+        incoming: BC.countType(this.bonds, t, true) - BC.countType(this.bonds, t, false),
         limit: BC.limitOf(t),
         label: BC.typeLabel(t)
       };

@@ -443,8 +443,12 @@ class GameService {
       if (this.session && wire.host !== this.session.hostFp) return { ok: false, reason: 'not-authority' };
       if (this.isHost()) return { ok: false, reason: 'host-ignores-state' };
       const before = this.session;
+      /* applyState 会把旧 rev 的帧原样挡回来；这里也要跟着跳过，
+         否则 state 对象仍会被旧帧覆盖（棋盘回退一步）。 */
+      const fresh = !before || (wire.rev || 0) >= (before.rev || 0);
       this.session = GS.applyState(this.session, wire, me.fp);
       if (!this.session) return { ok: false, reason: 'bad-state' };
+      if (!fresh) return { ok: true, stale: true };
       if (!before) {
         this.roomId = room.roomId;
         this.strokes = [];
@@ -483,9 +487,12 @@ class GameService {
     /* 重连探针：没有会话的人也能发 sync，host 有局就回全量。 */
     if (wire.s === 'sync') {
       if (!this.isHost() || !this.session) return { ok: false, reason: 'no-game' };
+      /* kind 必须在下面任何分支之前取：以前这行写在 sync 之后，
+         host 收到重连探针会抛 TDZ ReferenceError，整条重连路径从来没跑通。 */
+      const syncKind = this.session.kind;
       this._broadcast(true);
       this._sendWord();
-      if (kind === 'draw') this._startSnapshot(fromFp);
+      if (syncKind === 'draw') this._startSnapshot(fromFp);
       return { ok: true };
     }
 

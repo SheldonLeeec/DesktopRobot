@@ -134,6 +134,22 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('#qcStudySheet [data-mode="50-10"]').click()`);
     await wait(100);
 
+    /* 2c. 正在输入时轮询不能把数字冲掉 */
+    await js(`document.querySelector('#qcStudySheet [data-mode="custom"]').click()`);
+    await wait(120);
+    await js(`(() => {
+      const el = document.getElementById('qsFocus');
+      el.focus(); el.value = '30';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    await wait(1500);
+    assert.equal(await js(`document.getElementById('qsFocus').value`), '30', '轮询重画不能冲掉正在输入的数字');
+    assert.equal(await js(`document.activeElement.id`), 'qsFocus', '重画不能把焦点弄丢');
+    await js(`document.getElementById('qsFocus').blur()`);
+    await wait(1200);
+    assert.equal(await js(`document.getElementById('qsFocus').value`), '30', '失焦后也要保留刚输入的值');
+
     /* 3. 切到 50/10 再发起：参数要带对 */
     await js(`document.querySelector('#qcStudySheet [data-mode="50-10"]').click()`);
     await wait(100);

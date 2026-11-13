@@ -89,8 +89,8 @@ pet-release-site/       ← 下载页 + 所有安装包 + 索引（会被整个�
 ```bash
 # ① 回归
 cd desktop-pet
-npm test                                  # 期望 563 通过
-./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 期望 11 项 PASS
+npm test                                  # 期望 868 通过
+./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 期望 12 项 PASS
 
 # ② 落版（DEVLOG 落成分割线）并取一句话说明
 node tools/devlog.js pending    # 发版前先看一眼：这一版装了哪些改动
@@ -220,12 +220,17 @@ done
 
 ```bash
 cd desktop-pet
-npm test                                                          # 逻辑回归（期望 563 通过）
+npm test                                                          # 逻辑回归（期望 868 通过）
 npm run check                                                     # 结构体检（大文件 / 死代码 / 重复）
 ./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 设置页交互
 ./node_modules/electron/dist/electron.exe tools/audit-ui.js       # 文字对比度（<3 会列出来）
 ./node_modules/electron/dist/electron.exe tools/shot-windows.js   # 各窗口截图到 %TEMP%\qc-shots
 ```
+
+# 联机面板：功能验收 + 多场景布局（长昵称 / 8 人 / 最小窗口 / 叠层 / 深色）
+for t in peer-study-ui peer-game-ui peer-spark-ui peer-bond-ui peer-layout-scenarios-ui; do
+  ./node_modules/electron/dist/electron.exe tests/$t.cjs
+done
 
 `npm run check` 只报告、不阻塞；发版前跑 `npm run check:strict`，有未登记的
 ERROR（单文件 >3000 行）就退出 1。当前基线是 `main.js` 和 `renderer/peer-panel.js`

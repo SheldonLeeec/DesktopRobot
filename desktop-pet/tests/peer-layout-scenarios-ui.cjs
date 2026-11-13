@@ -1,0 +1,540 @@
+/* 联机面板 · 多场景布局验收
+   ------------------------------------------------------------
+   不是功能测试，是「显示会不会坏」：
+   - 窄窗口 / 矮窗口
+   - 24 字昵称、8 人成员表、8 人画猜、12 位好友
+   - 自习条和游戏条同时出现
+   - 弹层叠加时的层级
+   - 文字溢出、横向滚动、控件互相压住
+   运行：electron tests/peer-layout-scenarios-ui.cjs
+*/
+const { app, BrowserWindow, ipcMain } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const assert = require('node:assert/strict');
+
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'peer-layout-')));
+app.commandLine.appendSwitch('disable-gpu');
+
+const SELF = 'S'.repeat(22);
+const PEERS = Array.from({ length: 7 }, (_, i) => 'P' + i + 'x'.repeat(20));
+/* 火花要 12 位不同好友，避免 Map 按指纹去重后只剩 7 个 */
+const SPARK_FPS = Array.from({ length: 12 }, (_, i) => 'K' + i + 'x'.repeat(20));
+const LONG = '很长的昵称一二三四五六七八九十甲乙丙丁';
+const ROOM = 'room-layout';
+
+const calls = [];
+
+function peerList() {
+  return PEERS.map((fp, i) => ({
+    fp, nick: (LONG.slice(0, 20) + i).slice(0, 24),
+    display: (LONG.slice(0, 20) + i).slice(0, 24),
+    state: 'present', note: '', act: '', actn: '', av: { k: 'preset', i: 'fox', v: '' },
+    online: i < 6
+  }));
+}
+
+function studyView() {
+  const members = [{ fp: SELF, nick: '我自己', self: true, host: true, roundsDone: 3, activeMs: 21 * 60000, online: true, valid: true }]
+    .concat(PEERS.map((fp, i) => ({
+      fp, nick: (LONG.slice(0, 20) + i).slice(0, 24), self: false, host: false,
+      roundsDone: 2, activeMs: (18 + i) * 60000, online: i < 5, valid: i < 4
+    })));
+  return {
+    active: true, sid: 'sid-layout-1', hostFp: SELF, selfFp: SELF, isHost: true, joined: true,
+    phase: 'focus', round: 3, rounds: 8, remainMs: 18 * 60 * 1000 + 34000, totalMs: 25 * 60000,
+    mode: { focus: 25, break: 5 }, members, autoAdvance: true, hostOnline: true,
+    done: false, doneRound: 2, lastValidCount: 6, focusNeedMs: 20 * 60000,
+    myActiveMs: 21 * 60000, myValid: true, rev: 12
+  };
+}
+
+let drawer = SELF;
+function gameView() {
+  const players = [{ fp: SELF, nick: '我自己' }].concat(PEERS.map((fp, i) => ({ fp, nick: (LONG.slice(0, 20) + i).slice(0, 24) })));
+  const scores = {};
+  players.forEach((p, i) => { scores[p.fp] = i * 40; });
+  return {
+    active: true, gid: 'g-layout-1', kind: 'draw', hostFp: SELF, selfFp: SELF,
+    isHost: true, isPlayer: true, phase: 'playing', round: 3, rounds: 8,
+    players, private: drawer === SELF ? { word: '小猫' } : null,
+    state: {
+      phase: 'draw', perPerson: 1, turn: 2, total: 8, drawerFp: drawer, wordLen: 2,
+      hint: '_ _', guessed: [PEERS[0]], scores, lastCorrect: null, answer: '',
+      deadline: Date.now() + 45000, nextAt: 0
+    },
+    guesses: Array.from({ length: 6 }, (_, i) => ({
+      fp: PEERS[i % PEERS.length], text: '一个非常长的错误答案' + i
+    })),
+    spectators: 2, hostOnline: true, rev: 20
+  };
+}
+
+function sparkPairs() {
+  return Array.from({ length: 12 }, (_, i) => ({
+    fp: i === 0 ? SELF : SPARK_FPS[i],
+    nick: '好友' + i, display: (LONG.slice(0, 20) + i).slice(0, 24),
+    online: i % 2 === 0, streak: i === 0 ? 128 : i % 9,
+    value: 1200 + i * 10, bonus: 50, level: 3 + (i % 3), levelName: '烈火',
+    dayCount: 100 + i, best: 30 + i, today: i === 0, pending: false,
+    cards: 1, frozen: false, frozenUntil: '', protectedDays: [],
+    confirmedDays: 90 + i, calendar: [], countsToday: { msg: 1 }
+  }));
+}
+
+function calendar() {
+  const out = [];
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(Date.UTC(2026, 10, 14) - i * 86400000);
+    const day = d.toISOString().slice(0, 10);
+    let state = 'empty';
+    if (i === 0) state = 'active';
+    else if (i === 1) state = 'protected';
+    else if (i === 2) state = 'frozen';
+    else if (i % 3 === 0) state = 'active';
+    out.push({ day, state, dow: d.getUTCDay() });
+  }
+  return out;
+}
+
+function bondBonds() {
+  return [
+    {
+      bondId: 'a'.repeat(32), fp: PEERS[0], nick: '阿满', display: (LONG.slice(0, 20) + '满').slice(0, 24),
+      online: true, type: 'cp', typeLabel: '情侣', frame: '双心框', typeNote: '一个人只能有一位情侣',
+      state: 'active', incoming: false, since: Date.now() - 128 * 86400000, days: 128,
+      intimacy: 860, level: 4, title: '亲密', levelFloor: 800, levelNext: 2000,
+      anniversary: { md: '11-14', daysLeft: 0, isToday: true }, anniversaryMd: '11-14',
+      nickname: '一二三四五六', shareWear: true, sameOutfit: true, endDelivered: true
+    },
+    {
+      bondId: 'b'.repeat(32), fp: PEERS[1], nick: '豆豆', display: (LONG.slice(0, 20) + '豆').slice(0, 24),
+      online: false, type: 'best', typeLabel: '闺蜜 / 死党', frame: '同款框', typeNote: '最多两位',
+      state: 'active', incoming: false, since: Date.now() - 40 * 86400000, days: 40,
+      intimacy: 120, level: 1, title: '初识', levelFloor: 0, levelNext: 200,
+      anniversary: { md: '12-01', daysLeft: 17, isToday: false }, anniversaryMd: '12-01',
+      nickname: '', shareWear: false, sameOutfit: false, endDelivered: true
+    }
+  ];
+}
+
+ipcMain.handle('peer:command', (_e, a, q) => {
+  calls.push({ a, q });
+  if (a === 'status') {
+    return {
+      ok: true,
+      status: {
+        joined: true, roomId: ROOM, room: '布局测试群', selfFp: SELF,
+        peers: peerList(), chat: [], unread: 0, roomPersist: false
+      }
+    };
+  }
+  if (a === 'study-status') {
+    return { ok: true, view: studyView(), room: { joined: true, roomId: ROOM, count: 7 }, canStart: false, reason: 'busy' };
+  }
+  if (a === 'game-status') {
+    return {
+      ok: true, view: gameView(), invite: null, canInvite: false,
+      needsSnapshot: false, snapshot: null, snapVersion: 0, strokes: [], strokeSeq: 0
+    };
+  }
+  if (a === 'spark-status') {
+    return {
+      ok: true, today: '2026-11-14', remind: true, zone: 'UTC',
+      pairs: sparkPairs(),
+      tasks: {
+        daily: [
+          { key: 'msg', label: '说句话', target: 1, progress: 1, reward: 10, done: true, claimed: true },
+          { key: 'study', label: '一起专注', target: 1, progress: 1, reward: 15, done: true, claimed: false },
+          { key: 'game', label: '玩一局', target: 1, progress: 0, reward: 8, done: false, claimed: false }
+        ],
+        weekly: [
+          { key: 'meet', label: '常见面', target: 5, progress: 4, reward: 50, card: 1, done: false, claimed: false },
+          { key: 'study', label: '专注周', target: 10, progress: 7, reward: 60, done: false, claimed: false }
+        ]
+      }
+    };
+  }
+  if (a === 'spark-detail') {
+    const fp = (q && q.fp) || PEERS[0];
+    const p = sparkPairs().find((x) => x.fp === fp) || sparkPairs()[0];
+    return {
+      ok: true, fp, today: '2026-11-14', calendar: calendar(),
+      confirmedDays: p.confirmedDays, countsToday: { msg: 2, study: 1 },
+      summary: { streak: p.streak, pending: false, today: true, best: p.best, value: p.value, level: p.level, levelName: p.levelName, badge: '熔岩', cards: p.cards, frozen: false, dayCount: p.dayCount }
+    };
+  }
+  if (a === 'bond-status') {
+    return {
+      ok: true, today: '2026-11-14', bonds: bondBonds(), incoming: [], outgoing: [],
+      limits: {
+        cp: { used: 1, incoming: 0, limit: 1, label: '情侣' },
+        best: { used: 1, incoming: 0, limit: 2, label: '闺蜜 / 死党' },
+        bro: { used: 0, incoming: 0, limit: 2, label: '兄弟 / 搭子' },
+        family: { used: 0, incoming: 0, limit: 4, label: '家人' }
+      },
+      remind: true, maxNick: 6
+    };
+  }
+  if (a === 'friends-status') {
+    return { ok: true, requests: [], note: '', recos: [], groupInvites: [], friends: peerList() };
+  }
+  if (a === 'groups-list') return { ok: true, groups: [{ roomId: ROOM, invite: 'QC2.main', name: '布局测试群', alias: '布局测试群', lobby: false }], active: ROOM };
+  if (a === 'chat-log-load') return { ok: true, msgs: [], persist: false };
+  if (a === 'dm-status') return { ok: true, unread: 0, byFp: {} };
+  if (a === 'avatar-list') return { ok: true, list: [] };
+  if (a === 'avatar-self') return { ok: true, av: { k: 'preset', i: 'moon', v: '' }, data: '' };
+  if (a === 'configFull') return { ok: true, cfg: { peerNick: '我自己', peerLastRoom: 'QC2.main' } };
+  return { ok: true };
+});
+ipcMain.handle('update:status', () => ({ ok: true, status: {} }));
+ipcMain.handle('appearance:get', () => ({ ok: true, appearance: {} }));
+ipcMain.handle('peer:chat-look-get', () => ({ ok: true, looks: { room: {}, friends: {} } }));
+ipcMain.handle('peer:mail', () => ({ ok: true, state: 'off' }));
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const HELPERS = `(() => {
+  window.__L = {
+    r(sel) {
+      const e = document.querySelector(sel);
+      if (!e) return null;
+      const b = e.getBoundingClientRect();
+      return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height };
+    },
+    rs(sel) {
+      return [...document.querySelectorAll(sel)].map((e) => {
+        const b = e.getBoundingClientRect();
+        return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height,
+          txt: (e.textContent || '').slice(0, 24) };
+      });
+    },
+    ov(a, b) {
+      if (!a || !b) return false;
+      return a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+    },
+    hOver(sel) {
+      const e = document.querySelector(sel);
+      if (!e) return { miss: true };
+      return { sw: e.scrollWidth, cw: e.clientWidth, over: e.scrollWidth > e.clientWidth + 1 };
+    },
+    vis(sel) {
+      const e = document.querySelector(sel);
+      if (!e) return false;
+      const b = e.getBoundingClientRect();
+      const s = getComputedStyle(e);
+      return b.width > 0 && b.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+    },
+    inside(sel, box) {
+      const e = document.querySelector(sel);
+      if (!e || !box) return false;
+      const b = e.getBoundingClientRect();
+      return b.left >= box.l - 1 && b.right <= box.r + 1 && b.top >= box.t - 1 && b.bottom <= box.b + 1;
+    },
+    textOver(sel) {
+      const e = document.querySelector(sel);
+      if (!e) return { miss: true };
+      return { sw: e.scrollWidth, cw: e.clientWidth, over: e.scrollWidth > e.clientWidth + 1 };
+    },
+    zi(sel) {
+      const e = document.querySelector(sel);
+      return e ? Number(getComputedStyle(e).zIndex) || 0 : -1;
+    },
+    at(x, y) {
+      const e = document.elementFromPoint(x, y);
+      if (!e) return '';
+      return (e.id || '') + '|' + (e.className || '');
+    },
+    color(sel) {
+      const e = document.querySelector(sel);
+      return e ? getComputedStyle(e).color : '';
+    }
+  };
+  return true;
+})()`;
+
+function pairOverlaps(list) {
+  const bad = [];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i];
+      const b = list[j];
+      const hit = a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+      if (hit) bad.push([a.txt || i, b.txt || j]);
+    }
+  }
+  return bad;
+}
+
+app.whenReady().then(async () => {
+  let w;
+  try {
+    w = new BrowserWindow({
+      width: 760, height: 820, show: false,
+      webPreferences: { offscreen: true, preload: path.resolve(__dirname, '../preload.js') }
+    });
+    await w.loadFile(path.resolve(__dirname, '../renderer/peer-panel.html'));
+    await wait(1800);
+    const js = (c) => w.webContents.executeJavaScript(c);
+    const L = (expr) => js(`window.__L.${expr}`);
+    await js(HELPERS);
+
+    /* ---------- A. 标准窗口：两条活动条同时出现 ---------- */
+    const tab = await L('r("#tab-chat")');
+    assert.ok(tab && tab.w > 200, '聊天区要有尺寸');
+    assert.equal(await L('vis("#qcStudyBar")'), true, '自习条要出现');
+    assert.equal(await L('vis("#qgBar")'), true, '游戏条要出现');
+    const sb = await L('r("#qcStudyBar")');
+    const gb = await L('r("#qgBar")');
+    assert.equal(await L(`ov(${JSON.stringify(sb)}, ${JSON.stringify(gb)})`), false, '两条活动条不能重叠');
+    assert.equal(await L(`inside("#qcStudyBar", ${JSON.stringify(tab)})`), true, '自习条不能超出聊天区');
+    assert.equal(await L(`inside("#qgBar", ${JSON.stringify(tab)})`), true, '游戏条不能超出聊天区');
+
+    for (const sel of ['#tab-chat', 'body', '.app']) {
+      const o = await L(`hOver("${sel}")`);
+      assert.equal(o.over, false, sel + ' 不该出现横向滚动：' + JSON.stringify(o));
+    }
+    for (const sel of ['#qcStudyBar .qs-title', '#qcStudyBar .qs-sub', '#qgBar .qg-title', '#qgBar .qg-sub']) {
+      const o = await L(`textOver("${sel}")`);
+      assert.equal(o.over, false, sel + ' 文字应省略而不是撑破：' + JSON.stringify(o));
+    }
+    const logH = (await L('r("#tab-chat .logwrap")')).h;
+    assert.ok(logH > 120, '两条活动条之后消息区仍要有高度，实际 ' + logH);
+
+    /* ---------- B. 自习详情：8 人 + 24 字昵称 ---------- */
+    await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+    await wait(500);
+    assert.equal(await L('vis("#qcStudySheet")'), true);
+    const sheet = await L('r("#qcStudySheet")');
+    assert.equal(await L(`inside("#qcStudySheet", ${JSON.stringify(tab)})`), true, '自习弹层不能超出聊天区');
+    const card = await L('r("#qcStudySheet .qs-card")');
+    assert.ok(card.w <= tab.w, '卡片宽度不能超过聊天区');
+    assert.ok(card.h <= tab.h + 1, '卡片高度不能超过聊天区：' + card.h + ' vs ' + tab.h);
+    assert.ok(card.w >= 260, '窄窗口下卡片也不能被压没：' + card.w);
+
+    const rows = await L('rs("#qsBody .qs-m")');
+    assert.equal(rows.length, 8, '8 个成员都要列出');
+    assert.deepEqual(pairOverlaps(rows), [], '成员行不能互相压住');
+    for (const r of rows) assert.ok(r.r <= card.r + 1, '成员行不能超出卡片右边界');
+    const bodyBox = await L('r("#qsBody")');
+    assert.ok(bodyBox.w > 0 && bodyBox.h > 0);
+    const scrollInfo = await js('(()=>{const b=document.querySelector("#qcStudySheet .qs-bd");return {need:b.scrollHeight>b.clientHeight,h:b.clientHeight,sh:b.scrollHeight};})()');
+    assert.ok(scrollInfo.sh >= scrollInfo.h, '详情内容不能被裁掉');
+    if (scrollInfo.need) {
+      await js('document.querySelector("#qcStudySheet .qs-bd").scrollTop = 40');
+      await wait(1300);
+      const afterTop = await js('document.querySelector("#qcStudySheet .qs-bd").scrollTop');
+      assert.equal(afterTop, 40, '轮询重画后滚动位置不能被重置');
+    }
+    await js('document.getElementById("qsEnd").scrollIntoView({block:"end"})');
+    await wait(200);
+    const btns = await L('rs("#qsPause, #qsSkip, #qsEnd")');
+    assert.equal(btns.length, 3);
+    assert.equal(btns.every((x) => x.w > 20 && x.h > 20), true, '三个操作都要可点');
+    assert.deepEqual(pairOverlaps(btns), [], '操作按钮不能互相重叠');
+    for (const b of btns) assert.ok(b.r <= card.r + 1 && b.b <= card.b + 1, '按钮不能超出卡片');
+
+    /* ---------- C. 画猜舞台：8 人 + 猜错 + 观战 ---------- */
+    await js(`document.querySelector('#qgBar [data-qg="open"]').click()`);
+    await wait(900);
+    assert.equal(await L('vis("#qgStage")'), true, '游戏舞台要打开');
+    const stage = await L('r("#qgStage")');
+    assert.ok(Math.abs(stage.w - tab.w) < 2 && Math.abs(stage.h - tab.h) < 2, '舞台要正好覆盖聊天区');
+    assert.equal(await L(`inside("#qgStage", ${JSON.stringify(tab)})`), true);
+
+    const canvas = await L('r("#qgDraw")');
+    assert.ok(canvas.w > 100 && canvas.h > 60, '画布要有尺寸');
+    assert.ok(Math.abs(canvas.w / canvas.h - 4 / 3) < 0.06, '画布比例应保持 4:3：' + (canvas.w / canvas.h));
+    assert.ok(canvas.r <= stage.r + 1, '画布不能超出舞台');
+
+    const tools = await L('rs("#qgTools button")');
+    assert.ok(tools.length >= 9, '工具栏按钮要全部在');
+    assert.deepEqual(pairOverlaps(tools), [], '工具栏按钮不能互相压住');
+    for (const t of tools) assert.ok(t.r <= stage.r + 1, '工具按钮不能出界');
+
+    const scores = await L('rs("#qgDrawScores .qg-score")');
+    assert.equal(scores.length, 8, '8 个玩家都要有分数行');
+    assert.deepEqual(pairOverlaps(scores), [], '分数行不能重叠');
+    for (const s of scores) assert.ok(s.r <= stage.r + 1, '分数行不能出界');
+
+    const guesses = await L('r("#qgGuesses")');
+    assert.equal(await L('hOver("#qgGuesses")').then((o) => o.over), false, '猜错列表不能横向溢出');
+    assert.ok(guesses.h > 10 && guesses.h < 120, '六条猜错不应撑成一整屏：' + guesses.h);
+
+    const footText = await js(`document.getElementById('qgDrawFoot').textContent`);
+    assert.ok(footText.includes('观战 2'), '底栏要写观战人数：' + footText);
+    assert.equal(await L('textOver("#qgDrawFoot")').then((o) => o.over), false, '底栏不能横向溢出');
+    assert.equal(await L('vis("#qgStageClose")'), true, '关闭按钮要在');
+
+    /* ---------- D. 叠层：舞台 + 自习弹层 ---------- */
+    await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+    await wait(400);
+    assert.equal(await L('vis("#qcStudySheet")'), true);
+    assert.equal(await L('vis("#qgStage")'), true);
+    const zStage = await L('zi("#qgStage")');
+    const zSheet = await L('zi("#qcStudySheet")');
+    assert.ok(zStage > zSheet, '游戏舞台应盖在自习弹层之上：' + zStage + ' vs ' + zSheet);
+    const mid = await L('at(' + (tab.l + tab.w / 2) + ',' + (tab.t + tab.h / 2) + ')');
+    assert.ok(mid.indexOf('qg') >= 0, '点击应落在最上层的游戏舞台：' + mid);
+    const zs = await js('({ study: window.__L.zi("#qcStudySheet"), stage: window.__L.zi("#qgStage"), gameMask: window.__L.zi("#qgMask"), spark: window.__L.zi("#sparkMask"), bond: window.__L.zi("#bondMask") })');
+    assert.ok(zs.study < zs.stage && zs.stage < zs.gameMask && zs.gameMask < zs.spark && zs.spark < zs.bond,
+      '弹层层级顺序应为 自习 < 游戏舞台 < 游戏邀请 < 火花 < 关系：' + JSON.stringify(zs));
+
+    await js(`document.getElementById('qgStageClose').click()`);
+    await wait(300);
+    assert.equal(await L('vis("#qgStage")'), false);
+    assert.equal(await L('vis("#qcStudySheet")'), true, '关掉舞台后自习弹层还在');
+    await js(`document.getElementById('qsClose').click()`);
+    await wait(200);
+
+    /* ---------- E. 窄 + 矮窗口 ---------- */
+    /* 主进程给面板设的下限是 460×420，这里就用真实最小值测 */
+    w.setSize(460, 420);
+    await wait(700);
+    const tab2 = await L('r("#tab-chat")');
+    /* 460 是主进程给的硬下限，扣掉导航 56 + 侧栏 186 + 内边距后只剩 ~134。
+       这里不评判窄不窄，只保证不溢出、不重叠、还能滚动。 */
+    assert.ok(tab2.w > 120, '最小窗口下聊天区仍要有宽度：' + tab2.w);
+    const overList = await js(`(() => {
+      const tab = document.getElementById('tab-chat');
+      const tr = tab.getBoundingClientRect();
+      const bad = [];
+      for (const e of document.querySelectorAll('#tab-chat *')) {
+        const r = e.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.right > tr.right + 1) {
+          bad.push({ cls: e.className || e.id, right: Math.round(r.right), tabRight: Math.round(tr.right) });
+        }
+      }
+      return { tab: { w: Math.round(tr.width) }, bodyOver: tab.scrollWidth > tab.clientWidth + 1, bad: bad.slice(0, 8) };
+    })()`);
+    assert.equal(overList.bodyOver, false, '窄窗口不能横向滚动：' + JSON.stringify(overList));
+    const sb2 = await L('r("#qcStudyBar")');
+    const gb2 = await L('r("#qgBar")');
+    assert.equal(await L(`ov(${JSON.stringify(sb2)}, ${JSON.stringify(gb2)})`), false, '窄窗口两条活动条仍不能重叠');
+    assert.equal(await L(`inside("#qcStudyBar", ${JSON.stringify(tab2)})`), true);
+    assert.equal(await L(`inside("#qgBar", ${JSON.stringify(tab2)})`), true);
+    const logH2 = (await L('r("#tab-chat .logwrap")')).h;
+    assert.ok(logH2 > 40, '窄矮窗口消息区仍要能看：' + logH2);
+
+    await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+    await wait(400);
+    const card2 = await L('r("#qcStudySheet .qs-card")');
+    const sheet2 = await L('r("#qcStudySheet")');
+    assert.ok(card2.w <= tab2.w + 1, '窄窗口卡片不能溢出：' + card2.w + ' vs ' + tab2.w);
+    assert.ok(card2.h <= tab2.h + 1, '矮窗口卡片不能溢出：' + card2.h + ' vs ' + tab2.h);
+    assert.ok(card2.w >= 90, '卡片不能被压没：' + card2.w);
+    const qsBad = await js(`(() => {
+      const body = document.getElementById('qsBody');
+      const br = body.getBoundingClientRect();
+      const tw = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); const texts = []; let tn; while ((tn = tw.nextNode())) { const rg = document.createRange(); rg.selectNodeContents(tn); const tr = rg.getBoundingClientRect(); if (tr.width > 0 && tr.right > br.right + 1) texts.push({ t: (tn.textContent||'').slice(0,20), right: Math.round(tr.right), w: Math.round(tr.width) }); } window.__textBad = texts.slice(0,6);
+      return [...body.querySelectorAll('*')].filter((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.right > br.right + 1;
+      }).slice(0, 8).map((e) => ({ cls: e.className || e.id, right: Math.round(e.getBoundingClientRect().right), lim: Math.round(br.right), w: Math.round(e.getBoundingClientRect().width) }));
+    })()`);
+    const qsOver = await L('hOver("#qsBody")');
+    const textBad = await js('window.__textBad || []');
+    assert.ok(qsOver.sw <= qsOver.cw + 2, '弹层内部不能横向滚动：' + JSON.stringify(qsOver) + ' ' + JSON.stringify(qsBad) + ' ' + JSON.stringify(textBad));
+    /* 最矮窗口下详情一定放不下：必须能滚到底，而且底部按钮能露出来 */
+    const sc = await js('(()=>{const b=document.querySelector("#qcStudySheet .qs-bd");return {need:b.scrollHeight>b.clientHeight};})()');
+    assert.equal(sc.need, true, '420 高的窗口里 8 人详情应该需要滚动');
+    await js('document.querySelector("#qcStudySheet .qs-bd").scrollTop = 99999');
+    await wait(200);
+    const endBtn = await L('r("#qsEnd")');
+    const card3 = await L('r("#qcStudySheet .qs-card")');
+    assert.ok(endBtn.b <= card3.b + 1 && endBtn.b > card3.t, '滚到底后结束按钮要完整露出：' + JSON.stringify(endBtn) + ' / ' + JSON.stringify(card3));
+    await js(`document.getElementById('qsClose').click()`);
+    await wait(200);
+
+    /* ---------- F. 火花：12 位好友 + 任务 + 30 天日历 ---------- */
+    await js(`document.getElementById('sparkMini').click()`);
+    await wait(500);
+    assert.equal(await L('vis("#sparkMask")'), true);
+    const spk = await L('r("#sparkMask .spk-card")');
+    assert.ok(spk.w <= tab2.w + 1 && spk.h <= tab2.h + 1, '火花卡片不能溢出：' + JSON.stringify(spk));
+    assert.equal(await L('hOver("#sparkMask")').then((o) => o.over), false, '火花弹层不能横向滚动');
+    const spkRows = await L('rs("#sparkList .spk-row")');
+    assert.equal(spkRows.length, 12, '12 位好友都要列出');
+    assert.deepEqual(pairOverlaps(spkRows), [], '好友行不能重叠');
+    const taskRows = await L('rs("#sparkTasks .spk-task")');
+    assert.equal(taskRows.length, 5, '今日 3 条 + 本周 2 条');
+    assert.deepEqual(pairOverlaps(taskRows), [], '任务行不能重叠');
+    const nameInfo = await js(`(() => {
+      const e = document.querySelector('#sparkList .spk-row .sname');
+      const s = getComputedStyle(e);
+      const r = e.getBoundingClientRect();
+      const p = e.parentElement.getBoundingClientRect();
+      return { clip: s.textOverflow, hidden: s.overflow, inside: r.right <= p.right + 1 };
+    })()`);
+    assert.equal(nameInfo.clip, 'ellipsis', '长昵称要用省略号');
+    assert.equal(nameInfo.inside, true, '昵称元素不能撑出好友行');
+
+    await js(`document.querySelector('#sparkList .spk-row').click()`);
+    await wait(500);
+    const cells = await L('rs("#sparkDetail .spk-cell")');
+    assert.equal(cells.length, 30, '30 天日历');
+    assert.ok(Math.abs(cells[0].t - cells[6].t) < 1, '前 7 个格子应在同一行');
+    assert.ok(cells[7].t > cells[0].t + 2, '第 8 个格子换行');
+    const detail = await L('r("#sparkDetail")');
+    for (const c of cells) assert.ok(c.r <= detail.r + 1, '日历格子不能超出详情区');
+    assert.equal(await L('hOver("#sparkDetail")').then((o) => o.over), false, '详情区不能横向滚动');
+    await js(`document.getElementById('sparkClose').click()`);
+    await wait(200);
+
+    /* ---------- G. 亲密关系：长称呼 + 合影按钮 ---------- */
+    await js(`document.getElementById('bondMini').click()`);
+    await wait(900);
+    assert.equal(await L('vis("#bondMask")'), true);
+    const bcard = await L('r("#bondMask .bnd-card")');
+    assert.ok(bcard.w <= tab2.w + 1 && bcard.h <= tab2.h + 1, '关系卡片不能溢出：' + JSON.stringify(bcard));
+    assert.equal(await L('hOver("#bondMask")').then((o) => o.over), false, '关系弹层不能横向滚动');
+
+    const title = await L('r("#bondBody .bnd-title")');
+    assert.ok(title.w > 0 && title.h < 60, '称呼标题不能撑成多行：' + title.h);
+    const stats = await L('rs("#bondBody .bnd-stats > div")');
+    assert.equal(stats.length, 4, '四项数据');
+    assert.deepEqual(pairOverlaps(stats), [], '四项数据不能互相压住');
+    for (const s of stats) assert.ok(s.r <= bcard.r + 1, '数据块不能出界');
+
+    const photo = await L('r("[data-bnd=\\"photo\\"]")');
+    const end = await L('r("[data-bnd=\\"end\\"]")');
+    assert.ok(photo && end, '合影与解除按钮都要在');
+    assert.equal(await L(`ov(${JSON.stringify(photo)}, ${JSON.stringify(end)})`), false, '合影按钮不能压住解除按钮');
+    assert.ok(photo.b <= end.t + 1, '合影按钮应在解除按钮上方');
+    assert.ok(photo.r <= bcard.r + 1 && end.r <= bcard.r + 1, '按钮不能出界');
+
+    const nick = await L('r("#bndNick")');
+    const day = await L('r("#bndDay")');
+    assert.ok(nick.w > 60 && day.w > 60, '称呼与纪念日输入框要有可用宽度');
+    assert.equal(await L(`ov(${JSON.stringify(nick)}, ${JSON.stringify(day)})`), false, '两个输入框不能重叠');
+    assert.ok(nick.r <= bcard.r + 1 && day.r <= bcard.r + 1);
+
+    /* ---------- H. 深色主题：布局不塌、标题仍有对比 ---------- */
+    await js(`(() => {
+      const s = document.documentElement.style;
+      s.setProperty('--qc-bg-1', '#171c25');
+      s.setProperty('--qc-bg-2', '#1b202b');
+      s.setProperty('--qc-text', '#e8ecf4');
+      s.setProperty('--qc-sub', '#8b95a7');
+      s.setProperty('--qc-soft', 'rgba(255,255,255,.06)');
+      s.setProperty('--qc-line', 'rgba(255,255,255,.14)');
+      return true;
+    })()`);
+    await wait(300);
+    const darkTitle = await L('color("#bondBody .bnd-title")');
+    assert.ok(/rgb\((23[0-9]|2[0-9]{2}|1[5-9][0-9])/.test(darkTitle), '深色主题下标题要是浅色：' + darkTitle);
+    assert.equal(await L('hOver("#bondMask")').then((o) => o.over), false, '换主题后不能冒出横向滚动');
+    const bcard2 = await L('r("#bondMask .bnd-card")');
+    assert.ok(bcard2.h <= tab2.h + 1, '换主题后卡片高度不能溢出');
+
+    console.log('PASS layout UI: bars / study-8 / draw-8 / overlay / narrow / spark-12 / bond / dark');
+    w.destroy();
+    app.exit(0);
+  } catch (e) {
+    console.error(e && e.stack || e);
+    if (w) w.destroy();
+    app.exit(1);
+  }
+});

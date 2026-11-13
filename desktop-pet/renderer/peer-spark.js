@@ -90,9 +90,10 @@
       .spk-cap { text-align: center; font-size: 11.5px; color: var(--qc-sub, #8b95a7); margin: 2px 0 8px; }
       .spk-meta { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 10px; }
       .spk-pill { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: var(--qc-soft, rgba(255,255,255,.06)); color: var(--qc-sub, #8b95a7); }
-      .spk-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin: 8px 0 10px; }
+      /* minmax(0,1fr)：格子里的数字不能把 7 列撑宽，否则窄窗会横向溢出 */
+      .spk-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; margin: 8px 0 10px; }
       .spk-cell {
-        aspect-ratio: 1; border-radius: 4px; display: grid; place-items: center;
+        aspect-ratio: 1; min-width: 0; overflow: hidden; border-radius: 4px; display: grid; place-items: center;
         font-size: 8.5px; color: var(--qc-sub, #7d8798); background: var(--qc-soft, rgba(255,255,255,.04));
       }
       .spk-cell.active { background: color-mix(in srgb, #e8895f 58%, transparent); color: #fff; }
@@ -111,6 +112,10 @@
       .spk-sw.on { background: var(--qc-accent, #c77955) !important; }
       .spk-sw.on::after { left: 17px; }
       .spk-tip { margin-top: 8px; font-size: 10px; color: var(--qc-sub, #7d8798); line-height: 1.5; text-align: center; }
+      @media (max-width: 620px) {
+        .spk-cal { gap: 2px; }
+        .spk-cell { font-size: 7px; border-radius: 3px; }
+      }
     `;
     document.head.appendChild(st);
   }

@@ -68,7 +68,11 @@ class InteractionLedger {
   }
 
   prune(now) {
-    const t = Number(now) || Date.now();
+    /* 事件时间可能由对端写进消息（私聊的 at）。如果直接拿它当「现在」，
+       一条 10 年后的时间戳会把 cutoff 推到 9 年多后，历史账本整本删光。
+       参考时间最多取到「真实现在 + 1 天」，未来时间只影响它自己那条记录。 */
+    const raw = Number(now) || Date.now();
+    const t = Math.min(raw, Date.now() + 86400000);
     const cutoff = new Date(t - MAX_AGE_DAYS * 86400000).toISOString().slice(0, 10);
     this.events = this.events.filter((e) => e && String(e.calendarDay || '') >= cutoff);
     if (this.events.length > this.max) this.events = this.events.slice(-this.max);

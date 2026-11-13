@@ -851,7 +851,9 @@
     }
     const guesses = $('qgGuesses');
     if (guesses) {
-      const list = (s.guesses || []).slice(-6);
+      /* 服务层把猜错放在 view.guesses（不属于游戏状态），这里两个都认，
+         免得只跑 mock 的 UI 测试看不出真机不显示。 */
+      const list = (v.guesses || s.guesses || []).slice(-6);
       guesses.hidden = !list.length;
       guesses.innerHTML = list.map((x) => {
         const who = (v.players || []).find((p) => p.fp === x.fp);

@@ -83,22 +83,27 @@
       .qs-sheet { position: absolute; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
       .qs-card {
         width: min(340px, calc(100% - 24px)); margin: 0 0 12px;
+        /* 面板最小高度 420：卡片不能只靠 70vh，必须自己封顶，
+           否则矮窗口里底部按钮会被裁到屏幕外。 */
+        max-height: calc(100% - 18px);
+        display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--qc-line, rgba(255,255,255,.12)); border-radius: 14px;
         background: var(--qc-bg-2, #1b202b); color: var(--qc-text, #e8ecf4);
-        box-shadow: 0 16px 40px rgba(0,0,0,.42); overflow: hidden;
+        box-shadow: 0 16px 40px rgba(0,0,0,.42);
       }
       .qs-hd { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); }
       .qs-hd b { font-size: 14px; flex: 1 1 auto; }
       .qs-x { width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
       .qs-x:hover { background: var(--qc-soft, rgba(255,255,255,.06)); }
-      .qs-bd { padding: 12px 14px 14px; max-height: min(70vh, 460px); overflow: auto; }
+      .qs-bd { padding: 12px 14px 14px; flex: 1 1 auto; min-height: 0; overflow: auto; }
       .qs-note { min-height: 16px; margin: 2px 0 8px; font-size: 11.5px; color: var(--qc-sub, #8b95a7); line-height: 1.5; }
       .qs-note.bad { color: #e08a7a; }
       .qs-big { font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; margin: 4px 0 2px; letter-spacing: .5px; }
       .qs-cap { text-align: center; font-size: 11.5px; color: var(--qc-sub, #8b95a7); margin-bottom: 10px; }
       .qs-row { display: flex; align-items: center; gap: 8px; margin: 9px 0; }
       .qs-row > span { flex: 1 1 auto; font-size: 12px; color: var(--qc-text, #dfe5ef); }
-      .qs-seg { display: flex; gap: 6px; }
+      /* 最小窗口下三个模式块放不下一行：允许换行，别顶出横向滚动。 */
+      .qs-seg { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
       .qs-seg button {
         height: 30px; padding: 0 11px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 12px;
         border: 1px solid var(--qc-line, rgba(255,255,255,.12)); background: transparent; color: var(--qc-sub, #8b95a7);
@@ -121,13 +126,24 @@
       .qs-btn.danger { color: #e08a7a; border-color: color-mix(in srgb, #e08a7a 40%, transparent); }
       .qs-btn:disabled { opacity: .5; cursor: default; }
       .qs-members { margin: 6px 0 2px; }
-      .qs-m { display: flex; align-items: center; gap: 7px; padding: 5px 0; font-size: 12px; }
+      /* 最窄窗口一行放不下「昵称 + 标签 + 3 轮 · 21 分」时允许换行，
+         否则右侧统计会被顶出卡片。 */
+      .qs-m { display: flex; align-items: center; gap: 7px; padding: 5px 0; font-size: 12px; min-width: 0; flex-wrap: wrap; }
       .qs-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--qc-accent, #c77955); flex: 0 0 7px; }
       .qs-m.off .qs-dot { background: var(--qc-sub, #7d8798); opacity: .5; }
-      .qs-m b { font-weight: 600; }
-      .qs-tag { font-size: 10px; padding: 1px 5px; border-radius: 5px; background: var(--qc-soft, rgba(255,255,255,.06)); color: var(--qc-sub, #8b95a7); }
-      .qs-m .qs-right { margin-left: auto; color: var(--qc-sub, #8b95a7); font-size: 10.5px; }
+      /* 24 字昵称不能把「发起人 / 你 / 3 轮 · 21 分」顶出卡片。 */
+      .qs-m b { flex: 1 1 auto; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .qs-tag { flex: 0 0 auto; font-size: 10px; padding: 1px 5px; border-radius: 5px; background: var(--qc-soft, rgba(255,255,255,.06)); color: var(--qc-sub, #8b95a7); white-space: nowrap; }
+      .qs-m .qs-right { flex: 0 0 auto; margin-left: auto; color: var(--qc-sub, #8b95a7); font-size: 10.5px; white-space: nowrap; }
       .qs-foot { margin-top: 10px; font-size: 10.5px; color: var(--qc-sub, #7d8798); line-height: 1.55; }
+      /* 最小窗口里卡片只有 ~120 宽：32px 的倒计时会横向顶出去。 */
+      @media (max-width: 620px) {
+        .qs-card { width: calc(100% - 12px); }
+        .qs-hd { padding: 10px 10px 8px; }
+        .qs-bd { padding: 9px 8px 10px; }
+        .qs-big { font-size: 24px; letter-spacing: 0; }
+        .qs-seg button { padding: 0 8px; font-size: 11px; }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -164,6 +180,16 @@
 
     toastEl = $('qsNote');
     $('qsClose').addEventListener('click', closeSheet);
+    /* 输入时把值同步到模块变量：轮询重画后不会退回旧数字。 */
+    sheet.addEventListener('input', (e) => {
+      const t = e.target;
+      if (!t || t.tagName !== 'INPUT') return;
+      const n = Number(t.value);
+      if (!Number.isFinite(n)) return;
+      if (t.id === 'qsRounds') formRounds = Math.max(1, Math.min(8, Math.round(n)));
+      if (t.id === 'qsFocus') formFocus = Math.max(5, Math.min(120, Math.round(n)));
+      if (t.id === 'qsBreak') formBreak = Math.max(1, Math.min(30, Math.round(n)));
+    });
     sheet.addEventListener('click', (e) => { if (e.target === sheet) closeSheet(); });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && sheet && !sheet.hidden) closeSheet();
@@ -326,30 +352,46 @@
       '<div class="qs-foot">' + esc(hostNote) + '</div>';
   }
 
+  /* 每次轮询都会重画：必须自己保住滚动位置，否则 8 人列表每秒跳回顶部。 */
+  function setBody(html) {
+    const b = $('qsBody');
+    if (!b) return;
+    /* 真正的滚动容器是 .qs-bd（它才有 max-height）。换掉 innerHTML 时
+       容器的 scrollHeight 会瞬间归零，浏览器把 scrollTop 夹到 0，
+       所以必须手动取外层再写回去。 */
+    const box = b.closest('.qs-bd') || b;
+    const top = box.scrollTop;
+    b.innerHTML = html;
+    box.scrollTop = top;
+  }
+
   function renderSheet() {
     if (!sheet || sheet.hidden) return;
     const body = $('qsBody');
     if (!body) return;
+    /* 正在输入就不要重画：会把光标和没提交的数字一起冲掉。 */
+    const ae = document.activeElement;
+    if (ae && sheet.contains(ae) && ae.tagName === 'INPUT') return;
     const v = last && last.view;
     const st = last || {};
     if (!v || !v.active) {
       $('qsTitle').textContent = v && v.phase === 'done' ? '这轮结束了' : '一起专注';
       if (v && v.phase === 'done') {
-        body.innerHTML = '<div class="qs-big">' + (v.cancelled ? '—' : '✓') + '</div><div class="qs-cap">' +
+        setBody('<div class="qs-big">' + (v.cancelled ? '—' : '✓') + '</div><div class="qs-cap">' +
           (v.cancelled ? '发起人离开了，这一组提前结束' : ((v.lastValidCount || 0) + ' 人完成了最后一轮')) + '</div>' +
           '<div class="qs-foot">休息一下，或者再来一组。倒计时结束后面板会自动收起。</div>' +
-          '<button class="qs-btn" id="qsDismiss" type="button">知道了</button>';
+          '<button class="qs-btn" id="qsDismiss" type="button">知道了</button>');
       } else if (st.canStart) {
-        body.innerHTML = startFormHtml();
+        setBody(startFormHtml());
       } else {
-        body.innerHTML = '<div class="qs-foot">' +
+        setBody('<div class="qs-foot">' +
           (st.room && st.room.joined ? '房间里还没有别人。等朋友进来，或者先把邀请码发给他。' : '先进一个房间，再发起一起专注。') +
-          '</div>';
+          '</div>');
       }
       return;
     }
     $('qsTitle').textContent = '一起专注';
-    body.innerHTML = activeHtml(v);
+    setBody(activeHtml(v));
   }
 
   async function act(name) {

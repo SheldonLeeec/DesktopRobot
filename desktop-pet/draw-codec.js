@@ -123,9 +123,12 @@
     if (idx === 0) s.pts = [];
     for (let i = 0; i < pts.length; i++) {
       const at = idx + i;
-      if (at < MAX_POINTS_PER_STROKE) s.pts[at] = pts[i];
+      if (at >= MAX_POINTS_PER_STROKE) break;
+      /* 中间缺片时用上一个点把空洞填平：数组保持稠密，画的时候
+         最多多一段直线，不会把后面的点挤到错误位置，也不会画 undefined。 */
+      while (s.pts.length < at) s.pts.push(s.pts.length ? s.pts[s.pts.length - 1] : pts[i]);
+      s.pts[at] = pts[i];
     }
-    /* 中间缺片时不要把 undefined 画进去：压紧到已有连续点。 */
     s.pts = s.pts.filter(Boolean);
     return list.slice(-MAX_STROKES);
   }

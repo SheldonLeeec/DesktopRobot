@@ -39,6 +39,9 @@
   const TOLERANCE = 3000;
 
   function num(v, lo, hi, def) {
+    /* null 和 undefined 都算「没给」：Number(null) 是 0，
+       会让 normMode(null) 静默变成最小档 5/1，而不是默认的 25/5。 */
+    if (v == null) return def;
     const n = Number(v);
     if (!Number.isFinite(n)) return def;
     return n < lo ? lo : (n > hi ? hi : n);
@@ -101,6 +104,35 @@
     return s.members.find((m) => m.fp === fp) || null;
   }
 
+  /* 成员表变化后重算位图：validMask 是「第几个成员」，pairMask 是
+     「第几对成员」。下标一旦前进或后退，旧位图就会把「完成」挂到别人身上。
+     oldMembers 是变化前的指纹顺序，按它还原，再按新下标重新落位。 */
+  function remapMasks(s, oldMembers) {
+    if (!s || !Array.isArray(oldMembers)) return;
+    const index = new Map(s.members.map((m, i) => [m.fp, i]));
+    let valid = 0;
+    for (let i = 0; i < oldMembers.length; i++) {
+      if (!(s.validMask & (1 << i))) continue;
+      const ni = index.get(oldMembers[i]);
+      if (ni != null) valid |= (1 << ni);
+    }
+    let pairs = 0;
+    for (let i = 0; i < oldMembers.length; i++) {
+      if (!(s.validMask & (1 << i))) continue;
+      for (let j = i + 1; j < oldMembers.length; j++) {
+        if (!(s.validMask & (1 << j))) continue;
+        if (!(s.pairMask & (1 << pairIndex(oldMembers.length, i, j)))) continue;
+        const a = index.get(oldMembers[i]);
+        const b = index.get(oldMembers[j]);
+        if (a == null || b == null) continue;
+        pairs |= (1 << pairIndex(s.members.length, a, b));
+      }
+    }
+    s.validMask = valid;
+    s.pairMask = pairs;
+    s.lastValidCount = popcount(valid);
+  }
+
   function addMember(s, fp, nick, now) {
     const id = cleanFp(fp);
     if (!id) return false;
@@ -111,10 +143,12 @@
       return false;
     }
     if (s.members.length >= LIMITS.maxMembers) return false;
+    const oldFps = s.members.map((m) => m.fp);
     s.members.push({
       fp: id, nick: cleanNick(nick), joinedAt: now, roundsDone: 0,
       activeMs: 0, online: true, leftAt: 0, segs: []
     });
+    remapMasks(s, oldFps);
     return true;
   }
 
@@ -122,7 +156,9 @@
     const id = cleanFp(fp);
     const i = s.members.findIndex((m) => m.fp === id);
     if (i < 0) return false;
+    const oldFps = s.members.map((m) => m.fp);
     s.members.splice(i, 1);
+    remapMasks(s, oldFps);
     return true;
   }
 
@@ -149,12 +185,15 @@
   function expireSeats(s, now) {
     if (!s) return 0;
     const before = s.members.length;
+    const oldFps = s.members.map((m) => m.fp);
     s.members = s.members.filter((m) => {
       if (m.fp === s.hostFp) return true;
       if (m.online) return true;
       return !(m.leftAt && now - m.leftAt > LIMITS.seatMs);
     });
-    return before - s.members.length;
+    const removed = before - s.members.length;
+    if (removed) remapMasks(s, oldFps);
+    return removed;
   }
 
   /* 累计有效专注区间。只有 host 调用；离线、暂停、休息都不计。 */
@@ -311,8 +350,11 @@
     };
   }
 
+  /* 只看阶段，不看 baseAt：baseAt 在「暂停」时被清成 0，
+     但 create(now: 0) 和测试里的假时钟也会从 0 开始 ——
+     用 baseAt > 0 判断会把它们误当成暂停，计时永远不走。 */
   function isRunning(s) {
-    return !!s && (s.phase === FOCUS || s.phase === BREAK) && s.baseAt > 0;
+    return !!s && (s.phase === FOCUS || s.phase === BREAK);
   }
 
   function remaining(s, now) {

@@ -166,8 +166,9 @@
       .bnd-frame .fl { margin-top: 7px; font-size: 10px; color: var(--qc-sub, #8b95a7); letter-spacing: .03em; }
       .bnd-title { text-align: center; margin: 9px 0 1px; font-size: 13.5px; font-weight: 600; }
       .bnd-since { text-align: center; font-size: 11px; color: var(--qc-sub, #8b95a7); }
-      .bnd-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 10px 0 7px; }
-      .bnd-stats > div { padding: 6px 2px; border-radius: 8px; text-align: center; background: var(--qc-soft, rgba(255,255,255,.04)); }
+      /* minmax(0,1fr)：窄窗里数字不能把 4 列顶出卡片 */
+      .bnd-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin: 10px 0 7px; }
+      .bnd-stats > div { min-width: 0; overflow: hidden; padding: 6px 2px; border-radius: 8px; text-align: center; background: var(--qc-soft, rgba(255,255,255,.04)); }
       .bnd-stats b { display: block; font-size: 13px; font-variant-numeric: tabular-nums; }
       .bnd-stats span { display: block; margin-top: 1px; font-size: 9px; color: var(--qc-sub, #7d8798); }
       .bnd-lv { text-align: center; font-size: 10.5px; color: var(--qc-sub, #8b95a7); margin-bottom: 9px; }
@@ -187,6 +188,18 @@
       .bnd-sw.on { background: #c05b7c !important; }
       .bnd-sw.on::after { left: 17px; }
       .bnd-tip { margin: 4px 0 10px; font-size: 10px; line-height: 1.5; color: var(--qc-sub, #7d8798); }
+      @media (max-width: 620px) {
+        .bnd-stats { gap: 3px; }
+        .bnd-stats b { font-size: 11px; }
+        .bnd-stats span { font-size: 8px; }
+        .bnd-bd { padding: 8px 8px 10px; }
+        .bnd-card { width: calc(100% - 12px); }
+        /* 窄窗里 92px 的标签会把输入框挤到 0：标签、输入、保存各占一行 */
+        .bnd-field { flex-wrap: wrap; }
+        .bnd-field label { flex: 1 1 100%; }
+        .bnd-field input { flex: 1 1 100%; }
+        .bnd-field .bnd-btn { flex: 1 1 100%; margin-top: 2px; }
+      }
       .bnd-end {
         display: block; width: 100%; margin-top: 4px; padding: 7px 0;
         border: 0 !important; background: transparent !important; color: var(--qc-sub, #8b95a7) !important;

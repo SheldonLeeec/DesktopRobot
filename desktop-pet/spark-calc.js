@@ -48,7 +48,10 @@
     const v = String(s == null ? '' : s);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
     const t = Date.parse(v + 'T00:00:00.000Z');
-    return Number.isFinite(t);
+    if (!Number.isFinite(t)) return false;
+    /* Date.parse 会把 2026-02-30 归一成 03-02。必须回环比对，
+       否则「不存在的日期」会混进活跃日集合，连续段和日历都会错位。 */
+    return new Date(t).toISOString().slice(0, 10) === v;
   }
 
   function dayMs(day) {
@@ -90,6 +93,8 @@
       cards: 0,
       grantedAt: '',
       frozenUntil: '',
+      frozenFrom: '',
+      frozenDays: [],
       protectedDays: [],
       bonus: 0,
       lastSyncAt: 0,
@@ -105,6 +110,10 @@
     r.cards = Math.max(0, Math.min(2, Math.round(Number(r.cards) || 0)));
     r.grantedAt = validDay(r.grantedAt) ? r.grantedAt : '';
     r.frozenUntil = validDay(r.frozenUntil) ? r.frozenUntil : '';
+    r.frozenFrom = validDay(r.frozenFrom) ? r.frozenFrom : '';
+    /* 不做未来过滤：normalizeRecord 没有注入时钟，拿真实 now 过滤会把
+       测试/跨时区里的冻结日裁掉。只校验格式、去重、限长。 */
+    r.frozenDays = uniqSorted(r.frozenDays, '').slice(-MAX_DAYS);
     r.protectedDays = Array.isArray(r.protectedDays) ? r.protectedDays.slice() : [];
     r.bonus = Math.max(0, Math.min(100000, Math.round(Number(r.bonus) || 0)));
     r.lastSyncAt = Number(r.lastSyncAt) || 0;
@@ -190,6 +199,26 @@
   function badgeOf(streak) {
     for (const b of BADGES) if (streak >= b.days) return b.name;
     return '';
+  }
+
+    /* 冻结期间每天结算一次：把已经过去的冻结日记进 frozenDays。
+     连续段用它补齐，火花值不用它 —— 冻结是「别断签」，不是「白拿天数」。 */
+  function settleFreeze(rec, today) {
+  const r = normalizeRecord(rec);
+  const t = validDay(today) ? today : todayUTC(Date.now());
+  if (!r.frozenFrom || !r.frozenUntil) return { added: 0 };
+  const to = addDays(t, -1) < r.frozenUntil ? addDays(t, -1) : r.frozenUntil;
+  if (!to || to < r.frozenFrom) return { added: 0 };
+  const set = new Set(r.frozenDays);
+  let added = 0;
+  let d = r.frozenFrom;
+  let guard = 0;
+  while (d && d <= to && guard++ < MAX_DAYS) {
+    if (!set.has(d)) { set.add(d); added += 1; }
+    d = addDays(d, 1);
+  }
+  r.frozenDays = [...set].sort().slice(-MAX_DAYS);
+    return { added: added };
   }
 
   function frozen(rec, today) {
@@ -330,12 +359,14 @@
     const t = validDay(today) ? today : todayUTC(Date.now());
     const n = Math.max(1, Math.min(7, Math.round(Number(days) || 7)));
     r.frozenUntil = addDays(t, n - 1);
-    return { until: r.frozenUntil };
+    r.frozenFrom = t;
+    return { until: r.frozenUntil, from: r.frozenFrom };
   }
 
   function unfreeze(rec) {
     const r = normalizeRecord(rec);
     r.frozenUntil = '';
+    r.frozenFrom = '';
     return { ok: true };
   }
 
@@ -344,14 +375,16 @@
     const r = normalizeRecord(rec);
     const t = validDay(today) ? today : todayUTC(Date.now());
     const days = new Set(confirmedDays(r, t));
+    const frozenSet = new Set(r.frozenDays || []);
     const prot = new Set(r.protectedDays || []);
     const count = Math.max(1, Math.min(60, Number(n) || 30));
     const out = [];
     for (let i = count - 1; i >= 0; i--) {
       const d = addDays(t, -i);
       let state = 'empty';
-      if (days.has(d)) state = prot.has(d) ? 'protected' : 'active';
-      /* 冻结只对「今天及以后」有意义：上个月的日子不可能被这次的冻结保护。 */
+      if (frozenSet.has(d)) state = 'frozen';
+      else if (days.has(d)) state = prot.has(d) ? 'protected' : 'active';
+      /* 未来且在冻结区间里的日子也标出来，用户能看到「这几天不用管」。 */
       else if (d >= t && frozen(r, d)) state = 'frozen';
       out.push({ day: d, state: state, dow: new Date(dayMs(d)).getUTCDay() });
     }
@@ -362,7 +395,10 @@
     const r = normalizeRecord(rec);
     const t = validDay(today) ? today : todayUTC(Date.now());
     const days = confirmedDays(r, t);
-    const st = streakInfo(days, t);
+    /* 连续段把冻结日也算上：冻结的意义就是「这几天不算断」。
+       价值和天数仍只由真实互动推导，避免冻结变成刷分。 */
+    const streakDays = [...new Set(days.concat(r.frozenDays || []))].sort();
+    const st = streakInfo(streakDays, t);
     const value = valueOf(days, r.bonus);
     const lv = levelOf(value);
     return {
@@ -372,7 +408,7 @@
       streak: st.n,
       pending: st.pending,
       today: st.today,
-      best: bestStreak(days),
+      best: bestStreak(streakDays),
       value: value,
       bonus: r.bonus,
       level: lv.level,
@@ -381,6 +417,8 @@
       badge: badgeOf(st.n),
       cards: r.cards,
       frozenUntil: r.frozenUntil,
+      frozenFrom: r.frozenFrom,
+      frozenDays: (r.frozenDays || []).length,
       frozen: frozen(r, t),
       protectedDays: r.protectedDays.slice()
     };
@@ -414,7 +452,7 @@
     MAX_DAYS, WIRE_DAYS, VALUES, LEVEL_NAMES, BADGES, KINDS, DAILY_CAP,
     dayOf, todayUTC, validDay, addDays, diffDays, uniqSorted,
     emptyRecord, normalizeRecord, confirmedDays, streakInfo, bestStreak,
-    levelOf, valueOf, addBonus, badgeOf, frozen, addOwn, addPeer, applyEvent, countOf,
+    levelOf, valueOf, addBonus, badgeOf, frozen, settleFreeze, addOwn, addPeer, applyEvent, countOf,
     weekStartDay, weekDays,
     syncPayload, mergeSync, autoProtect, grantCards, freeze, unfreeze,
     calendar, summary, sanitizeWire
