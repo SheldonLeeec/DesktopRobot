@@ -235,7 +235,11 @@ app.whenReady().then(async () => {
     await jsx(`document.getElementById('cardMask').hidden = true`);
     await jsx(`document.getElementById('btnNewGroup').click()`);
     await wait(250);
-    assert.equal(await jsx(`document.getElementById('newGroupMask').hidden`), false, '＋ 应打开建群向导');
+    assert.equal(await jsx(`document.getElementById('groupPickMask').hidden`), false,
+      '＋ 应先问「新建还是加入」');
+    await jsx(`document.getElementById('gpNew').click()`);
+    await wait(250);
+    assert.equal(await jsx(`document.getElementById('newGroupMask').hidden`), false, '选「发起群聊」应打开建群向导');
     assert.equal(await jsx(`document.querySelectorAll('#ngFriends .ng-row').length`), 2, '应列出好友');
     await jsx(`document.querySelector('#ngFriends input').click()`);
     await jsx(`document.getElementById('ngName').value = '周末爬山'`);
@@ -254,6 +258,19 @@ app.whenReady().then(async () => {
     assert.equal(await jsx(`document.getElementById('btnSend').disabled`), false, '没人时也要能发送');
     assert.ok((await jsx(`document.getElementById('text').placeholder`)).includes('只有你'),
       '没人时给一句提示，而不是禁言');
+
+    /* 13. ＋ 也能加入别人的群：不再只能从「还没进群」的引导页进 */
+    await jsx(`document.getElementById('btnNewGroup').click()`);
+    await wait(250);
+    await jsx(`document.getElementById('gpJoin').click()`);
+    await wait(220);
+    assert.equal(await jsx(`document.getElementById('gpJoinBox').hidden`), false, '点加入应展开邀请码输入');
+    await jsx(`document.getElementById('gpCode').value = 'QC2.' + 'K'.repeat(22) + '.' + 'S'.repeat(22) + '.' + 'F'.repeat(22)`);
+    await jsx(`document.getElementById('gpGo').click()`);
+    await wait(600);
+    assert.ok(calls.some((c) => c.a === 'joinRoom' && String(c.q.invite).startsWith('QC2.')),
+      '应走 joinRoom');
+    assert.equal(await jsx(`document.getElementById('groupPickMask').hidden`), true, '加入成功后应关闭弹层');
 
     assert.deepEqual(errors, [], '面板不应有 console 错误');
     console.log('PASS groups UI: rail / group list / browse-join / info drawer / my card / profile card');

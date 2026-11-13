@@ -2483,7 +2483,52 @@
     }
   }
 
-  $('btnNewGroup').addEventListener('click', openNewGroup);
+  /* 群聊标题上的 ＋：先问「新建还是加入」。
+     加入原来只出现在「还没进任何群」的引导页上，一旦进过大厅就再也找不到入口。 */
+  function openGroupPick() {
+    $('gpJoinBox').hidden = true;
+    $('gpGo').hidden = true;
+    $('gpCode').value = '';
+    $('groupPickMask').hidden = false;
+  }
+
+  function closeGroupPick() {
+    $('groupPickMask').hidden = true;
+    $('gpCode').value = '';
+  }
+
+  $('btnNewGroup').addEventListener('click', openGroupPick);
+  $('gpClose').addEventListener('click', closeGroupPick);
+  $('groupPickMask').addEventListener('click', (e) => {
+    if (e.target === $('groupPickMask')) closeGroupPick();
+  });
+  $('gpNew').addEventListener('click', () => { closeGroupPick(); openNewGroup(); });
+  $('gpJoin').addEventListener('click', () => {
+    $('gpJoinBox').hidden = false;
+    $('gpGo').hidden = false;
+    setTimeout(() => { try { $('gpCode').focus(); } catch (e) {} }, 50);
+  });
+  $('gpGo').addEventListener('click', async () => {
+    const code = $('gpCode').value.trim();
+    if (!code) { toast('先粘贴邀请码', 'bad'); return; }
+    $('gpGo').disabled = true;
+    try {
+      const r = await joinByInvite(code);
+      if (r && r.ok) {
+        closeGroupPick();
+        showTab('chat');
+      } else if (r && r.reason === 'busy') {
+        toast('正在连接，稍等一下', 'bad');
+      } else if (r) {
+        toast(joinErrText(r), 'bad');
+      }
+    } finally {
+      $('gpGo').disabled = false;
+    }
+  });
+  $('gpCode').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); $('gpGo').click(); }
+  });
   $('ngClose').addEventListener('click', closeNewGroup);
   $('ngCreate').addEventListener('click', createGroupFromWizard);
   $('ngFriends').addEventListener('change', () => {
@@ -3541,31 +3586,45 @@
     }
   }
 
-  async function joinRoom(code) {
-    const invite = String(code || $('obCode').value || '').trim();
-    if (!invite) { toast('先粘贴邀请码', 'bad'); return; }
-    if (busy) return;
+  /* 加入房间的通用实现：引导页和「＋ → 加入群聊」共用。
+     返回结果对象，由调用方决定要不要关弹层、清输入框。 */
+  async function joinByInvite(code) {
+    const invite = String(code || '').trim();
+    if (!invite) { return { ok: false, reason: 'empty' }; }
+    if (busy) return { ok: false, reason: 'busy' };
     busy = true;
     setBusy(true);
-    obState('正在校验邀请码…', 'busy');
     try {
-      const nick = $('obNick').value.trim();
+      const nickEl = $('obNick');
+      const nick = nickEl ? nickEl.value.trim() : '';
       if (nick) await cmd('set', { peerNick: nick }, 8000);
       const r = await cmd('joinRoom', { invite: invite }, 8000);
       if (r && r.ok) {
         cfg = null;
-        $('obCode').value = '';
         waitJoin();
         poll();
-      } else {
-        clearJoinWait();
-        /* 失败不清输入框：让人能直接改，不用重新粘贴 */
-        toast(joinErrText(r), 'bad');
+        return { ok: true, roomId: r.roomId };
       }
+      clearJoinWait();
+      return r || { ok: false, reason: 'join-failed' };
     } finally {
       busy = false;
       setBusy(false);
     }
+  }
+
+  async function joinRoom(code) {
+    const invite = String(code || $('obCode').value || '').trim();
+    if (!invite) { toast('先粘贴邀请码', 'bad'); return; }
+    obState('正在校验邀请码…', 'busy');
+    const r = await joinByInvite(invite);
+    if (r.ok) {
+      $('obCode').value = '';
+    } else if (r.reason !== 'busy') {
+      /* 失败不清输入框：让人能直接改，不用重新粘贴 */
+      toast(joinErrText(r), 'bad');
+    }
+    obState('', '');
   }
 
   function openInvite(invite) {

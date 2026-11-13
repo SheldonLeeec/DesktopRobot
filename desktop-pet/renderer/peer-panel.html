@@ -509,6 +509,23 @@
     background: var(--qc-line, rgba(255,255,255,.06)); color: #e8ecf4;
   }
 
+  /* ＋ 的选择层：新建 / 加入。两个大按钮，别做成小链接 */
+  .gp-acts { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+  .card-pop .gp-act {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+    text-align: left; padding: 10px 12px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--qc-line, rgba(255,255,255,.12)) !important;
+    background: var(--qc-soft, rgba(255,255,255,.04)) !important;
+    color: var(--qc-text, #dfe5ef) !important;
+    transition: background .16s, border-color .16s;
+  }
+  .card-pop .gp-act:hover {
+    background: color-mix(in srgb, var(--qc-accent, #5b8dff) 14%, transparent) !important;
+    border-color: color-mix(in srgb, var(--qc-accent, #5b8dff) 45%, transparent) !important;
+  }
+  .card-pop .gp-act b { font-size: 13px; font-weight: 600; }
+  .card-pop .gp-act span { font-size: 11px; color: var(--qc-sub, #8b95a7); line-height: 1.5; }
+
   /* 建群向导：好友多选 */
   .ng-list {
     max-height: 240px; overflow-y: auto; margin-top: 2px;
@@ -2027,6 +2044,33 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
           </div>
           <div class="acts">
             <button class="btn primary wide" id="ifSend" type="button">发送邀请</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 群聊标题上的 ＋：一个入口两个意思 —— 新建 / 加入。
+           加入原来藏在「还没进群」的引导页里，一旦进了大厅就再也找不到。 -->
+      <div class="pop-mask" id="groupPickMask" hidden>
+        <div class="card-pop" id="groupPickPop" role="dialog" aria-modal="true">
+          <button class="icon close" id="gpClose" type="button" title="关闭">×</button>
+          <h3>群聊</h3>
+          <div class="sub">新建一个自己的，或者用邀请码加入别人的</div>
+          <div class="gp-acts">
+            <button class="gp-act" id="gpNew" type="button">
+              <b>发起群聊</b>
+              <span>填群名、勾好友，邀请直接发到他们的好友通道</span>
+            </button>
+            <button class="gp-act" id="gpJoin" type="button">
+              <b>加入群聊</b>
+              <span>粘贴朋友给的邀请码，或从消息里直接点</span>
+            </button>
+          </div>
+          <div class="field" id="gpJoinBox" hidden>
+            <label for="gpCode">邀请码</label>
+            <input id="gpCode" placeholder="QC2.xxxxx.xxxxx.xxxxx" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="acts">
+            <button class="btn primary wide" id="gpGo" type="button" hidden>加入</button>
           </div>
         </div>
       </div>

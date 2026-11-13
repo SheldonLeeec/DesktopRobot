@@ -115,7 +115,19 @@ app.whenReady().then(async () => {
   await shot('groups-real-card');
 
   await js(`document.getElementById('cardMask').hidden = true`);
+  /* ＋ 先弹「新建 / 加入」选择 */
   await js(`document.getElementById('btnNewGroup').click()`);
+  await wait(350);
+  await shot('groups-real-pick');
+
+  await js(`document.getElementById('gpJoin').click()`);
+  await wait(280);
+  await shot('groups-real-join');
+  await js(`document.getElementById('groupPickMask').hidden = true`);
+
+  await js(`document.getElementById('btnNewGroup').click()`);
+  await wait(250);
+  await js(`document.getElementById('gpNew').click()`);
   await wait(350);
   await shot('groups-real-newgroup');
 
