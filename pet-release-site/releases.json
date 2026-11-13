@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.28.0",
+    "tag_name": "pet-v0.29.0",
     "draft": false,
     "prerelease": false,
-    "body": "聊天外观改成每个聊天单独设置（皮肤 / 背景 / 字号）；新增 15 款矢量壁纸与 10 款气泡；好友离线会显示最后在线时间；修好木牌弹窗挡住聊天、自定义背景不显示、超限热量文案等一批问题",
+    "body": "多群聊与大厅；建群向导和群邀请；头像与名片；离线信箱；消息头像",
     "assets": [
       {
-        "name": "desktop-pet-0.28.0.zip",
-        "browser_download_url": "desktop-pet-0.28.0.zip",
-        "size": 727058
+        "name": "desktop-pet-0.29.0.zip",
+        "browser_download_url": "desktop-pet-0.29.0.zip",
+        "size": 725788
       },
       {
-        "name": "desktop-pet-0.28.0.json",
-        "browser_download_url": "desktop-pet-0.28.0.json",
-        "size": 18696
+        "name": "desktop-pet-0.29.0.json",
+        "browser_download_url": "desktop-pet-0.29.0.json",
+        "size": 18575
       },
       {
-        "name": "desktop-pet-0.28.0.sig",
-        "browser_download_url": "desktop-pet-0.28.0.sig",
+        "name": "desktop-pet-0.29.0.sig",
+        "browser_download_url": "desktop-pet-0.29.0.sig",
         "size": 86
       }
     ]
