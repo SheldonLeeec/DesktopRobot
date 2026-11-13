@@ -20,6 +20,10 @@ const ROOM_RE = /^[-\w]{6,64}$/;
 const MAX_INVITE = 512;
 const MAX_NAME = 16;
 const MAX_NICK = 24;
+/* 一条群邀请的有效期。超时后「待加入」变成「已过期」，可以重发。
+   10 分钟的依据：对方收到邀请、看一眼、点进来的正常时间远小于这个；
+   再长就变成用户抱怨的「一直挂在待加入」。 */
+const INVITE_TTL = 10 * 60 * 1000;
 
 function cleanText(s, max) {
   return Array.from(String(s == null ? '' : s)
@@ -51,7 +55,16 @@ function cleanRow(r) {
       ? r.invited
         .filter((x) => x && /^[\w-]{22}$/.test(String(x.fp || '')))
         .slice(0, 20)
-        .map((x) => ({ fp: String(x.fp), at: Math.max(0, Number(x.at) || 0) }))
+        .map((x) => ({
+          fp: String(x.fp),
+          at: Math.max(0, Number(x.at) || 0),
+          /* lastAt = 最后一次重发；没有就用 at，兼容老数据 */
+          lastAt: Math.max(0, Number(x.lastAt) || Number(x.at) || 0),
+          /* 对方确认收到的时间；0 表示还没收到确认 */
+          delivered: Math.max(0, Number(x.delivered) || 0),
+          /* 对方回报的加入失败原因；空表示没失败 */
+          fail: cleanText(x.fail, 40)
+        }))
       : [],
     /* 本机见过的成员名册：对方离线后靠它把人留在「聊天信息」里。
        不是权威名单 —— P2P 没有服务器，只能记住自己亲眼见过的人。 */
@@ -245,22 +258,64 @@ class PeerGroups {
     return { ok: true, count: r.members.length };
   }
 
-  /* 发过邀请就记下来：抽屉里先显示「待加入」，等对方真的连上再变成成员。
-     7 天后自动过期，避免半年前的邀请一直挂着。 */
+  /* 发过邀请就记下来：抽屉里显示「待加入」，等对方真的连上再变成成员。
+     重发时刷新 lastAt 并清掉上一次的失败标记 —— 以前遇到同一个人直接
+     continue，所以「重新邀请」既不会重置计时也不会改状态。 */
   markInvited(roomId, fps) {
     const r = this.rows.get(String(roomId || ''));
     if (!r) return { ok: false, reason: 'not-found' };
     const now = Date.now();
-    const list = (r.invited || []).filter((x) => now - (x.at || 0) < 7 * 86400000);
+    /* 只保留还在有效期内的，过期的直接丢掉，别越攒越多 */
+    const list = (r.invited || []).filter((x) => now - (x.lastAt || x.at || 0) < INVITE_TTL);
     for (const fp of (Array.isArray(fps) ? fps : [fps])) {
       const id = String(fp || '');
       if (!/^[\w-]{22}$/.test(id)) continue;
-      if (list.some((x) => x.fp === id)) continue;
-      list.push({ fp: id, at: now });
+      const hit = list.find((x) => x.fp === id);
+      if (hit) {
+        hit.lastAt = now;
+        hit.delivered = 0;
+        hit.fail = '';
+        continue;
+      }
+      list.push({ fp: id, at: now, lastAt: now, delivered: 0, fail: '' });
     }
     r.invited = list.slice(-20);
     this.save();
     return { ok: true, invited: r.invited.length };
+  }
+
+  /* 对方回「收到了」：说明邀请真的送到了，不再是我们这边的猜测。 */
+  ackInvited(roomId, fp) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    const hit = (r.invited || []).find((x) => x.fp === String(fp || ''));
+    if (!hit) return { ok: false, reason: 'not-found' };
+    hit.delivered = Date.now();
+    this.save();
+    return { ok: true };
+  }
+
+  /* 对方回「进不去」：把原因记下来，抽屉里直接显示，不用瞎猜。 */
+  failInvited(roomId, fp, reason) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    const hit = (r.invited || []).find((x) => x.fp === String(fp || ''));
+    if (!hit) return { ok: false, reason: 'not-found' };
+    hit.fail = cleanText(reason, 40) || '对方没能进群';
+    hit.delivered = Date.now();
+    this.save();
+    return { ok: true };
+  }
+
+  /* 主动撤回一条邀请：不必等它过期。 */
+  cancelInvited(roomId, fp) {
+    const r = this.rows.get(String(roomId || ''));
+    if (!r) return { ok: false, reason: 'not-found' };
+    const before = (r.invited || []).length;
+    r.invited = (r.invited || []).filter((x) => x.fp !== String(fp || ''));
+    if (r.invited.length === before) return { ok: false, reason: 'not-found' };
+    this.save();
+    return { ok: true };
   }
 
   /* 对方真的进群了：把「待加入」标记去掉。 */

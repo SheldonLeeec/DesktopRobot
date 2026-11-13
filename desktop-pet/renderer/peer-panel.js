@@ -2092,6 +2092,41 @@
   }
 
   let giSig = '';
+
+  /* 和 peer-groups.js 的 INVITE_TTL 保持一致 */
+  const INVITE_TTL = 10 * 60 * 1000;
+
+  /* 一条「待加入」到底处在什么阶段。以前只有一个永远不变的标签，
+     用户看到的就是「一直挂着、也没法重发」。 */
+  function inviteState(x) {
+    const now = Date.now();
+    const last = Number(x.lastAt || x.at || 0);
+    const age = last ? now - last : Infinity;
+    if (x.fail) return { tag: '加入失败', cls: ' failed', title: x.fail };
+    if (age > INVITE_TTL) return { tag: '已过期', cls: ' expired', title: '邀请已过期' };
+    if (!x.delivered && age > 45000) return { tag: '未确认', cls: ' unconfirmed', title: '对方还没确认收到' };
+    if (!x.delivered) return { tag: '发送中', cls: '', title: '已发出，等对方确认' };
+    return { tag: '待加入', cls: '', title: '对方已收到，等待加入' };
+  }
+
+  /* 点一下「待加入」就重发。不需要先撤回再邀请，
+     对方收到的仍是一条普通邀请，旧的会被新的覆盖。 */
+  async function resendInvite(fp) {
+    const g = currentGroup();
+    if (!g || g.lobby) return;
+    const f = friendRows.find((q) => q.fp === fp) || {};
+    const nick = f.display || f.nick || '好友';
+    const r = await cmd('friends-invite-group', {
+      fp: fp, invite: g.invite || '', roomId: g.roomId, name: groupName(g)
+    });
+    if (!r || !r.ok) { toast((r && r.reason) || '邀请没能发出', 'bad'); return; }
+    await cmd('groups-invite-mark', { roomId: g.roomId, fps: [fp] });
+    await loadGroups();
+    giSig = '';
+    renderGroupInfo(true);
+    toast('已重新邀请 ' + nick, 'ok');
+  }
+
   /* 只改一个开关的样子，保留过渡动画 */
   function paintSwitch(id, on) {
     const b = $(id);
@@ -2151,9 +2186,14 @@
       pending.map((x) => {
         const f = friendRows.find((q) => q.fp === x.fp) || {};
         const nick = f.display || f.nick || '好友';
-        return '<div class="gm pending" title="已发出邀请，等对方加入">' +
+        const st = inviteState(x);
+        const when = Number(x.lastAt || x.at || 0);
+        const tip = st.title + (when ? '（' + seenAgo(when) + '前）' : '') +
+          '，点一下重新邀请，右键撤回';
+        return '<div class="gm pending' + st.cls + '" data-pending-fp="' + esc(x.fp) + '"' +
+          ' title="' + esc(tip) + '">' +
           avatarHtml({ fp: x.fp, nick: nick, av: f.av }, 'away') +
-          '<span>' + esc(nick) + '</span><i class="gm-tag">待加入</i></div>';
+          '<span>' + esc(nick) + '</span><i class="gm-tag">' + esc(st.tag) + '</i></div>';
       }).join('') +
       '<div class="gm add" data-invite="1" title="邀请好友进群">＋</div>' +
       '</div>';
@@ -2194,7 +2234,23 @@
   }
 
   $('giBack').addEventListener('click', closeGroupInfo);
+  /* 右键「待加入」＝ 撤回这条邀请（不用等它自己过期） */
+  $('giBody').addEventListener('contextmenu', async (e) => {
+    const pend = e.target.closest('[data-pending-fp]');
+    if (!pend) return;
+    e.preventDefault();
+    const g = currentGroup();
+    if (!g) return;
+    await cmd('groups-invite-cancel', { roomId: g.roomId, fp: pend.dataset.pendingFp });
+    await loadGroups();
+    giSig = '';
+    renderGroupInfo(true);
+    toast('已撤回邀请', 'ok');
+  });
+
   $('giBody').addEventListener('click', async (e) => {
+    const pend = e.target.closest('[data-pending-fp]');
+    if (pend) { await resendInvite(pend.dataset.pendingFp); return; }
     if (e.target.closest('[data-invite]')) { closeGroupInfo(); openInviteFriends(); return; }
     const gm = e.target.closest('[data-card-fp]');
     if (gm) { openCard(gm.dataset.cardFp); return; }
@@ -2441,16 +2497,19 @@
     const g = currentGroup();
     if (!g) { toast('先进入一个群，再邀请好友', 'bad'); return; }
     const inRoom = new Set((((lastStatus && lastStatus.peers) || [])).map((p) => String(p.fp)));
-    const invited = new Set(((g.invited || [])).map((x) => String(x.fp)));
+    const invitedMap = new Map(((g.invited || [])).map((x) => [String(x.fp), x]));
     const rows = friendRows.filter((f) => f.state === 'accepted' && !inRoom.has(String(f.fp)));
     if (!rows.length) { toast('好友都已经在这个群里了', 'bad'); return; }
+    /* 已邀请过的不再禁用：勾上再发一次就是重发，同时刷新计时。
+       以前的实现直接 disabled，用户想重发都没有入口。 */
     $('ifFriends').innerHTML = rows.map((f) => {
       const nick = f.display || f.nick || '好友';
-      const sub = invited.has(String(f.fp))
-        ? '已邀请，等待加入'
+      const rec = invitedMap.get(String(f.fp));
+      const sub = rec
+        ? (inviteState(rec).tag + ' · 勾选可重发')
         : (f.online ? '在线' : ('离线' + (f.lastSeenText ? ' · ' + f.lastSeenText + '在线' : '')));
       return '<label class="ng-row">' +
-        '<input type="checkbox" data-if-fp="' + esc(f.fp) + '"' + (invited.has(String(f.fp)) ? ' disabled' : '') + '>' +
+        '<input type="checkbox" data-if-fp="' + esc(f.fp) + '">' +
         avatarHtml({ fp: f.fp, nick: nick, av: f.av }, f.online ? 'on' : '') +
         '<span class="ng-body"><span class="ng-name">' + esc(nick) + '</span>' +
         '<span class="ng-sub">' + esc(sub) + '</span></span></label>';

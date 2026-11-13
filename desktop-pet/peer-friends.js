@@ -9,6 +9,17 @@ const CAP_MIN_VER = '0.27.4';
 const rid = () => crypto.randomBytes(16).toString('base64url');
 const canonical = m => JSON.stringify([m.from,m.to,m.at,m.id,m.type,m.data]);
 
+/* 把 joinRoom 的失败原因翻成用户能看懂的一句话。
+   对方回报「进不去」时用它，发起方才知道该重发还是查网络。 */
+function inviteFailText(r) {
+  const why = String((r && r.reason) || '');
+  if (!why) return '连接不上';
+  if (/full|人数/.test(why)) return '对方群已满';
+  if (/invite|邀请码/.test(why)) return '邀请码失效';
+  if (/offer|connect|peer|timeout/i.test(why)) return '连接不上（可能是不在同一网络）';
+  return why.slice(0, 40);
+}
+
 /* 最后在线：一小时以内按分钟，超过一小时按小时，超过 24 小时按天。
    传的是「距今多少毫秒」；没有时间戳时调用方自己决定怎么显示。 */
 function agoText(ms) {
@@ -39,9 +50,14 @@ class Friends {
     this.avatar=o.avatar&&typeof o.avatar==='object'?o.avatar:null;
     /* 别人推荐过来的名片：只存内存，重启就没了（推荐本来就是一次性的）。 */
     this.recos=new Map();
-    /* 好友拉我进的群邀请：内存有效，最多 20 条、7 天过期。 */
+    /* 好友拉我进的群邀请：内存有效，最多 20 条、7 天过期。
+       （0.29.1 起收到邀请直接进群，这张表只用于记录，不再弹卡片） */
     this.groupInvites=new Map();
     this.autoJoinAt=new Map();
+    /* 对方确认收到邀请 / 对方进不去时回调主进程，去更新群列表里的
+       「待加入」状态。不注入就只在 note 里体现，不影响单测。 */
+    this.onInviteAck=typeof o.onInviteAck==='function'?o.onInviteAck:null;
+    this.onInviteFail=typeof o.onInviteFail==='function'?o.onInviteFail:null;
     /* 「最后在线」落盘节流：心跳 15 秒一次，不能每次都加密写盘 */
     this.lastPersist=0;
     try {
@@ -224,6 +240,9 @@ class Friends {
         if((!cur||cur!==rid)&&now-last>15000&&typeof this.join==='function'){
           this.autoJoinAt.set(invite,now);
           if(this.autoJoinAt.size>20)this.autoJoinAt.delete(this.autoJoinAt.keys().next().value);
+          /* 先确认收到：发起方靠这条 ack 把「待加入」从猜测变成事实。
+             以前什么都不回，对方只能干等。 */
+          try{this.send(fp,'ginv-ack',{invite:invite,roomId:rid});}catch(e){}
           try{
             /* 带上群名：对方进群后列表里直接是「周末爬山」，
                而不是「群聊 a1b2」。 */
@@ -231,10 +250,34 @@ class Friends {
             if(result&&result.ok){
               this.note='已被'+r.nick+'拉进「'+name+'」';
               this.notify(this.note);
+            }else{
+              /* 进不去必须回报：对方那边才知道该重发还是该查网络，
+                 而不是一直挂着一个没有下文的「待加入」。 */
+              const why=inviteFailText(result);
+              try{this.send(fp,'ginv-fail',{invite:invite,roomId:rid,reason:why});}catch(e){}
+              this.note='没能进入「'+name+'」：'+why;
+              this.notify(this.note);
             }
-          }catch(e){}
+          }catch(e){
+            try{this.send(fp,'ginv-fail',{invite:invite,roomId:rid,reason:'连接出错'});}catch(_){}
+          }
         }
       }
+      return true;
+    }
+    /* 对方确认收到邀请：把时间记到群列表，抽屉里显示「已送达」。 */
+    if(m.type==='ginv-ack'&&r.state==='accepted'){
+      const rid=String(m.data&&m.data.roomId||'');
+      if(this.onInviteAck){try{this.onInviteAck(fp,rid,m.data||{});}catch(e){}}
+      return true;
+    }
+    /* 对方回报进不去：显示原因，并允许重发。 */
+    if(m.type==='ginv-fail'&&r.state==='accepted'){
+      const rid=String(m.data&&m.data.roomId||'');
+      const why=sanitizeText(m.data&&m.data.reason||'',40)||'对方没能进群';
+      if(this.onInviteFail){try{this.onInviteFail(fp,rid,why,m.data||{});}catch(e){}}
+      this.note=r.nick+' 没能进群：'+why;
+      this.notify(this.note);
       return true;
     }
     /* 推荐名片：只认推荐人的签名（这条消息本身），卡片里的 pub 由 recommend

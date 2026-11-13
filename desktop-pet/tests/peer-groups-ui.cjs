@@ -22,7 +22,7 @@ const state = {
 
 const groups = [
   { roomId: 'lobby-room01', invite: 'QC2.lobby', name: '大厅', alias: '大厅', lobby: true, addedAt: 0, lastAt: 0, lastCount: 3, lastCountAt: Date.now(), muted: false, roomNick: '', unread: 0 },
-  { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0, invited: [{ fp: FRIEND, at: Date.now() }], members: [{ fp: 'H'.repeat(22), nick: '老K', at: Date.now() - 3600000 }] },
+  { roomId: ROOM, invite: 'QC2.main', name: '我的群', alias: '群一', addedAt: 1, lastAt: 3, lastCount: 2, lastCountAt: Date.now() - 3600000, muted: false, roomNick: '', unread: 0, invited: [{ fp: FRIEND, at: Date.now(), lastAt: Date.now(), delivered: Date.now(), fail: '' }], members: [{ fp: 'H'.repeat(22), nick: '老K', at: Date.now() - 3600000 }] },
   { roomId: ROOM2, invite: 'QC2.side', name: '群聊 side', alias: '夜猫子', addedAt: 2, lastAt: 2, lastCount: 4, lastCountAt: Date.now() - 7200000, muted: true, roomNick: '', unread: 3 },
   { roomId: 'room-third3', invite: 'QC2.third', name: '群聊 thir', alias: '', addedAt: 3, lastAt: 1, lastCount: 0, lastCountAt: 0, muted: false, roomNick: '', unread: 0 }
 ];
@@ -152,16 +152,29 @@ app.whenReady().then(async () => {
     assert.ok(info.includes('老K'), '离线成员应显示出来');
     assert.ok(info.includes('3 位成员'), '人数要算上离线成员：' + info);
 
-    /* 6.1 ＋ 直接邀请好友，不再只给邀请码 */
+    /* 6.1 「待加入」点一下就重发，右键撤回 —— 不再只能干等它过期 */
+    await jsx(`document.querySelector('#groupInfo [data-pending-fp="${FRIEND}"]').click()`);
+    await wait(420);
+    assert.ok(calls.some((c) => c.a === 'friends-invite-group' && c.q.fp === FRIEND),
+      '点「待加入」应重新发邀请');
+    await jsx(`document.querySelector('#groupInfo [data-pending-fp="${FRIEND}"]')
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`);
+    await wait(320);
+    assert.ok(calls.some((c) => c.a === 'groups-invite-cancel' && c.q.fp === FRIEND),
+      '右键应撤回邀请');
+
+    /* 6.2 ＋ 直接邀请好友，不再只给邀请码 */
     await jsx(`document.querySelector('#groupInfo [data-invite]').click()`);
     await wait(250);
     assert.equal(await jsx(`document.getElementById('inviteFriendsMask').hidden`), false,
       '＋ 应打开邀请好友选择器');
     assert.equal(await jsx(`document.getElementById('modal').hidden`), true, '不应再弹「复制邀请码」');
     assert.equal(await jsx(`document.querySelectorAll('#ifFriends input').length`), 2, '应列出可邀请的好友');
-    /* 已经邀请过的不能再勾，避免重复发 */
-    assert.equal(await jsx(`document.querySelector('#ifFriends input[data-if-fp="${FRIEND}"]').disabled`), true,
-      '已邀请的人应禁用');
+    /* 已经邀请过的不再禁用：勾上再发一次就是重发 */
+    assert.equal(await jsx(`document.querySelector('#ifFriends input[data-if-fp="${FRIEND}"]').disabled`), false,
+      '已邀请的人也要能重发');
+    assert.ok((await jsx(`document.querySelector('#ifFriends [data-if-fp="${FRIEND}"]').closest('.ng-row').textContent`))
+      .includes('重发'), '已邀请的行要提示可以重发');
     await jsx(`document.querySelector('#ifFriends input[data-if-fp="${FRIEND2}"]').click()`);
     await jsx(`document.getElementById('ifSend').click()`);
     await wait(400);

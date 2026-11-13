@@ -1091,6 +1091,13 @@ function getRoomChat() {
   return roomChat;
 }
 
+/* 从邀请码里取出房间号。老客户端的回执可能不带 roomId，
+   这时靠邀请码自己反解，别让状态更新丢失。 */
+function roomIdOfInvite(invite) {
+  const p = parseInvite(String(invite || ''));
+  return p.ok ? p.roomId : '';
+}
+
 /* 群操作前先确保这一行存在。
    老版本没写群列表、或者用户从邀请码直接进来时，rename/touch 会
    报 not-found 然后被面板静默吞掉——表现就是「改了群名没反应」。 */
@@ -1178,6 +1185,18 @@ function getFriends() {
         return peerSend(cmd);
       },
       join: joinRoom,
+      /* 对方确认收到邀请 / 对方进不去：把结果写回群列表，
+         抽屉里的「待加入」才有真实状态，而不是永远挂着。 */
+      onInviteAck: (fp, roomId, data) => {
+        const rid = roomId || roomIdOfInvite(data && data.invite);
+        if (!rid) return;
+        try { ensureGroup(rid).ackInvited(rid, fp); } catch (e) {}
+      },
+      onInviteFail: (fp, roomId, why, data) => {
+        const rid = roomId || roomIdOfInvite(data && data.invite);
+        if (!rid) return;
+        try { ensureGroup(rid).failInvited(rid, fp, why); } catch (e) {}
+      },
       /* 审批入房申请时用来核对「还是不是同一间房」。
          只读刚连上的那一间；还没连上就返回空串，由 PeerFriends 决定怎么处理。 */
       currentRoom: () => {
@@ -2648,6 +2667,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
       if (a === 'groups-invite-mark') return ensureGroup(q.roomId).markInvited(q.roomId, q.fps || []);
       if (a === 'groups-seen') return ensureGroup(q.roomId).seenMembers(q.roomId, q.members || []);
       if (a === 'groups-invite-clear') return g.clearInvited(q.roomId, q.fps || []);
+      if (a === 'groups-invite-cancel') return ensureGroup(q.roomId).cancelInvited(q.roomId, q.fp);
       if (a === 'groups-join') {
         const row = g.get(q.roomId);
         if (!row || !row.invite) return { ok: false, reason: '这个群的邀请码没留在本机，请让朋友重新发一次' };

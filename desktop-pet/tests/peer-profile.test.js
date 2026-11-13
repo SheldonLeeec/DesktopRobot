@@ -190,3 +190,58 @@ test('自动进群时把群名一起带过去', t => {
   assert.equal(seen.length, 1);
   assert.equal(seen[0].opts && seen[0].opts.name, '周末爬山');
 });
+
+test('收到邀请先回执；进不去再回报失败原因', t => {
+  const { LOBBY } = require('../peer-lobby');
+  const h = setup(t);
+  const acks = [];
+  const fails = [];
+  h.a.onInviteAck = (fp, roomId) => acks.push({ fp, roomId });
+  h.a.onInviteFail = (fp, roomId, why) => fails.push({ fp, roomId, why });
+  /* b 侧：能收到邀请，但连不上 */
+  h.b.join = () => ({ ok: false, reason: 'connect-timeout' });
+  h.b.currentRoom = () => '';
+
+  h.a.inviteToGroup(h.ids[1].fp, {
+    invite: LOBBY.invite, roomId: LOBBY.roomId, name: '去不了'
+  });
+
+  assert.equal(acks.length, 1, '收到邀请要立刻回执');
+  assert.equal(acks[0].roomId, LOBBY.roomId);
+  assert.equal(fails.length, 1, '进不去要回报失败');
+  assert.match(fails[0].why, /连接不上/, '失败原因要能看懂');
+  assert.match(h.b.note, /没能进入/, 'b 侧也要知道没进去');
+});
+
+test('进群成功只回执，不回报失败', t => {
+  const { LOBBY } = require('../peer-lobby');
+  const h = setup(t);
+  let acks = 0;
+  let fails = 0;
+  h.a.onInviteAck = () => { acks++; };
+  h.a.onInviteFail = () => { fails++; };
+  h.b.join = () => ({ ok: true });
+  h.b.currentRoom = () => '';
+
+  h.a.inviteToGroup(h.ids[1].fp, {
+    invite: LOBBY.invite, roomId: LOBBY.roomId, name: '能进'
+  });
+  assert.equal(acks, 1);
+  assert.equal(fails, 0);
+});
+
+test('对方已在这间房：不重复连，也不误报失败', t => {
+  const { LOBBY } = require('../peer-lobby');
+  const h = setup(t);
+  let fails = 0;
+  h.a.onInviteFail = () => { fails++; };
+  let joined = 0;
+  h.b.join = () => { joined++; return { ok: true }; };
+  h.b.currentRoom = () => LOBBY.roomId;
+
+  h.a.inviteToGroup(h.ids[1].fp, {
+    invite: LOBBY.invite, roomId: LOBBY.roomId, name: '已经在'
+  });
+  assert.equal(joined, 0, '已经在同一间房就不重复连接');
+  assert.equal(fails, 0);
+});

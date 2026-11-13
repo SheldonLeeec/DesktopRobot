@@ -460,10 +460,21 @@
   .g-members { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 4px 0 14px; }
   .g-members .gm { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; min-width: 0; }
   .g-members .gm span { font-size: 9.5px; color: var(--qc-sub, #8b95a7); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .g-members .gm.pending { opacity: .62; }
+  /* 待加入不再是一个永远不变的标签：可点重发、右键撤回，
+     四种状态用透明度和标签颜色区分。 */
+  .g-members .gm.pending { opacity: .72; cursor: pointer; }
+  .g-members .gm.pending:hover { opacity: 1; }
   .g-members .gm.offline { opacity: .66; }
   .g-members .gm.offline .mava { filter: grayscale(.7); }
   .g-members .gm.pending .mava { filter: grayscale(.5); }
+  .g-members .gm.pending.unconfirmed .gm-tag {
+    color: #d9a441; border-color: color-mix(in srgb, #d9a441 55%, transparent);
+  }
+  .g-members .gm.pending.failed { opacity: .95; }
+  .g-members .gm.pending.failed .gm-tag {
+    color: #ef6b6b; border-color: color-mix(in srgb, #ef6b6b 55%, transparent);
+  }
+  .g-members .gm.pending.expired { opacity: .45; }
   .g-members .gm .gm-tag {
     font-style: normal; font-size: 8.5px; line-height: 1.5; letter-spacing: .2px;
     color: var(--qc-sub, #8b95a7); border: 1px solid var(--qc-line, rgba(255,255,255,.18));

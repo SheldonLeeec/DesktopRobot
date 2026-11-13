@@ -200,3 +200,48 @@ test('成员名册：离线后保留，重复记录只更新昵称', () => {
   assert.equal(again.get('room-abc123').members.length, 1, '同一个人不能记两行');
   assert.equal(again.get('room-abc123').members[0].nick, '阿满2');
 });
+
+test('邀请有寿命：回执、失败、重发刷新，撤回立刻消失', () => {
+  const file = path.join(tmp(), 'g.json');
+  const g = new PeerGroups({ file, safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  const fp = 'K'.repeat(22);
+
+  g.markInvited('room-abc123', [fp]);
+  const first = g.get('room-abc123').invited[0];
+  assert.equal(first.delivered, 0, '刚发出时还没确认');
+  assert.equal(first.fail, '');
+
+  g.ackInvited('room-abc123', fp);
+  assert.ok(g.get('room-abc123').invited[0].delivered > 0, '对方回执后要记下时间');
+
+  g.failInvited('room-abc123', fp, '连接不上');
+  assert.equal(g.get('room-abc123').invited[0].fail, '连接不上');
+
+  /* 重发：同一个人只更新不新增，并清掉上次的确认与失败 */
+  g.markInvited('room-abc123', [fp]);
+  const row = g.get('room-abc123').invited;
+  assert.equal(row.length, 1, '重发不能长出第二行');
+  assert.equal(row[0].fail, '', '重发要清掉上次的失败');
+  assert.equal(row[0].delivered, 0, '重发后重新等确认');
+  assert.ok(row[0].lastAt >= first.lastAt, '重发要刷新计时');
+
+  g.cancelInvited('room-abc123', fp);
+  assert.equal(g.get('room-abc123').invited.length, 0, '撤回后立刻消失');
+});
+
+test('过期的邀请在下次写入时被清掉，不会永远占位', () => {
+  const file = path.join(tmp(), 'g.json');
+  const g = new PeerGroups({ file, safe: SAFE });
+  g.upsert({ roomId: 'room-abc123', invite: INVITE });
+  const old = 'M'.repeat(22);
+  const fresh = 'N'.repeat(22);
+  /* 白盒：直接塞一条 20 分钟前的邀请（有效期 10 分钟） */
+  g.rows.get('room-abc123').invited = [
+    { fp: old, at: Date.now() - 20 * 60000, lastAt: Date.now() - 20 * 60000, delivered: 0, fail: '' }
+  ];
+  g.markInvited('room-abc123', [fresh]);
+  const list = g.get('room-abc123').invited;
+  assert.equal(list.some((x) => x.fp === old), false, '过期的那条要被清掉');
+  assert.equal(list.some((x) => x.fp === fresh), true);
+});
