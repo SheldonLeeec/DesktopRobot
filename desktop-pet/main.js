@@ -1043,6 +1043,7 @@ let roomChat = null;
 let peerGroups = null;
 let avatars = null;
 let study = null;   // 联机自习室（M1）：主进程持权威状态
+let game = null;    // 房间小游戏（M2/M3）：发起人权威
 
 /* 私聊实例跟着好友实例一起建：好友通道一上线就能收私聊，
    不用等面板先发一条命令，把回调装晚了会漏掉刚上线的第一条。 */
@@ -2637,6 +2638,33 @@ function getStudy() {
   return study;
 }
 
+/* 小游戏服务：懒建，和自习室共用同一套房间状态。
+   笔迹走单独的 sendDraw，因为 peer-net 里它是独立限流桶。 */
+function getGame() {
+  if (!game && peerIdentity) {
+    const { GameService } = require('./peer-game');
+    game = new GameService({
+      clock: () => Date.now(),
+      getSelf: () => ({ fp: peerIdentity.fp, nick: loadConfig().peerNick || '' }),
+      getRoom: () => {
+        const s = peerHub ? peerHub.status() : null;
+        return {
+          joined: !!(s && s.joined),
+          roomId: (s && s.roomId) || '',
+          peers: (s && s.peers) || []
+        };
+      },
+      send: (payload, to) => peerSend({ action: 'game-out', payload: payload, to: to || '' }),
+      sendDraw: (payload, to) => peerSend({ action: 'game-draw-out', payload: payload, to: to || '' }),
+      /* 火花接点：一局结束（不论输赢）产生一次 game 事件。
+         现在只写诊断，等 M4 账本就绪再记账。 */
+      onEnd: (info) => peerTrace('[game] end ' + info.kind + ' ' + info.reason),
+      log: (line) => peerTrace('[game] ' + line)
+    });
+  }
+  return game;
+}
+
 ipcMain.handle('peer:command', async (e, action, arg) => {
   const a = String(action || '');
   const fromMain = !!(win && !win.isDestroyed() && e.sender === win.webContents);
@@ -2648,6 +2676,32 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
   }
   if (fromOverlay && !fromMain && !OVERLAY_ALLOWED.has(a)) {
     return { ok: false, reason: 'not-allowed' };
+  }
+
+  /* 小游戏：game-in / game-draw-in 只收桌宠窗口（peer-net 验过签）。
+     面板只能发起、查询、提交动作，不能伪造远端状态。 */
+  if (a.startsWith('game-')) {
+    const gm = getGame();
+    if (!gm) return { ok: false, reason: '仍在初始化，请稍后重试' };
+    const q = arg || {};
+    if (a === 'game-in') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      return gm.onRemote(q.payload, String(q.fp || ''));
+    }
+    if (a === 'game-draw-in') {
+      if (!fromMain) return { ok: false, reason: 'bad-sender' };
+      return gm.onStroke(q.payload, String(q.fp || ''));
+    }
+    if (!fromPanel && !fromMain && !fromSettings) return { ok: false, reason: 'bad-sender' };
+    if (a === 'game-status') return gm.status(q.after);
+    if (a === 'game-invite') return gm.inviteGame(String(q.kind || ''));
+    if (a === 'game-accept') return gm.acceptInvite(q.gid);
+    if (a === 'game-join') return gm.joinGame();
+    if (a === 'game-decline') return gm.declineInvite(q.gid);
+    if (a === 'game-input') return gm.input(q.action, q.arg);
+    if (a === 'game-stroke') return gm.strokeLocal(q);
+    if (a === 'game-leave') return gm.leaveGame();
+    return { ok: false, reason: 'unknown-action' };
   }
 
   /* 自习室：study-in 只收桌宠窗口（peer-net 验过签的那条路）。
@@ -3111,6 +3165,7 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
     /* 退房前先结束/退出自习室：host 发 end 让同房的人一起收尾，
        普通成员发 leave 把自己摘掉，别把计时带到下一间房。 */
     try { const st = getStudy(); if (st) st.leave(); } catch (e) {}
+    try { const gm = getGame(); if (gm) gm.leaveGame(); } catch (e) {}
     if (friends) friends.cancelPending();
     peerConnectResult = null;
     /* 主动退房是「这次我不想再进」：清掉自动加入意图。

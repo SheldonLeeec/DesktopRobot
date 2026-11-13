@@ -22,7 +22,9 @@
     'hello', 'state', 'appearance', 'action', 'chat', 'recall', 'img', 'voice',
     'duo', 'effect', 'prank', 'friend', 'ack', 'ping', 'pong', 'bye', 'ava',
     /* 联机自习室：会话状态 + join/leave/sync/end。载荷见 study-session.js。 */
-    'study'
+    'study',
+    /* 小游戏：低频状态/落子/猜词，以及画猜的高频笔迹分片。 */
+    'game', 'draw'
   ]);
 
   const MAX_BYTES = {
@@ -40,6 +42,11 @@
     /* 头像：96×96 JPEG 约 3-6KB，base64 后 4-8KB。上限压到 8200，
        再大就说明不是我们裁过的图，直接拒。 */
     ava: 8200,
+    /* 小游戏：state 里可能带 225 格棋盘（base64 300 字符）或 8 人分数。
+       实测 8 人画猜最坏 941 字节，1024 够用；超了就说明 state 里塞了不该塞的东西。 */
+    game: 1024,
+    /* 画猜笔迹：一批最多 30 个点，单条完整信封控制在 2KB 以内。 */
+    draw: 2048,
     /* 自习室：8 个成员 + 模式/轮次/剩余毫秒，最坏情况约 700 字节。
        给 1024 留余量，但别把它变成第二个聊天通道。 */
     study: 1024
@@ -47,7 +54,7 @@
 
   /* scan() 的字符串上限默认 512。图片分片和聊天正文各放宽一档：
      按类型放宽，而不是整体放宽 —— 别让聊天消息也能塞进 12KB 文本。 */
-  const MAX_STRING = { img: 12288, chat: 2600, voice: 10240, ava: 7000, study: 600 };
+  const MAX_STRING = { img: 12288, chat: 2600, voice: 10240, ava: 7000, study: 600, game: 800, draw: 1800 };
 
   /* 令牌桶消耗：聊天和动作最贵，心跳免费。
      图片按「片」记 1 —— 它实际走 peer-net 里单独的一只大桶（capacity 220）：
@@ -56,7 +63,9 @@
     state: 1, appearance: 2, action: 4, chat: 8, recall: 2, img: 1, voice: 1, duo: 6,
     effect: 8, prank: 8, friend: 8, ack: 1, ping: 0, pong: 0, bye: 1, hello: 4, ava: 3,
     /* 10 秒一次广播 + 少量 join/leave；记 2 是给 phase 变化时的连发留余量。 */
-    study: 2
+    study: 2,
+    /* 游戏状态 5 秒一次 + 落子/猜词事件；笔迹最便宜，单独一只桶。 */
+    game: 4, draw: 1
   };
 
   const PEER_STATE = {

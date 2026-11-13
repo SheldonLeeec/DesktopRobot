@@ -271,3 +271,33 @@ test('study 类型已登记，且预算够装 8 人会话状态', () => {
   assert.equal(v.ok, true, 'study 状态应通过信封校验：' + v.reason);
   assert.ok(v.size <= 1024, '8 人状态实际 ' + v.size + ' 字节，不能超过 1024');
 });
+
+/* M2/M3 小游戏：game / draw 的预算必须够 8 人局和 30 点笔迹 */
+test('game 类型装得下 8 人画猜状态', () => {
+  assert.ok(P.TYPES.has('game'));
+  assert.equal(P.COST.game, 4);
+  const GS = require('../game-session');
+  const D = require('../game-draw');
+  const players = [];
+  for (let i = 0; i < 8; i++) players.push({ fp: 'P' + String(i).padStart(2, '0') + 'x'.repeat(19), nick: '很长的昵称' + i });
+  const d = D.create(players, 1750000000000);
+  const s = GS.create({
+    gid: 'g-abcdefgh', kind: 'draw', hostFp: players[0].fp,
+    players: players, rounds: D.totalRounds(d), now: 1750000000000
+  });
+  s.state = D.publicState(d, 1750000000000);
+  const v = P.validateEnvelope(env({ type: 'game', payload: GS.toWire(s, 1750000000000) }));
+  assert.equal(v.ok, true, '8 人画猜 state 应通过：' + v.reason);
+  assert.ok(v.size <= P.MAX_BYTES.game, '实际 ' + v.size + ' 字节，上限 ' + P.MAX_BYTES.game);
+});
+
+test('draw 类型装得下 30 点 + 元数据', () => {
+  assert.ok(P.TYPES.has('draw'));
+  assert.equal(P.COST.draw, 1);
+  const pts = [];
+  for (let i = 0; i < 30; i++) pts.push([1000 - i, i]);
+  const payload = { gid: 'g-abcdefgh', op: 'add', sid: 'stroke-123456', c: 7, w: 8, pts: pts };
+  const v = P.validateEnvelope(env({ type: 'draw', payload: payload }));
+  assert.equal(v.ok, true, '笔迹分片应通过：' + v.reason);
+  assert.ok(v.size <= 2048, '实际 ' + v.size + ' 字节');
+});

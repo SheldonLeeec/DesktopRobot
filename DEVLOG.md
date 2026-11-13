@@ -49,6 +49,14 @@ node tools/devlog.js check              # 对比 git 提交，找有没有改了
 
 <!-- 新条目插在下面这一行之后，最新的在最上面 -->
 
+### 2026-11-14 · WorkBuddy · 房间小游戏 M2/M3：猜拳 / 五子棋 / 你画我猜
+
+- **改了什么**：新增 `game-session.js`、`game-rps.js`、`game-gomoku.js`、`game-draw.js`、`game-words.js`（200 词）、`draw-codec.js`、`peer-game.js`、`renderer/peer-game.js`；协议加 `game`（≤1024 B）与 `draw`（≤2048 B，独立限流桶）。
+- **用户看到什么**：聊天页 🎮 进大厅；发起后房间里的人收到邀请，接受即开局；猜拳三局两胜、先承诺后揭晓；五子棋 15×15、每步 60 秒、可认输/重开；画猜 2–8 人、轮流出题、画笔/橡皮/撤销/清屏、按剩余时间计分。
+- **为什么**：路线图 M2/M3；给已经在房间里的人一个不必找话题的理由，同时为火花系统提供 `game` 事件源。
+- **影响面**：`npm test` 597 → **639**；新增 5 个逻辑测试 + 1 个真窗口 UI 测试；`main.js` +55（本功能预算 +80），`peer-panel.js` +0；真机双实例与 8 人压测未验。
+- **详见**：`docs/peer-game-spec.md` §11（含快照、掉线、重连的差距清单）
+
 ### 2026-11-14 · WorkBuddy · 联机自习室 M1：房间里的共享倒计时
 
 - **改了什么**：新增 `study-session.js`（纯状态机）、`peer-study.js`（主进程权威 + 10 秒校准广播）、`renderer/peer-study.js`（聊天页活动条与发起面板）；协议加 `study` 类型（≤1024 B）；`peer-net` 只转发，`peer-panel.js` 一行未改。

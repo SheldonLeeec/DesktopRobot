@@ -70,6 +70,9 @@
        这里放宽到 220 片（约 1.7MB）突发，之后 60 片/秒，
        真正的上限在收端：同时 6 张、单张 4MB、45 秒超时。 */
     imgLimiter: new P.RateLimiter({ capacity: 220, refillPerSec: 60 }),
+    /* 画猜笔迹 10Hz：用默认 40 容量的桶会在第 40 个包开始整段丢。
+       单独放宽到 120 个突发、20/s 回填，仍然只给 draw 一种类型用。 */
+    drawLimiter: new P.RateLimiter({ capacity: 120, refillPerSec: 20 }),
     anchor: null,
     sessionStart: 0,
     joinedAt: 0,          // 墙上时间（ms）：用来判断对面是「本来就在」还是「跟我一起到」
@@ -1091,7 +1094,8 @@
 
     const cost = P.COST[env.type] == null ? 1 : P.COST[env.type];
     const media = env.type === 'img' || env.type === 'voice';
-    const bucket = media ? S.imgLimiter : S.limiter;
+    /* 笔迹单独一只桶：10Hz 的峰值用聊天那只桶会整批丢包。 */
+    const bucket = media ? S.imgLimiter : (env.type === 'draw' ? S.drawLimiter : S.limiter);
     if (!bucket.take(peerId, media ? 1 : cost, performance.now())) {
       log('rate-limited:' + env.type);
       return;
@@ -1193,6 +1197,14 @@
          这里不落成员表、不记账 —— host 之外的任何结论都不可信。 */
       case 'study':
         api.peerCommand('study-in', { payload: env.payload, fp: fp }).catch(() => {});
+        break;
+
+      /* 游戏：状态和规则都由主进程判，渲染层只转发。 */
+      case 'game':
+        api.peerCommand('game-in', { payload: env.payload, fp: fp }).catch(() => {});
+        break;
+      case 'draw':
+        api.peerCommand('game-draw-in', { payload: env.payload, fp: fp }).catch(() => {});
         break;
 
       case 'action':
@@ -1575,6 +1587,12 @@
        只有主进程会调；payload 已经过 study-session 的清洗。 */
     if (action === 'study-out') {
       return { ok: send('study', cmd.payload || {}, { eventId: eid() }) };
+    }
+    if (action === 'game-out') {
+      return { ok: send('game', cmd.payload || {}, { to: cmd.to || '', eventId: eid() }) };
+    }
+    if (action === 'game-draw-out') {
+      return { ok: send('draw', cmd.payload || {}, { to: cmd.to || '', eventId: eid() }) };
     }
     if (action === 'connect') return connect(cmd);
     /* 设置页改完开关，主进程把新值推过来，当前会话立刻生效，不用重连。 */
