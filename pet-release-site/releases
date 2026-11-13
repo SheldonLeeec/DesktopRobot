@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.29.1",
+    "tag_name": "pet-v0.29.2",
     "draft": false,
     "prerelease": false,
-    "body": "群成员名册：离线成员也显示；离开后人数不再像实时",
+    "body": "群邀请回执与寿命：待加入可重发、右键撤回，失败有原因",
     "assets": [
       {
-        "name": "desktop-pet-0.29.1.zip",
-        "browser_download_url": "desktop-pet-0.29.1.zip",
-        "size": 731438
+        "name": "desktop-pet-0.29.2.zip",
+        "browser_download_url": "desktop-pet-0.29.2.zip",
+        "size": 734165
       },
       {
-        "name": "desktop-pet-0.29.1.json",
-        "browser_download_url": "desktop-pet-0.29.1.json",
-        "size": 18554
+        "name": "desktop-pet-0.29.2.json",
+        "browser_download_url": "desktop-pet-0.29.2.json",
+        "size": 18560
       },
       {
-        "name": "desktop-pet-0.29.1.sig",
-        "browser_download_url": "desktop-pet-0.29.1.sig",
+        "name": "desktop-pet-0.29.2.sig",
+        "browser_download_url": "desktop-pet-0.29.2.sig",
         "size": 86
       }
     ]
