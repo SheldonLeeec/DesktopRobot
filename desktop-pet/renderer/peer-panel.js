@@ -2075,11 +2075,14 @@
   async function flushGroupName() {
     const inp = $('giName');
     if (!inp) return;
-    const g = currentGroup();
+    /* 用「这一屏渲染时的群号」，不是 currentGroup()：用户改完 A 群名直接
+       去点 B 群时，currentGroup() 已经是 B，会把 A 的名字写到 B 上。 */
+    const roomId = String($('giBody').dataset.room || '');
+    const g = groupRows.find((x) => x.roomId === roomId);
     if (!g || g.lobby) return;
     const v = String(inp.value || '').trim();
     if (v === String(g.alias || '')) return;
-    const r = await cmd('groups-rename', { roomId: g.roomId, alias: v });
+    const r = await cmd('groups-rename', { roomId: roomId, alias: v });
     if (r && r.ok) { await loadGroups(); groupSig = ''; renderSideGroups(); }
   }
 
@@ -2112,6 +2115,7 @@
     /* 正在输入群名/昵称时不要重画，否则光标和未提交的内容会被吞掉 */
     if (!force && document.activeElement && $('giBody').contains(document.activeElement)) return;
     giSig = sig;
+    $('giBody').dataset.room = String(g.roomId || '');
     const members = '<div class="g-members">' +
       '<div class="gm" data-card-fp="' + esc(selfFp) + '" title="这是你">' +
       avatarHtml({ fp: selfFp || 'self', nick: selfNick, av: selfProfile.av }, 'on') +
