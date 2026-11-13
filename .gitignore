@@ -5,6 +5,8 @@
 _thumbs/
 *.tmp
 *.log
+# 工作区归档：临时脚本、设计预览图、一次性原型页。只保留在本地，不进仓库
+/_scratch/
 _s*.html
 _test*.html
 _diag.html

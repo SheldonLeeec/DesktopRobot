@@ -89,7 +89,7 @@ pet-release-site/       ← 下载页 + 所有安装包 + 索引（会被整个�
 ```bash
 # ① 回归
 cd desktop-pet
-npm test                                  # 期望 251 通过
+npm test                                  # 期望 563 通过
 ./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 期望 11 项 PASS
 
 # ② 落版（DEVLOG 落成分割线）并取一句话说明
@@ -220,11 +220,20 @@ done
 
 ```bash
 cd desktop-pet
-npm test                                                          # 逻辑回归
+npm test                                                          # 逻辑回归（期望 563 通过）
+npm run check                                                     # 结构体检（大文件 / 死代码 / 重复）
 ./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 设置页交互
 ./node_modules/electron/dist/electron.exe tools/audit-ui.js       # 文字对比度（<3 会列出来）
 ./node_modules/electron/dist/electron.exe tools/shot-windows.js   # 各窗口截图到 %TEMP%\qc-shots
 ```
+
+`npm run check` 只报告、不阻塞；发版前跑 `npm run check:strict`，有未登记的
+ERROR（单文件 >3000 行）就退出 1。当前基线是 `main.js` 和 `renderer/peer-panel.js`
+两个 ERROR，详见 `docs/code-health-2026-11-13.md`。
+
+**加新东西时别再往 `main.js` / `peer-panel.js` 里堆。** 新增主进程能力放独立模块，
+在 `main.js` 只留一行 `require`；新增面板功能放 `renderer/` 的独立脚本，
+在 `peer-panel.js` 只留入口。两个文件现在都在「只减不增」状态。
 
 `shot-windows.js` 支持环境变量覆盖皮肤，方便单套验收：
 
