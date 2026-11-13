@@ -55,6 +55,15 @@ node tools/devlog.js check              # 对比 git 提交，找有没有改了
 
 ## 桌宠 0.29.1 · 2026-11-13 · 已发布
 
+### 2026-11-13 · WorkBuddy · 0.29.1 修双击进群
+
+- **改了什么**：群行单击改为延时 230ms 执行浏览；双击取消定时器并 `groups-join`；大厅保持单击立即进入；
+  `showTab` 会清掉待执行的单击，避免切页后被拉回聊天。抽出 `joinGroupRow` / `browseGroup`，加在途去重。
+- **为什么**：真实鼠标双击进不去。单击立刻 `renderSideGroups` 把行节点换掉，第二次点击落在新节点，dblclick 不触发；
+  之前的 UI 测试直接 `dispatchEvent('dblclick')`，绕过了点击序列，所以没发现。
+- **验证**：CDP 发真实 `Input.dispatchMouseEvent`（clickCount 1/2）复现旧版失败、新版成功进群。
+- **详见**：无
+
 ### 2026-11-13 · WorkBuddy · 0.29.1 大厅当作真正的联机大厅
 
 - **改了什么**：大厅上限 8 → 16；`chooseBoot` 不再被 `peerJoinIntent` 挡住（退过群也照样进大厅）；

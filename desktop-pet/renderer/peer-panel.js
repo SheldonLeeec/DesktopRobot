@@ -928,6 +928,9 @@
   /* ---------------- 页签 ---------------- */
 
   function showTab(name) {
+    /* 单击群行后 230ms 内切到别的页签：别让那次浏览把页面又拉回聊天 */
+    clearTimeout(groupClickTimer);
+    groupClickTimer = 0;
     /* 切页时收起群信息抽屉，别让它盖在新页面上 */
     closeGroupInfo();
     /* 私聊是「聊天」页下面的子视图：点任何页签都先退出去 */
@@ -1205,6 +1208,9 @@
   let lastRoomId = '';   // 上一次真正连上的群，用来在被拉进新群时自动切过去
   let groupSig = '';
   let browseSig = '';
+  /* 群行单击延时器 / 正在加入的群：声明放这里，showTab 初始化时就能安全清掉 */
+  let groupClickTimer = 0;
+  let joiningRoom = '';
 
   /* 指纹 -> 稳定色相：只差一两个字符也要落到很远的色相上。 */
   function hueOf(seed) {
@@ -2225,44 +2231,70 @@
     }
   });
 
-  /* 群行的单击 / 双击：单击只切浏览，双击才连。 */
+  /* 群行的单击 / 双击：单击只切浏览，双击才连。
+     注意：单击不能立刻重绘列表 —— 第一下就把 <div> 换掉的话，第二下落在
+     新节点上，浏览器不会派发 dblclick，双击就永远进不去（真实鼠标才复现）。
+     所以单击延后 230ms 执行，双击一到就取消它。 */
   async function joinGroupRow(roomId) {
+    if (joiningRoom === roomId) return false;
+    joiningRoom = roomId;
     groupBrowsing = roomId;
     groupSig = '';
     renderSideGroups();
     renderChatHead();
-    const r = await cmd('groups-join', { roomId: roomId });
-    if (!r || !r.ok) { toast((r && r.reason) || '加入失败', 'bad'); return false; }
-    waitJoin();
-    poll();
-    return true;
+    try {
+      const r = await cmd('groups-join', { roomId: roomId });
+      if (!r || !r.ok) { toast((r && r.reason) || '加入失败', 'bad'); return false; }
+      waitJoin();
+      poll();
+      return true;
+    } finally {
+      joiningRoom = '';
+    }
   }
 
-  $('sideGroups').addEventListener('click', async (e) => {
-    const row = e.target.closest('[data-group]');
-    if (!row) return;
-    groupBrowsing = row.dataset.group;
+  function browseGroup(roomId) {
+    groupBrowsing = roomId;
     groupSig = '';
     renderSideGroups();
     renderChatHead();
-    const g = groupRows.find((x) => x.roomId === groupBrowsing);
+    const g = groupRows.find((x) => x.roomId === roomId);
     const liveId = groupActive || String((lastStatus && lastStatus.roomId) || '');
     const live = !!(g && g.roomId === liveId && lastStatus && lastStatus.joined);
-    /* 大厅是公共入口：单击直接进去（从别的群回大厅也是一步），
-       不需要像自己的群那样双击确认 —— 它没有“只浏览本地记录”的意义。 */
-    if (g && g.lobby && !live) {
-      showTab('chat');
-      await joinGroupRow(g.roomId);
-      return;
-    }
     if (live) showTab('chat');
     else if (g) { showTab('chat'); loadBrowse(g.roomId); }
     /* 立刻切视图，不等下一轮 900ms 轮询：单击要马上有反应 */
     if (lastStatus) { renderStatus(lastStatus); renderMembers(lastStatus); }
+  }
+
+  $('sideGroups').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-group]');
+    if (!row) return;
+    const roomId = row.dataset.group;
+    const g = groupRows.find((x) => x.roomId === roomId);
+    const liveId = groupActive || String((lastStatus && lastStatus.roomId) || '');
+    const live = !!(g && g.roomId === liveId && lastStatus && lastStatus.joined);
+    /* 大厅是公共入口：单击直接进去（从别的群回大厅也是一步），
+       不需要等双击判定 —— 它没有“只浏览本地记录”的意义。 */
+    if (g && g.lobby) {
+      clearTimeout(groupClickTimer);
+      groupClickTimer = 0;
+      if (live) showTab('chat');
+      else joinGroupRow(roomId);
+      return;
+    }
+    clearTimeout(groupClickTimer);
+    groupClickTimer = setTimeout(() => {
+      groupClickTimer = 0;
+      browseGroup(roomId);
+    }, 230);
   });
+
   $('sideGroups').addEventListener('dblclick', async (e) => {
     const row = e.target.closest('[data-group]');
     if (!row) return;
+    clearTimeout(groupClickTimer);
+    groupClickTimer = 0;
     const roomId = row.dataset.group;
     const liveId = groupActive || String((lastStatus && lastStatus.roomId) || '');
     if (roomId === liveId && lastStatus && lastStatus.joined) { showTab('chat'); return; }
