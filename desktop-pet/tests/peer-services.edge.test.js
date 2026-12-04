@@ -701,3 +701,48 @@ test('关系：重启后关系与称呼都还在', () => {
   assert.equal(svc2.status().bonds.length, 1);
   assert.equal(svc2.status().bonds[0].nickname, '小满');
 });
+
+/* ---------------- 房间状态的一帧延迟 ---------------- */
+/* 面板上的 joined 来自渲染层快照，偶尔会比 peers 晚一帧；
+   只认 joined 会把「人明明在房里」判成没进房，直接弹出「先加入房间」。 */
+
+test('自习室：joined 还没同步但 peers 已在，仍算在房间里', () => {
+  const { svc } = studyRig({ room: { joined: false, roomId: 'r', peers: [{ fp: B, nick: '阿满' }] } });
+  const st = svc.status();
+  assert.equal(st.room.joined, true, '有同房的人就该算在房里');
+  assert.equal(st.canStart, true);
+  assert.equal(svc.create({}).ok, true, 'create 也要认 peers');
+});
+
+test('自习室：真的不在房间时不装懂', () => {
+  const { svc } = studyRig({ room: { joined: false, roomId: '', peers: [] } });
+  assert.equal(svc.status().room.joined, false);
+  assert.equal(svc.status().canStart, false);
+  assert.equal(svc.create({}).reason, 'not-in-room');
+});
+
+test('小游戏：joined 晚一帧也能发起；邀请过期后 canInvite 恢复', () => {
+  const { svc, box } = gameRig(A, B, { room: { joined: false, roomId: 'r', peers: [{ fp: B, nick: '阿满' }] } });
+  assert.equal(svc.status().room.joined, true);
+  assert.equal(svc.status().canInvite, true);
+  assert.equal(svc.inviteGame('rps').ok, true);
+  assert.equal(svc.status().canInvite, false, '邀请还挂着时不能再发');
+  box.now += 31 * 1000;
+  /* 过了 30 秒邀请自动失效：不能因为一个过期对象把入口永久关掉 */
+  assert.equal(svc.status().canInvite, true);
+  assert.equal(svc.inviteGame('gomoku').ok, true);
+});
+
+test('状态查询永不抛：内部数据坏掉也要给可解释的 reason', () => {
+  const g = gameRig(A, B);
+  g.svc.session = { players: null };
+  const gr = g.svc.status();
+  assert.equal(gr.ok, false);
+  assert.equal(gr.reason, 'status-fail');
+
+  const s = studyRig();
+  s.svc.getRoom = () => { throw new Error('boom'); };
+  const sr = s.svc.status();
+  assert.equal(sr.ok, false);
+  assert.equal(sr.reason, 'status-fail');
+});

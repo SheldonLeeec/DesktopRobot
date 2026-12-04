@@ -378,3 +378,86 @@ test('连接词和单位不会把正常句子误判成「没认出来」', () =>
   assert.equal(parseMeal('喝了50克蛋白粉').unexplained, false);
   assert.equal(parseMeal('早饭一碗米饭，两个鸡蛋，半碗面条').unexplained, false);
 });
+
+/* ---------------- 提醒开关：每一个都必须真的挡住发送 ---------------- */
+
+/* 把除 keep 以外的提醒全部关掉，只留要测的那一条 */
+const only = (keep, nowFn) => {
+  const s = {
+    remindWater: false, remindFruit: false, remindVeg: false,
+    remindProtein: false, remindLog: false, remindEmptyCalorie: false,
+    remindDaily: false, remindMicro: false
+  };
+  for (const k of keep) s[k] = true;
+  return new DietEngine({ settings: s }, nowFn || now);
+};
+
+test('饭点记录提醒：关掉之后早/午/晚都不再催', () => {
+  for (const [hm, kind] of [['09:40', 'log-breakfast'], ['13:40', 'log-lunch'], ['20:10', 'log-dinner']]) {
+    const on = only(['remindLog']);
+    assert.ok(on.dueDietReminders(at('2026-11-05T' + hm + ':00')).some((r) => r.kind === kind),
+      kind + ' 应该提醒');
+
+    const off = only(['remindLog']);
+    off.data.settings.remindLog = false;
+    const due = off.dueDietReminders(at('2026-11-05T' + hm + ':00'));
+    assert.ok(!due.some((r) => r.kind.startsWith('log-')), '关了还催 ' + kind + '：' + JSON.stringify(due));
+  }
+});
+
+test('饮食提醒总开关：一条都不发', () => {
+  const e = new DietEngine({ settings: { remindDiet: false } }, now);
+  for (const t of ['2026-11-05T09:40:00', '2026-11-05T13:40:00', '2026-11-05T20:10:00', '2026-11-05T21:10:00']) {
+    assert.deepEqual(e.dueDietReminders(at(t)), [], t + ' 应该完全安静');
+  }
+  /* 记录本身不受影响：关掉提醒照样能记 */
+  e.addMeal({ slot: 'dinner', items: [{ name: '米饭', grams: 150 }] });
+  assert.equal(e.summary().meals.length, 1);
+});
+
+test('空热量提醒：单独可关', () => {
+  const make = (on) => {
+    const e = only(['remindEmptyCalorie']);
+    e.data.settings.remindEmptyCalorie = on;
+    e.addMeal({ slot: 'snack', items: [{ name: '奶茶', grams: 500 }, { name: '面包', grams: 140 }, { name: '方便面', grams: 200 }] });
+    return e.dueDietReminders(at('2026-11-05T19:00:00')).map((r) => r.kind);
+  };
+  assert.ok(make(true).includes('empty'), '开着应该报空热量');
+  assert.ok(!make(false).includes('empty'), '关了不该报空热量');
+});
+
+test('营养日报：单独可关', () => {
+  const due = (on) => {
+    const e = only(['remindDaily']);
+    e.data.settings.remindDaily = on;
+    return e.dueDietReminders(at('2026-11-05T20:45:00')).map((r) => r.kind);
+  };
+  assert.ok(due(true).includes('daily'), '开着应该有营养日报：' + due(true));
+  assert.deepEqual(due(false), [], '关了应该一条都没有');
+});
+
+test('微量营养提醒：单独可关', () => {
+  const due = (on) => {
+    const e = only(['remindMicro']);
+    e.data.settings.remindMicro = on;
+    return e.dueDietReminders(at('2026-11-05T21:10:00')).map((r) => r.kind);
+  };
+  assert.ok(due(true).includes('micro'), '开着应该有微量提醒：' + due(true));
+  assert.deepEqual(due(false), [], '关了应该一条都没有');
+});
+
+test('老的 diet-state 没有新字段：按默认开着处理', () => {
+  /* 0.29.x 之前存的 settings 里没有 remindDiet / remindDaily */
+  const e = new DietEngine({ settings: { remindLog: true } }, now);
+  assert.equal(e.data.settings.remindDiet, true);
+  assert.equal(e.data.settings.remindDaily, true);
+  assert.ok(e.dueDietReminders(at('2026-11-05T20:10:00')).length > 0);
+});
+
+test('settings 命令能写入新开关（总开关 / 日报）', () => {
+  const e = mk({});
+  e.command('settings', { remindDiet: false, remindDaily: false });
+  assert.equal(e.data.settings.remindDiet, false);
+  assert.equal(e.data.settings.remindDaily, false);
+  assert.deepEqual(e.dueDietReminders(at('2026-11-05T20:10:00')), []);
+});

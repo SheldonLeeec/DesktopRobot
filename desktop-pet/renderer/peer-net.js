@@ -98,6 +98,7 @@
     fullHinted: false,      // 「本地人数上限比房间小」这次进房已经提示过
     allowDing: true,        // 允许别人叮我（响铃）
     shareActivity: true,    // 把「我正在用什么软件」发给房间里的人
+    hid: false,             // 我自己把桌宠收起来了（主进程通知，见 onPetHidden）
     note: '',               // 我的木牌留言
     updateHintAt: new Map(),// fp -> 上次提醒他更新的时间（接收端防刷）
     activity: { k: '', n: '' },
@@ -200,6 +201,8 @@
 
   const pendingReceipts = new Map();
   const resultLabels = { off: '未开启互动权限', deny: '拒绝接收互动', panic: '已开启紧急停止',
+    /* 对方收起了桌宠：不是失败，是「人不在」。说清楚，别让对方反复重试。 */
+    hidden: '对方正在隐身，这次先不打扰',
     cooldown: '对方设置了恶作剧间隔，请稍后再试', hour: '已达到对方设置的每小时上限', blocked: '当前窗口受保护',
     'no-window': '没有可操作的前台窗口', maximized: '前台窗口已最大化或最小化，请先还原窗口',
     'rect-fail': '无法读取窗口位置', 'restore-failed': '窗口未能归位', 'not-moved': '系统未允许移动窗口',
@@ -325,6 +328,9 @@
       tags: S.tags,
       act: S.activity.k,
       actn: S.activity.n,
+      /* 进房时就已经收着桌宠的人（从面板里进房很容易这样）：
+         带着 hid 握手，对面不用等第一次心跳就知道我在隐身。 */
+      hid: S.hid ? 1 : 0,
       /* 'ack' 是能力声明：对方据此判断该不该等我回执，
          老版本收到不认识的字符串会直接忽略，不影响兼容。 */
       caps: ['chat', 'duo', 'pat', 'ack', 'img', 'voice', 'recall', 'note', 'act', 'ding']
@@ -471,6 +477,7 @@
             md: p.md,
             mv: p.mv,
             away: p.away,
+            hid: p.hid || 0,
             note: p.note || '',
             bio: p.bio || '',
             tags: Array.isArray(p.tags) ? p.tags : [],
@@ -1220,6 +1227,9 @@
         break;
 
       case 'effect':
+        /* 我在隐身：摸头这类「看得见的互动」不该照单全收 ——
+           对方点的是屏幕上那只，而我这只已经收起来了。回执如实说。 */
+        if (env.payload.k === 'pat' && S.hid) { receipt(env, fp, { ok: false, why: 'hidden' }); break; }
         if (env.payload.k === 'pat') { S.events.push({ k: 'pat', fp: fp }); noteInteract(fp); receipt(env, fp, { ok: true }); }
         /* 「他那边有提醒」：只有信号，没有文字 */
         else if (env.payload.k === 'notice') S.events.push({ k: 'notice', fp: fp });
@@ -1253,12 +1263,18 @@
         break;
 
       case 'duo':
+        /* 隐身时不做双人动作：击掌要两只真的碰到一起，
+           我这边连自己都不在屏幕上，演出来只会是一只半透明的鬼在挥手。 */
+        if (S.hid) { receipt(env, fp, { ok: false, why: 'hidden' }); break; }
         S.events.push({ k: 'duo', fp: fp, id: String(env.payload.id || 'duo_wave').slice(0, 24) });
         noteInteract(fp);
         receipt(env, fp, { ok: true });
         break;
 
       case 'prank':
+        /* 隐身时直接把门关上，连主进程都不进：L2/L3 会晃窗口、抢鼠标，
+           而我的窗口根本不在屏幕上。 */
+        if (S.hid) { receipt(env, fp, { ok: false, why: 'hidden' }); break; }
         /* 恶作剧不在渲染层做授权：一律交给主进程判断，
            它掌握配置、频控和系统执行器。 */
         try {
@@ -1341,6 +1357,9 @@
       md: el.dataset.mood || '',
       mv: el.dataset.walk === '1' ? 1 : 0,
       away: document.hidden ? 1 : 0,
+      /* 隐身（自己收起了桌宠）。和 away 分开：away 是「窗口不可见」,
+         这个是「我主动躲起来」，对面据此画半透明 + 标「隐身中」。 */
+      hid: S.hid ? 1 : 0,
       note: S.note,
       act: S.shareActivity ? S.activity.k : '',
       actn: S.shareActivity ? S.activity.n : ''
@@ -1352,7 +1371,7 @@
       if (Math.abs(cur.nx - last.nx) > 0.002) changed = true;
       if (Math.abs(cur.ny - last.ny) > 0.002) changed = true;
       if (cur.st !== last.st || cur.md !== last.md ||
-          cur.mv !== last.mv || cur.away !== last.away ||
+          cur.mv !== last.mv || cur.away !== last.away || cur.hid !== last.hid ||
           cur.note !== last.note || cur.act !== last.act || cur.actn !== last.actn) changed = true;
     }
     const since = now - S.lastPoseAt;
@@ -1899,6 +1918,19 @@
 
   api.onAnchor((a) => { S.anchor = a; });
   api.onPeerCmd((cmd) => { try { Q.peer.command(cmd); } catch (e) {} });
+
+  /* 主进程说「桌宠收起来了 / 叫回来了」。立刻泵一次，别等下一个心跳：
+     对面看到半透明的时机，应该和我按下热键差不多同一秒。 */
+  try {
+    if (api.onPetHidden) {
+      api.onPetHidden((d) => {
+        const on = !!(d && d.on);
+        if (S.hid === on) return;
+        S.hid = on;
+        if (S.on) pumpState(true);
+      });
+    }
+  } catch (e) {}
 
   /* ---------------- 我正在用什么 ----------------
    * app-watch 只在「换了前台软件」时推一条；这里只记类别和软件名，

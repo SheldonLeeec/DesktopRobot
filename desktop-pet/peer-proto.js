@@ -420,6 +420,9 @@
         peerId: peerId,
         fp: '', nick: '', skin: 'blue', wear: {}, petScale: 1, area: null, caps: [],
         nx: 0.5, ny: 0.9, st: 'idle', md: '', mv: 0, away: 0,
+        /* 他主动收起了桌宠（隐身）。0/1 —— 和 away（窗口不可见）不是一回事：
+           away 是「人不在电脑前」，hid 是「人在，但不想露脸」。 */
+        hid: 0,
         note: '', act: '', actn: '',
         ver: '',
         bio: '', tags: [], av: null,
@@ -465,6 +468,8 @@
           p.bio = sanitizeText(q.bio, 40);
           p.tags = sanitizeTags(q.tags);
           p.av = sanitizeAvatar(q.av);
+          /* 握手时就已经隐身的人：老版本没有这个字段，读到 undefined 就是 0。 */
+          p.hid = q.hid ? 1 : 0;
           if (p.state === PEER_STATE.AUTH) p.state = PEER_STATE.ARRIVING;
           break;
 
@@ -480,6 +485,8 @@
           p.note = sanitizeText(q.note, 24);
           p.act = str(q.act, 16);
           p.actn = sanitizeText(q.actn, 24);
+          /* 隐身随每次 state 心跳同步；不写会「收起一次就一直显示隐身」。 */
+          p.hid = q.hid ? 1 : 0;
           p.lastAt = Number.isFinite(q.at) ? q.at : p.lastAt;
           if (p.state === PEER_STATE.AUTH || p.state === PEER_STATE.ARRIVING) {
             p.state = PEER_STATE.PRESENT;
@@ -550,6 +557,7 @@
         peerId: p.peerId, fp: p.fp, nick: p.nick, skin: p.skin,
         wear: Object.assign({}, p.wear), petScale: p.petScale, area: p.area, caps: p.caps.slice(),
         nx: p.nx, ny: p.ny, st: p.st, md: p.md, mv: p.mv, away: p.away,
+        hid: p.hid ? 1 : 0,
         note: p.note, act: p.act, actn: p.actn, ver: p.ver,
         bio: p.bio, tags: p.tags.slice(), av: p.av ? Object.assign({}, p.av) : null,
         state: p.state, lastSeen: p.lastSeen

@@ -173,6 +173,22 @@ test('标灰后收到 state 立刻复活', () => {
   assert.equal(t.snapshot('p1').state, 'present');
 });
 
+test('hid（隐身）随 hello / state 同步，取消后要能回到 0', () => {
+  const t = new P.PeerTable({ max: 4 });
+  t.add('p1', 0);
+  /* 握手时就已经收着桌宠的人：别人一进来就该看到他半透明 */
+  t.apply('p1', env({ type: 'hello', payload: { fp: 'abc', nick: '阿满', hid: 1 } }), 10);
+  assert.equal(t.snapshot('p1').hid, 1);
+
+  /* 普通心跳没带 hid 就是「露脸了」——不能留着上一轮的 1 不放 */
+  t.apply('p1', env({ type: 'state', payload: { nx: 0.5, ny: 0.9 } }), 20);
+  assert.equal(t.snapshot('p1').hid, 0);
+
+  t.apply('p1', env({ type: 'state', payload: { nx: 0.5, ny: 0.9, hid: 1 } }), 30);
+  assert.equal(t.snapshot('p1').hid, 1, '收起桌宠要立刻广播出去');
+  assert.equal(t.snapshot('p1').state, 'present', '隐身不影响在线状态');
+});
+
 test('坐标归一化后落在 0.02 到 0.98 之间', () => {
   const a = { x: 0, y: 0, width: 1920, height: 1080 };
   const n = P.normalizeAnchor({ x: -50, y: 2000 }, a);

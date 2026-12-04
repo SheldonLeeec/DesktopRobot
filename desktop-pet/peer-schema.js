@@ -42,6 +42,10 @@
     peerAutoStart:  { type: 'bool',   def: true },
     peerMaxPeople:  { type: 'int',    min: 2, max: 8, def: 4 },
     peerShowPeers:  { type: 'bool',   def: true },
+    /* 收起自己的桌宠（Ctrl+Alt+H）时，朋友们的桌宠和特效也一起收起来。
+       默认开：想「清空屏幕」的时候，只剩别人的宠物在桌面上晃是最烦的。
+       关掉的人保留旧行为 —— 只藏自己。 */
+    peerHideAll:    { type: 'bool',   def: true },
     peerNoCapture:  { type: 'bool',   def: true },
     peerIdleHide:   { type: 'bool',   def: true },
     peerEntrance:   { type: 'enum',   values: ['random', 'portal', 'door', 'edge', 'comet', 'beam', 'bloom'], def: 'random' },

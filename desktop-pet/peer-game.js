@@ -119,7 +119,17 @@ class GameService {
 
   /* ---------------- 对外状态 ---------------- */
 
+  /* 状态查询是纯读：任何内部异常都不该让面板变成「什么都没有」。
+     包一层，把原因留在日志里，面板则能拿到可解释的 reason。 */
   status(afterSeq) {
+    try { return this._status(afterSeq); }
+    catch (e) {
+      this.log('game-status-fail:' + String((e && e.message) || e).slice(0, 100));
+      return { ok: false, reason: 'status-fail' };
+    }
+  }
+
+  _status(afterSeq) {
     const now = this.clock();
     const room = this.room();
     const v = GS.view(this.session);
@@ -137,15 +147,19 @@ class GameService {
     }
     const after = Math.max(0, Number(afterSeq) || 0);
     const events = this.events.filter((e) => e.seq > after).slice(-400);
+    /* 有同房的人就说明已经在房里：joined 这一位来自渲染层的快照，
+       偶尔会比 peers 晚到一帧。只认 joined 会把「人在房里」判成没进房。 */
+    const inRoom = !!(room.joined || room.peers.length);
+    const pending = !!(this.invite && this.invite.expiresAt > now);
     return {
       ok: true,
       view: v,
-      room: { joined: room.joined, roomId: room.roomId, count: room.peers.length },
+      room: { joined: inRoom, roomId: room.roomId, count: room.peers.length },
       /* 已经开局就不再展示旧邀请：否则第三人会对着一个「接受」按钮反复点。 */
-      invite: (!this.session && this.invite && this.invite.expiresAt > now) ? Object.assign({}, this.invite, {
+      invite: (!this.session && pending) ? Object.assign({}, this.invite, {
         mine: this.invite.fromFp === this.self().fp
       }) : null,
-      canInvite: !!(room.joined && room.peers.length && !this.session && !this.invite),
+      canInvite: !!(inRoom && room.peers.length && !this.session && !pending),
       needsSnapshot: after === 0 && this.strokes.length > 0,
       snapshot: after === 0 ? Codec.normalize(this.strokes) : null,
       snapVersion: this.snapVersion || 0,
@@ -170,7 +184,7 @@ class GameService {
     const me = this.self();
     const room = this.room();
     if (!me.fp) return { ok: false, reason: 'no-identity' };
-    if (!room.joined) return { ok: false, reason: 'not-in-room' };
+    if (!room.joined && !room.peers.length) return { ok: false, reason: 'not-in-room' };
     if (!room.peers.length) return { ok: false, reason: 'no-friend' };
     if (this.session) return { ok: false, reason: 'busy' };
     if (GS.KINDS.indexOf(kind) < 0) return { ok: false, reason: 'bad-kind' };

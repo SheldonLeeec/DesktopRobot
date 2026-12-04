@@ -300,51 +300,44 @@ app.whenReady().then(async () => {
     const L = (expr) => js(`window.__L.${expr}`);
     await js(HELPERS);
 
-    /* ---------- A. 标准窗口：两条活动条同时出现 ---------- */
+    /* ---------- A. 标准窗口：标题栏只多两颗小药丸，不再有活动条 ---------- */
     const tab = await L('r("#tab-chat")');
     assert.ok(tab && tab.w > 200, '聊天区要有尺寸');
-    assert.equal(await L('vis("#qcStudyBar")'), true, '自习条要出现');
-    assert.equal(await L('vis("#qgBar")'), true, '游戏条要出现');
-    const sb = await L('r("#qcStudyBar")');
-    const gb = await L('r("#qgBar")');
-    assert.equal(await L(`ov(${JSON.stringify(sb)}, ${JSON.stringify(gb)})`), false, '两条活动条不能重叠');
-    assert.equal(await L(`inside("#qcStudyBar", ${JSON.stringify(tab)})`), true, '自习条不能超出聊天区');
-    assert.equal(await L(`inside("#qgBar", ${JSON.stringify(tab)})`), true, '游戏条不能超出聊天区');
+    assert.equal(await js(`document.getElementById('qcStudyBar') === null`), true, '不该再有自习活动条');
+    assert.equal(await js(`document.getElementById('qgBar') === null`), true, '不该再有游戏活动条');
+    assert.equal(await L('vis("#qcStudyChip")'), true, '有会话时自习药丸要出现');
+    assert.equal(await L('vis("#qgChip")'), true, '有对局时游戏药丸要出现');
+    const sb = await L('r("#qcStudyChip")');
+    const gb = await L('r("#qgChip")');
+    assert.equal(await L(`ov(${JSON.stringify(sb)}, ${JSON.stringify(gb)})`), false, '两颗药丸不能重叠');
+    assert.equal(await L(`inside("#qcStudyChip", ${JSON.stringify(tab)})`), true, '自习药丸不能超出聊天区');
+    assert.equal(await L(`inside("#qgChip", ${JSON.stringify(tab)})`), true, '游戏药丸不能超出聊天区');
 
     for (const sel of ['#tab-chat', 'body', '.app']) {
       const o = await L(`hOver("${sel}")`);
       assert.equal(o.over, false, sel + ' 不该出现横向滚动：' + JSON.stringify(o));
     }
-    for (const sel of ['#qcStudyBar .qs-title', '#qcStudyBar .qs-sub', '#qgBar .qg-title', '#qgBar .qg-sub']) {
-      const o = await L(`textOver("${sel}")`);
-      assert.equal(o.over, false, sel + ' 文字应省略而不是撑破：' + JSON.stringify(o));
-    }
     const logH = (await L('r("#tab-chat .logwrap")')).h;
-    assert.ok(logH > 120, '两条活动条之后消息区仍要有高度，实际 ' + logH);
+    assert.ok(logH > 180, '只剩药丸之后消息区应该更高，实际 ' + logH);
 
-    /* 浅色主题下标题必须是深色：防止某次改样式把文字改没了 */
-    const lums = await js(`(() => {
-      const lum = (s) => {
-        const m = /rgb\\((\\d+),\\s*(\\d+),\\s*(\\d+)/.exec(s || '');
-        if (!m) return -1;
-        const c = [+m[1], +m[2], +m[3]].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-      };
-      const get = (sel) => { const e = document.querySelector(sel); return e ? lum(getComputedStyle(e).color) : -2; };
-      return { study: get('#qcStudyBar .qs-title'), game: get('#qgBar .qg-title') };
-    })()`);
-    assert.ok(lums.study >= 0 && lums.study < 0.35, '自习条标题太浅：' + JSON.stringify(lums));
-    assert.ok(lums.game >= 0 && lums.game < 0.35, '游戏条标题太浅：' + JSON.stringify(lums));
+    /* 药丸上的字不能被压没：宽度至少放得下时间 */
+    assert.ok(sb.w >= 44 && gb.w >= 44, '药丸不能窄到看不清：' + JSON.stringify({ sb, gb }));
 
     /* ---------- B. 自习详情：8 人 + 24 字昵称 ---------- */
-    await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+    await js(`document.getElementById('qcStudyChip').click()`);
     await wait(500);
     assert.equal(await L('vis("#qcStudySheet")'), true);
+    /* 弹层以整个面板为坐标（不是聊天区）：切页签不消失，窗口缩放也不跑位。
+       注意 .app 有主题边框，inset:0 落在它的 padding box 里，所以只比包含关系。 */
+    const app0 = await L('r(".app")');
     const sheet = await L('r("#qcStudySheet")');
-    assert.equal(await L(`inside("#qcStudySheet", ${JSON.stringify(tab)})`), true, '自习弹层不能超出聊天区');
+    assert.equal(await L(`inside("#qcStudySheet", ${JSON.stringify(app0)})`), true, '自习弹层不能超出面板');
+    assert.ok(sheet.w > tab.w + 10, '弹层要覆盖整个面板而不是只有聊天区：' + sheet.w + ' vs ' + tab.w);
     const card = await L('r("#qcStudySheet .qs-card")');
-    assert.ok(card.w <= tab.w, '卡片宽度不能超过聊天区');
-    assert.ok(card.h <= tab.h + 1, '卡片高度不能超过聊天区：' + card.h + ' vs ' + tab.h);
+    /* 必须是真居中：以前贴底，窗口越高卡片越靠下 */
+    assert.ok(Math.abs((card.l + card.r) / 2 - (sheet.l + sheet.r) / 2) < 2, '卡片要水平居中：' + JSON.stringify(card));
+    assert.ok(Math.abs((card.t + card.b) / 2 - (sheet.t + sheet.b) / 2) < 2, '卡片要垂直居中：' + JSON.stringify(card));
+    assert.ok(card.h <= sheet.h + 1, '卡片高度不能超过弹层：' + card.h + ' vs ' + sheet.h);
     assert.ok(card.w >= 260, '窄窗口下卡片也不能被压没：' + card.w);
 
     const rows = await L('rs("#qsBody .qs-m")');
@@ -370,7 +363,10 @@ app.whenReady().then(async () => {
     for (const b of btns) assert.ok(b.r <= card.r + 1 && b.b <= card.b + 1, '按钮不能超出卡片');
 
     /* ---------- C. 画猜舞台：8 人 + 猜错 + 观战 ---------- */
-    await js(`document.querySelector('#qgBar [data-qg="open"]').click()`);
+    await js(`document.getElementById('qgChip').click()`);
+    await wait(500);
+    assert.equal(await L('vis("#qgMask")'), true, '药丸先打开大厅');
+    await js(`document.querySelector('#qgLobby [data-qg="open"]').click()`);
     await wait(900);
     assert.equal(await L('vis("#qgStage")'), true, '游戏舞台要打开');
     const stage = await L('r("#qgStage")');
@@ -402,7 +398,7 @@ app.whenReady().then(async () => {
     assert.equal(await L('vis("#qgStageClose")'), true, '关闭按钮要在');
 
     /* ---------- D. 叠层：舞台 + 自习弹层 ---------- */
-    await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+    await js(`document.getElementById('qcStudyChip').click()`);
     await wait(400);
     assert.equal(await L('vis("#qcStudySheet")'), true);
     assert.equal(await L('vis("#qgStage")'), true);
@@ -443,11 +439,11 @@ app.whenReady().then(async () => {
       return { tab: { w: Math.round(tr.width) }, bodyOver: tab.scrollWidth > tab.clientWidth + 1, bad: bad.slice(0, 8) };
     })()`);
     assert.equal(overList.bodyOver, false, '窄窗口不能横向滚动：' + JSON.stringify(overList));
-    const sb2 = await L('r("#qcStudyBar")');
-    const gb2 = await L('r("#qgBar")');
-    assert.equal(await L(`ov(${JSON.stringify(sb2)}, ${JSON.stringify(gb2)})`), false, '窄窗口两条活动条仍不能重叠');
-    assert.equal(await L(`inside("#qcStudyBar", ${JSON.stringify(tab2)})`), true);
-    assert.equal(await L(`inside("#qgBar", ${JSON.stringify(tab2)})`), true);
+    const sb2 = await L('r("#qcStudyChip")');
+    const gb2 = await L('r("#qgChip")');
+    assert.equal(await L(`ov(${JSON.stringify(sb2)}, ${JSON.stringify(gb2)})`), false, '窄窗口两颗药丸仍不能重叠');
+    assert.equal(await L(`inside("#qcStudyChip", ${JSON.stringify(tab2)})`), true);
+    assert.equal(await L(`inside("#qgChip", ${JSON.stringify(tab2)})`), true);
     const logH2 = (await L('r("#tab-chat .logwrap")')).h;
     assert.ok(logH2 > 80, '窄矮窗口消息区仍要能看：' + logH2);
 
@@ -458,13 +454,16 @@ app.whenReady().then(async () => {
       console.log('wrote docs/layout-min-bars.png');
     }
 
-    await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+    await js(`document.getElementById('qcStudyChip').click()`);
     await wait(400);
-    const card2 = await L('r("#qcStudySheet .qs-card")');
+    const app2 = await L('r(".app")');
     const sheet2 = await L('r("#qcStudySheet")');
-    assert.ok(card2.w <= tab2.w + 1, '窄窗口卡片不能溢出：' + card2.w + ' vs ' + tab2.w);
-    assert.ok(card2.h <= tab2.h + 1, '矮窗口卡片不能溢出：' + card2.h + ' vs ' + tab2.h);
+    const card2 = await L('r("#qcStudySheet .qs-card")');
+    assert.ok(card2.w <= sheet2.w + 1, '窄窗口卡片不能溢出弹层：' + card2.w + ' vs ' + sheet2.w);
+    assert.ok(card2.h <= sheet2.h + 1, '矮窗口卡片不能溢出弹层：' + card2.h + ' vs ' + sheet2.h);
     assert.ok(card2.w >= 220, '卡片不能被压没：' + card2.w);
+    assert.ok(Math.abs((card2.l + card2.r) / 2 - (app2.l + app2.r) / 2) < 2, '最小窗口里卡片仍要水平居中');
+    assert.ok(Math.abs((card2.t + card2.b) / 2 - (app2.t + app2.b) / 2) < 2, '最小窗口里卡片仍要垂直居中');
     if (process.env.QC_LAYOUT_SHOT) {
       const img = await w.webContents.capturePage();
       fs.writeFileSync(path.resolve(__dirname, '../../docs/layout-min-study.png'), img.toPNG());
@@ -494,30 +493,30 @@ app.whenReady().then(async () => {
     await wait(200);
 
     /* ---------- F. 火花：12 位好友 + 任务 + 30 天日历 ---------- */
-    await js(`document.getElementById('sparkMini').click()`);
+    await js(`window.__qcSpark.open('${SPARK_FPS[1]}')`);
     await wait(500);
     assert.equal(await L('vis("#sparkMask")'), true);
     const spk = await L('r("#sparkMask .spk-card")');
-    assert.ok(spk.w <= tab2.w + 1 && spk.h <= tab2.h + 1, '火花卡片不能溢出：' + JSON.stringify(spk));
+    assert.ok(spk.w <= app2.w + 1 && spk.h <= app2.h + 1, '火花卡片不能溢出面板：' + JSON.stringify(spk));
+    assert.ok(Math.abs((spk.l + spk.r) / 2 - (app2.l + app2.r) / 2) < 2, '火花卡片要水平居中');
+    assert.ok(Math.abs((spk.t + spk.b) / 2 - (app2.t + app2.b) / 2) < 2, '火花卡片要垂直居中');
     assert.equal(await L('hOver("#sparkMask")').then((o) => o.over), false, '火花弹层不能横向滚动');
-    const spkRows = await L('rs("#sparkList .spk-row")');
-    assert.equal(spkRows.length, 12, '12 位好友都要列出');
-    assert.deepEqual(pairOverlaps(spkRows), [], '好友行不能重叠');
+    assert.equal(await js(`document.getElementById('sparkList') === null`), true, '不再有全好友列表');
+    const spkTitle = await js(`document.getElementById('sparkTitle').textContent`);
+    assert.ok(spkTitle.includes('的火花'), '标题要是「和某人」：' + spkTitle);
     const taskRows = await L('rs("#sparkTasks .spk-task")');
     assert.equal(taskRows.length, 5, '今日 3 条 + 本周 2 条');
     assert.deepEqual(pairOverlaps(taskRows), [], '任务行不能重叠');
     const nameInfo = await js(`(() => {
-      const e = document.querySelector('#sparkList .spk-row .sname');
+      const e = document.getElementById('sparkTitle');
       const s = getComputedStyle(e);
       const r = e.getBoundingClientRect();
       const p = e.parentElement.getBoundingClientRect();
-      return { clip: s.textOverflow, hidden: s.overflow, inside: r.right <= p.right + 1 };
+      return { clip: s.textOverflow, inside: r.right <= p.right + 1 };
     })()`);
     assert.equal(nameInfo.clip, 'ellipsis', '长昵称要用省略号');
-    assert.equal(nameInfo.inside, true, '昵称元素不能撑出好友行');
-
-    await js(`document.querySelector('#sparkList .spk-row').click()`);
-    await wait(500);
+    assert.equal(nameInfo.inside, true, '标题不能撑出弹层');
+    await wait(300);
     const cells = await L('rs("#sparkDetail .spk-cell")');
     assert.equal(cells.length, 30, '30 天日历');
     assert.ok(Math.abs(cells[0].t - cells[6].t) < 1, '前 7 个格子应在同一行');
@@ -529,11 +528,13 @@ app.whenReady().then(async () => {
     await wait(200);
 
     /* ---------- G. 亲密关系：长称呼 + 合影按钮 ---------- */
-    await js(`document.getElementById('bondMini').click()`);
+    await js(`window.__qcBond.open('${PEERS[0]}')`);
     await wait(900);
     assert.equal(await L('vis("#bondMask")'), true);
     const bcard = await L('r("#bondMask .bnd-card")');
-    assert.ok(bcard.w <= tab2.w + 1 && bcard.h <= tab2.h + 1, '关系卡片不能溢出：' + JSON.stringify(bcard));
+    assert.ok(bcard.w <= app2.w + 1 && bcard.h <= app2.h + 1, '关系卡片不能溢出面板：' + JSON.stringify(bcard));
+    assert.ok(Math.abs((bcard.l + bcard.r) / 2 - (app2.l + app2.r) / 2) < 2, '关系卡片要水平居中');
+    assert.ok(Math.abs((bcard.t + bcard.b) / 2 - (app2.t + app2.b) / 2) < 2, '关系卡片要垂直居中');
     assert.equal(await L('hOver("#bondMask")').then((o) => o.over), false, '关系弹层不能横向滚动');
 
     const title = await L('r("#bondBody .bnd-title")');
@@ -572,12 +573,13 @@ app.whenReady().then(async () => {
     assert.ok(/rgb\((23[0-9]|2[0-9]{2}|1[5-9][0-9])/.test(darkTitle), '深色主题下标题要是浅色：' + darkTitle);
     assert.equal(await L('hOver("#bondMask")').then((o) => o.over), false, '换主题后不能冒出横向滚动');
     const bcard2 = await L('r("#bondMask .bnd-card")');
-    assert.ok(bcard2.h <= tab2.h + 1, '换主题后卡片高度不能溢出');
+    const bmask2 = await L('r("#bondMask")');
+    assert.ok(bcard2.h <= bmask2.h + 1, '换主题后卡片高度不能溢出弹层：' + bcard2.h + ' vs ' + bmask2.h);
 
     /* ---------- H2. 火花 + 关系同时打开：层级与关闭顺序 ---------- */
-    await js(`document.getElementById('sparkMini').click()`);
+    await js(`window.__qcSpark.open('${SPARK_FPS[1]}')`);
     await wait(500);
-    await js(`document.getElementById('bondMini').click()`);
+    await js(`window.__qcBond.open('${PEERS[0]}')`);
     await wait(700);
     assert.equal(await L('vis("#sparkMask")'), true, '火花应还开着');
     assert.equal(await L('vis("#bondMask")'), true, '关系应打开');
@@ -617,20 +619,23 @@ app.whenReady().then(async () => {
       assert.ok(zTab.w > 200, z + 'x 下聊天区仍有宽度：' + zTab.w);
       const zBody = await L('hOver("body")');
       assert.equal(zBody.over, false, z + 'x 下整页不能横向滚动：' + JSON.stringify(zBody));
-      const zs1 = await L('r("#qcStudyBar")');
-      const zg1 = await L('r("#qgBar")');
+      const zs1 = await L('r("#qcStudyChip")');
+      const zg1 = await L('r("#qgChip")');
       assert.equal(await L(`ov(${JSON.stringify(zs1)}, ${JSON.stringify(zg1)})`), false, z + 'x 下两条活动条不能重叠');
-      assert.equal(await L(`inside("#qcStudyBar", ${JSON.stringify(zTab)})`), true, z + 'x 下自习条不能出界');
-      assert.equal(await L(`inside("#qgBar", ${JSON.stringify(zTab)})`), true, z + 'x 下游戏条不能出界');
+      assert.equal(await L(`inside("#qcStudyChip", ${JSON.stringify(zTab)})`), true, z + 'x 下自习药丸不能出界');
+      assert.equal(await L(`inside("#qgChip", ${JSON.stringify(zTab)})`), true, z + 'x 下游戏药丸不能出界');
       const zLog = await L('hOver("#log")');
       assert.equal(zLog.over, false, z + 'x 下消息区不能横向滚动');
       if (z === 2) {
         /* 200% 是最坏的可访问性场景：弹层仍要在视口里，并且能滚到底。 */
-        await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+        await js(`document.getElementById('qcStudyChip').click()`);
         await wait(500);
         const zCard = await L('r("#qcStudySheet .qs-card")');
-        assert.ok(zCard.h <= zTab.h + 1, '200% 下自习卡片不能超出聊天区：' + zCard.h + ' vs ' + zTab.h);
-        assert.ok(zCard.w <= zTab.w + 1, '200% 下自习卡片不能超宽：' + zCard.w + ' vs ' + zTab.w);
+        const zSheet = await L('r("#qcStudySheet")');
+        assert.ok(zCard.h <= zSheet.h + 1, '200% 下自习卡片不能超出弹层：' + zCard.h + ' vs ' + zSheet.h);
+        assert.ok(zCard.w <= zSheet.w + 1, '200% 下自习卡片不能超宽：' + zCard.w + ' vs ' + zSheet.w);
+        assert.ok(Math.abs((zCard.t + zCard.b) / 2 - (zSheet.t + zSheet.b) / 2) < 2, '200% 下卡片仍要垂直居中');
+        assert.ok(Math.abs((zCard.l + zCard.r) / 2 - (zSheet.l + zSheet.r) / 2) < 2, '200% 下卡片仍要水平居中');
         const zScroll = await js('(()=>{const b=document.querySelector("#qcStudySheet .qs-bd");return {need:b.scrollHeight>b.clientHeight,h:b.clientHeight,sh:b.scrollHeight};})()');
         assert.ok(zScroll.sh >= zScroll.h, '200% 下详情不能丢内容');
         await js('document.querySelector("#qcStudySheet .qs-bd").scrollTop = 99999');
@@ -652,16 +657,21 @@ app.whenReady().then(async () => {
     const bodyText = await js('document.body.textContent');
     assert.ok(bodyText.indexOf('<img src=x') >= 0, '恶意字符串应作为纯文本显示');
 
-    /* ---------- L. 空房间：活动条/入口应该收起，而不是留一条空壳 ---------- */
+    /* ---------- L. 空房间：药丸收起，抽屉里如实说「先进一个群」 ---------- */
     emptyRoom = true;
     await wait(8200);
-    assert.equal(await L('vis("#qcStudyBar")'), false, '空房间不该显示自习条');
-    assert.equal(await L('vis("#qgBar")'), false, '空房间不该显示游戏条');
-    assert.equal(await L('vis("#sparkMini")'), false, '没有火花好友时不该显示火花入口');
-    assert.equal(await L('vis("#bondMini")'), false, '没有关系时不该显示关系入口');
+    assert.equal(await L('vis("#qcStudyChip")'), false, '空房间不该显示自习药丸');
+    assert.equal(await L('vis("#qgChip")'), false, '空房间不该显示游戏药丸');
+    await js(`document.getElementById('chatMore').click()`);
+    await wait(600);
+    const emptyRows = await js(`[...document.querySelectorAll('#giPlay [data-gi]')].map((e) => e.querySelector('.v').textContent)`);
+    assert.equal(emptyRows.length, 2, '抽屉里仍要有「一起」两行：' + JSON.stringify(emptyRows));
+    assert.ok(emptyRows.every((t) => t.length > 0), '空状态也要有一句人话，不能是空壳：' + JSON.stringify(emptyRows));
+    const emptyHost = await L('r("#giPlay")');
+    assert.ok(emptyHost && emptyHost.w > 100, '「一起」那一块要有宽度：' + JSON.stringify(emptyHost));
     assert.equal(await L('hOver("body")').then((o) => o.over), false, '空状态不能冒出横向滚动');
     assert.equal(await js('window.__xss || 0'), 0);
-    console.log('PASS layout UI: bars / study-8 / draw-8 / overlay / narrow / spark-12 / bond / dark / long-text / zoom');
+    console.log('PASS layout UI: chips / study-8 / draw-8 / overlay / narrow / spark / bond / dark / long-text / zoom');
     w.destroy();
     app.exit(0);
   } catch (e) {

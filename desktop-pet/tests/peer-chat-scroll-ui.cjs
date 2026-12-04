@@ -26,6 +26,8 @@ app.whenReady().then(async () => {
     await new Promise(r=>setTimeout(r,1200));
     assert.equal(await w.webContents.executeJavaScript(`document.getElementById('log').scrollTop`),0);
     await w.webContents.executeJavaScript(`document.getElementById('chatLatest').click()`);
+    /* 回到底部是平滑滚动：点完立刻读 scrollTop 还是 0，等动画走完再断言 */
+    await new Promise(r=>setTimeout(r,600));
     assert.ok(await w.webContents.executeJavaScript(`document.getElementById('log').scrollTop>0`));
     console.log('PASS chat: 100 messages scroll to first, retain position on arrival, jump to latest');
   } catch(e) {console.error(e);process.exitCode=1;}

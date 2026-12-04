@@ -1,9 +1,11 @@
-/* 联机自习室面板验收：
-   - 房间里有人时出现「一起专注」入口
-   - 发起弹层有 25/5、50/10、轮数、自动开始
-   - 发起后状态条变成倒计时，详情里有成员和发起人操作
-   - 非发起人看到「加入」，点它会发 study-join
-   运行：node_modules/.bin/electron tests/peer-study-ui.cjs
+/* 一起自习 · 面板验收（入口收进「⋯ → 一起」之后）
+   ------------------------------------------------------------
+   - 标题栏不再有独立的 📚 按钮、也没有整条状态条
+   - 入口在「⋯（聊天信息）→ 一起自习」，一行状态
+   - 发起表单全可改：4 个常用节奏 + 专注/休息/轮数三个输入
+   - 发起后标题栏出现一颗带倒计时的药丸，点开才是详情
+   - 非发起人看到「加入这轮」
+   运行：electron tests/peer-study-ui.cjs
 */
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('node:path');
@@ -62,7 +64,7 @@ ipcMain.handle('peer:command', (_e, a, q) => {
       ok: true,
       view: active ? liveView() : idleView(),
       room: { joined: true, roomId: ROOM, count: 1 },
-      canStart: !active,
+      canStart: !active && joined,
       reason: active ? 'busy' : ''
     };
   }
@@ -108,68 +110,68 @@ app.whenReady().then(async () => {
       webPreferences: { offscreen: true, preload: path.resolve(__dirname, '../preload.js') }
     });
     await w.loadFile(path.resolve(__dirname, '../renderer/peer-panel.html'));
-    await wait(1500);
+    await wait(1600);
     const js = (c) => w.webContents.executeJavaScript(c);
 
-    /* 1. 没有会话但房间有人：出现轻量入口 */
-    assert.equal(await js(`document.getElementById('qcStudyBar') === null`), false, '状态条要挂到聊天页');
-    assert.equal(await js(`document.getElementById('qcStudyBar').hidden`), false, '房间里有人时应出现入口');
-    assert.ok((await js(`document.getElementById('qcStudyBar').textContent`)).includes('一起专注'));
+    /* 1. 归纳：标题栏只有 ⋯，没有多出来的按钮 / 状态条 */
+    assert.equal(await js(`document.getElementById('qsOpen') === null`), true, '不该再有独立的 📚 按钮');
+    assert.equal(await js(`document.getElementById('qcStudyBar') === null`), true, '不该再有整条状态条');
+    assert.equal(await js(`document.getElementById('qcStudyChip').hidden`), true, '没会话时药丸要藏着');
+    assert.equal(await js(`document.getElementById('chatMore').hidden`), false, '⋯ 要在');
 
-    /* 2. 打开发起面板 */
-    await js(`document.querySelector('#qcStudyBar [data-qs="start"]').click()`);
-    await wait(150);
+    /* 2. ⋯ → 一起自习 */
+    await js(`document.getElementById('chatMore').click()`);
+    await wait(400);
+    assert.equal(await js(`document.getElementById('groupInfo').hidden`), false, '⋯ 应打开聊天信息');
+    const row = await js(`document.querySelector('#giPlay [data-gi="study"]').textContent`);
+    assert.ok(row.includes('一起自习'), '抽屉里要有「一起自习」这一行：' + row);
+    assert.ok(row.includes('发起一轮'), '房间里有人时应提示可以发起：' + row);
+    await js(`document.querySelector('#giPlay [data-gi="study"]').click()`);
+    await wait(300);
     assert.equal(await js(`document.getElementById('qcStudySheet').hidden`), false, '发起面板要打开');
-    assert.ok(await js(`!!document.querySelector('#qcStudySheet [data-mode="25-5"]')`), '要有 25/5');
-    assert.ok(await js(`!!document.querySelector('#qcStudySheet [data-mode="50-10"]')`), '要有 50/10');
-    assert.ok(await js(`!!document.querySelector('#qcStudySheet [data-mode="custom"]')`), '要有自定义');
+
+    /* 3. 表单全可改：4 个常用节奏 + 三个输入 */
+    const presets = await js(`[...document.querySelectorAll('#qcStudySheet [data-preset]')].map((b) => b.dataset.preset)`);
+    assert.deepEqual(presets, ['15-5', '25-5', '45-10', '60-10'], '常用节奏要能覆盖不同时长：' + presets);
+    for (const id of ['qsFocus', 'qsBreak', 'qsRounds']) {
+      assert.ok(await js(`!!document.getElementById('${id}')`), '缺少输入框 ' + id);
+    }
+    assert.equal(await js(`document.getElementById('qsFocus').value`), '25', '默认专注 25 分钟');
     assert.equal(await js(`document.getElementById('qsRounds').value`), '4', '默认四轮');
 
-    /* 2b. 自定义模式：能填 5–120 / 1–30 */
-    await js(`document.querySelector('#qcStudySheet [data-mode="custom"]').click()`);
-    await wait(100);
-    assert.equal(await js(`document.getElementById('qsFocus').value`), '25');
-    await js(`document.getElementById('qsFocus').value='30'`);
-    await js(`document.getElementById('qsBreak').value='8'`);
-    await js(`document.querySelector('#qcStudySheet [data-mode="50-10"]').click()`);
-    await wait(100);
+    /* 3b. 点预设只改数字，不锁死模式 */
+    await js(`document.querySelector('#qcStudySheet [data-preset="45-10"]').click()`);
+    await wait(150);
+    assert.equal(await js(`document.getElementById('qsFocus').value`), '45');
+    assert.equal(await js(`document.getElementById('qsBreak').value`), '10');
 
-    /* 2c. 正在输入时轮询不能把数字冲掉 */
-    await js(`document.querySelector('#qcStudySheet [data-mode="custom"]').click()`);
-    await wait(120);
+    /* 3c. 直接手改：37 / 8 / 3 都要能发出去 */
     await js(`(() => {
-      const el = document.getElementById('qsFocus');
-      el.focus(); el.value = '30';
-      el.dispatchEvent(new Event('input', { bubbles: true }));
+      const set = (id, v) => { const el = document.getElementById(id); el.focus(); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+      set('qsFocus', '37'); set('qsBreak', '8'); set('qsRounds', '3');
       return true;
     })()`);
-    await wait(1500);
-    assert.equal(await js(`document.getElementById('qsFocus').value`), '30', '轮询重画不能冲掉正在输入的数字');
-    assert.equal(await js(`document.activeElement.id`), 'qsFocus', '重画不能把焦点弄丢');
-    await js(`document.getElementById('qsFocus').blur()`);
-    await wait(1200);
-    assert.equal(await js(`document.getElementById('qsFocus').value`), '30', '失焦后也要保留刚输入的值');
+    await wait(300);
+    assert.equal(await js(`document.getElementById('qsFocus').value`), '37', '输入的数字不能被轮询冲掉');
+    assert.equal(await js(`document.activeElement.id`), 'qsRounds', '焦点不应该被重画弄丢');
 
-    /* 3. 切到 50/10 再发起：参数要带对 */
-    await js(`document.querySelector('#qcStudySheet [data-mode="50-10"]').click()`);
-    await wait(100);
-    await js(`document.getElementById('qsRounds').value='2'`);
     await js(`document.getElementById('qsStart').click()`);
-    await wait(400);
+    await wait(500);
     const made = calls.filter((c) => c.a === 'study-create').pop();
     assert.ok(made, '应调用 study-create');
-    assert.deepEqual(made.q.mode, [50, 10], '模式要跟着选择走');
-    assert.equal(made.q.rounds, 2, '轮数要跟着输入走');
+    assert.deepEqual(made.q.mode, [37, 8], '自己填的时长要原样带过去：' + JSON.stringify(made.q));
+    assert.equal(made.q.rounds, 3, '轮数要跟着输入走');
     assert.equal(made.q.autoAdvance, true, '自动开始下一轮默认开');
     assert.equal(await js(`document.getElementById('qcStudySheet').hidden`), true, '发起后收起面板');
 
-    /* 4. 状态条变成倒计时 + 详情 */
-    await wait(1200);
-    const barText = await js(`document.getElementById('qcStudyBar').textContent`);
-    assert.ok(barText.includes('专注中'), '状态条要显示阶段，实际：' + barText);
-    assert.ok(barText.includes('18:00'), '状态条要显示倒计时，实际：' + barText);
-    await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
-    await wait(150);
+    /* 4. 标题栏药丸：倒计时 + 点开是详情 */
+    await wait(1300);
+    assert.equal(await js(`document.getElementById('qcStudyChip').hidden`), false, '有会话时药丸要出现');
+    const chip = await js(`document.getElementById('qcStudyChip').textContent`);
+    assert.ok(chip.includes('18:00'), '药丸要显示倒计时：' + chip);
+    assert.ok(await js(`document.getElementById('qcStudyChip').title.includes('专注中')`), '悬停要说清阶段');
+    await js(`document.getElementById('qcStudyChip').click()`);
+    await wait(300);
     const sheetText = await js(`document.getElementById('qsBody').textContent`);
     assert.ok(sheetText.includes('阿满'), '详情里要列出成员');
     assert.ok(sheetText.includes('发起人'), '详情里要标出发起人');
@@ -183,18 +185,23 @@ app.whenReady().then(async () => {
     await js(`document.getElementById('qsPause').click()`);
     await wait(300);
     assert.ok(calls.some((c) => c.a === 'study-pause'), '点暂停要发 study-pause');
+    await js(`document.getElementById('qsClose').click()`);
+    await wait(150);
 
-    /* 6. 非发起人视角：会话正在进行、自己还没加入 */
+    /* 6. 非发起人视角：会话在进行、自己还没加入 */
     active = true;
     isHost = false;
     joined = false;
-    await wait(1300);
-    assert.ok((await js(`document.getElementById('qcStudyBar').textContent`)).includes('加入'), '未加入时状态条给「加入」');
-    await js(`document.querySelector('#qcStudyBar [data-qs="join"]').click()`);
+    await wait(1400);
+    assert.equal(await js(`document.getElementById('qcStudyChip').hidden`), false, '未加入也能看到正在进行的这轮');
+    await js(`document.getElementById('qcStudyChip').click()`);
+    await wait(300);
+    assert.ok(await js(`!!document.getElementById('qsJoin')`), '未加入时要给「加入这轮」');
+    await js(`document.getElementById('qsJoin').click()`);
     await wait(400);
     assert.ok(calls.some((c) => c.a === 'study-join'), '点加入要发 study-join');
 
-    console.log('PASS study UI: entry / start form / custom / countdown / participation / join');
+    console.log('PASS study UI: menu entry / custom form / chip / details / join');
     w.destroy();
     app.exit(0);
   } catch (e) {

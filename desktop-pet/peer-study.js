@@ -109,7 +109,7 @@ class StudyService {
     const room = this.room();
     const me = this.self();
     if (!me.fp) return { ok: false, reason: 'no-identity' };
-    if (!room.joined) return { ok: false, reason: 'not-in-room' };
+    if (!room.joined && !room.peers.length) return { ok: false, reason: 'not-in-room' };
     if (!room.peers.length) return { ok: false, reason: 'no-friend' };
     if (this.session) return { ok: false, reason: 'busy' };
     const mode = S.normMode(q.mode);
@@ -393,21 +393,31 @@ class StudyService {
     this._finishIfDone(now);
   }
 
+  /* 同小游戏：状态查询不抛异常，失败也要给面板一个能说的 reason。 */
   status() {
+    try { return this._status(); }
+    catch (e) {
+      this.log('study-status-fail:' + String((e && e.message) || e).slice(0, 100));
+      return { ok: false, reason: 'status-fail' };
+    }
+  }
+
+  _status() {
     const now = this.clock();
     const room = this.room();
     const v = S.view(this.session, now);
     const me = this.self();
     const canStart = !!(roomReady(room) && me.fp && !this.session);
     let reason = '';
-    if (!room.joined) reason = 'not-in-room';
+    if (!room.joined && !room.peers.length) reason = 'not-in-room';
     else if (!room.peers.length) reason = 'no-friend';
     else if (!me.fp) reason = 'no-identity';
     else if (this.session) reason = 'busy';
     return {
       ok: true,
       view: v,
-      room: { joined: room.joined, roomId: room.roomId, count: room.peers.length },
+      /* 有同房的人就等于在房里：joined 来自渲染层快照，偶尔晚一帧。 */
+      room: { joined: !!(room.joined || room.peers.length), roomId: room.roomId, count: room.peers.length },
       canStart: canStart,
       reason: canStart ? '' : reason
     };
@@ -417,7 +427,7 @@ class StudyService {
 /* 单独抽出来只是为了让 canStart 的表达式读得懂：
    进房 + 至少一个真人 + 没有正在进行的会话。 */
 function roomReady(room) {
-  return !!(room && room.joined && room.peers && room.peers.length);
+  return !!(room && (room.joined || (room.peers && room.peers.length)) && room.peers && room.peers.length);
 }
 
 module.exports = { StudyService };

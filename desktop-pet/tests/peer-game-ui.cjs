@@ -90,10 +90,14 @@ app.whenReady().then(async () => {
     await wait(1500);
     const js = (c) => w.webContents.executeJavaScript(c);
 
-    /* 1. 入口 + 大厅 */
-    assert.ok(await js(`!!document.getElementById('qgOpen')`), '聊天页要有游戏入口');
-    await js(`document.getElementById('qgOpen').click()`);
-    await wait(200);
+    /* 1. 入口 + 大厅：入口在「⋯ → 一起」，标题栏只留药丸 */
+    assert.equal(await js(`document.getElementById('qgOpen') === null`), true, '不该再有独立的 🎮 按钮');
+    assert.equal(await js(`document.getElementById('qgBar') === null`), true, '不该再有整条状态条');
+    await js(`document.getElementById('chatMore').click()`);
+    await wait(400);
+    assert.ok(await js(`!!document.querySelector('#giPlay [data-gi="game"]')`), '抽屉里要有「房间游戏」');
+    await js(`document.querySelector('#giPlay [data-gi="game"]').click()`);
+    await wait(300);
     assert.equal(await js(`document.getElementById('qgMask').hidden`), false, '大厅要打开');
     assert.equal(await js(`document.querySelectorAll('#qgLobby [data-qg-game]').length`), 3, '三种游戏都在');
 
@@ -106,9 +110,12 @@ app.whenReady().then(async () => {
 
     /* 3. 收到邀请 → 接受 */
     invite = { gid: 'g-test-1', kind: 'gomoku', fromFp: PEER, fromNick: '阿满', at: Date.now(), expiresAt: Date.now() + 30000, mine: false };
-    await wait(1000);
-    assert.ok((await js(`document.getElementById('qgBar').textContent`)).includes('邀请你玩五子棋'), '状态条要显示邀请');
-    await js(`document.querySelector('#qgBar [data-qg="accept"]').click()`);
+    await wait(1200);
+    assert.ok((await js(`document.getElementById('qgChip').textContent`)).includes('邀请'), '药丸要提示有邀请');
+    await js(`document.getElementById('qgChip').click()`);
+    await wait(300);
+    assert.ok(await js(`!!document.querySelector('#qgLobby [data-qg="accept"]')`), '大厅里要能接受邀请');
+    await js(`document.querySelector('#qgLobby [data-qg="accept"]').click()`);
     await wait(300);
     assert.ok(calls.some((c) => c.a === 'game-accept'), '点接受要发 game-accept');
 

@@ -131,6 +131,42 @@
 
   /* ---------------- 饮食助手 ---------------- */
 
+  /* 提醒开关和配置字段的对应表。加一条提醒，就要在这里补一行 —— 
+     少一行就等于「设置里有开关、引擎不认」，上一版就是这样漏掉饭点记录的。 */
+  const DIET_SWITCHES = [
+    ['swDDiet', 'remindDiet'],
+    ['swDWater', 'remindWater'],
+    ['swDFruit', 'remindFruit'],
+    ['swDVeg', 'remindVeg'],
+    ['swDProtein', 'remindProtein'],
+    ['swDLog', 'remindLog'],
+    ['swDEmpty', 'remindEmptyCalorie'],
+    ['swDDaily', 'remindDaily'],
+    ['swDMicro', 'remindMicro']
+  ];
+
+  /* 总开关关掉时，子开关变灰点不动：不然点了没反应，还以为坏了 */
+  function paintDietMaster() {
+    const on = swOn($('swDDiet'));
+    for (const [id] of DIET_SWITCHES) {
+      if (id === 'swDDiet') continue;
+      const row = $(id) && $(id).closest('.swrow');
+      if (row) row.classList.toggle('mute', !on);
+    }
+  }
+
+  /* 提醒开关点了立刻写盘。以前必须再点一次「保存」，
+     很多人关完就退出去了，晚上照样被催，看起来就是「关不掉」。 */
+  async function saveDietSwitches() {
+    if (!api.dietCommand) return;
+    const patch = {};
+    for (const [id, key] of DIET_SWITCHES) if ($(id)) patch[key] = swOn($(id));
+    if ($('swDFast')) patch.fastPlan = swOn($('swDFast')) ? '16:8' : 'off';
+    if ($('dQuietFrom')) patch.quietFrom = $('dQuietFrom').value || '22:30';
+    if ($('dQuietTo')) patch.quietTo = $('dQuietTo').value || '07:30';
+    try { await api.dietCommand('settings', patch); } catch (_) {}
+  }
+
   async function loadDiet() {
     if (!api.dietCommand) return;
     const d = await api.dietCommand('get');
@@ -150,12 +186,17 @@
     const warn = (t.warnings && t.warnings[0]) || '';
     $('dTarget').textContent = t.kcal ? `${t.kcal}${warn ? '（' + warn + '）' : ''}` : '—';
 
+    setSw($('swDDiet'), s.remindDiet !== false);
     setSw($('swDWater'), s.remindWater !== false);
     setSw($('swDFast'), s.fastPlan === '16:8');
     setSw($('swDFruit'), s.remindFruit !== false);
     setSw($('swDVeg'), s.remindVeg !== false);
     setSw($('swDProtein'), s.remindProtein !== false);
     setSw($('swDLog'), s.remindLog !== false);
+    setSw($('swDEmpty'), s.remindEmptyCalorie !== false);
+    setSw($('swDDaily'), s.remindDaily !== false);
+    setSw($('swDMicro'), s.remindMicro !== false);
+    paintDietMaster();
     $('dQuietFrom').value = s.quietFrom || '22:30';
     $('dQuietTo').value = s.quietTo || '07:30';
   }
@@ -181,16 +222,15 @@
       deficit: Number($('dDeficit').value)
     });
 
-    const d = await api.dietCommand('settings', {
-      remindWater: swOn($('swDWater')),
+    /* 提醒开关统一从 DIET_SWITCHES 取值：避免加了一个开关、
+       保存时又忘了带上，变成「设置页关了、引擎还开着」。 */
+    const sw = {};
+    for (const [id, key] of DIET_SWITCHES) if ($(id)) sw[key] = swOn($(id));
+    const d = await api.dietCommand('settings', Object.assign(sw, {
       fastPlan: swOn($('swDFast')) ? '16:8' : 'off',
-      remindFruit: swOn($('swDFruit')),
-      remindVeg: swOn($('swDVeg')),
-      remindProtein: swOn($('swDProtein')),
-      remindLog: swOn($('swDLog')),
       quietFrom: $('dQuietFrom').value || '22:30',
       quietTo: $('dQuietTo').value || '07:30'
-    });
+    }));
     if (d && d.targets) {
       const warn = (d.targets.warnings && d.targets.warnings[0]) || '';
       $('dTarget').textContent = `${d.targets.kcal}${warn ? '（' + warn + '）' : ''}`;
@@ -266,6 +306,9 @@
     setSw($('swAutoStart'), cfg.peerAutoStart === true);
     setSw($('swAutoJoin'), cfg.peerAutoJoin !== false);
     setSw($('swLobby'), cfg.peerLobbyAuto !== false);
+    /* 提醒：待办回顾 / 专注结束通知，和生活助手那组一起在「生活助手」页 */
+    setSw($('swReview'), cfg.eveningReview !== false);
+    setSw($('swFocusNotice'), cfg.focusNotice !== false);
     setSw($('swMailbox'), cfg.peerMailbox === true);
     setSw($('swDiscover'), cfg.peerDiscoverable === true);
     setSw($('swMailAccept'), cfg.peerAcceptRequests !== false);
@@ -324,6 +367,8 @@
       temperature: $('temperature').value.trim() === '' ? 0.7 : Number($('temperature').value),
       chatLevel: Number($('chatLevel').value),
       appLevel: Number($('appLevel').value),
+      eveningReview: swOn($('swReview')),
+      focusNotice: swOn($('swFocusNotice')),
       petScale: Number($('petScale').value) || 1,
       appearancePalette: appearance.palette,
       appearanceSkin: appearance.skin,
@@ -570,9 +615,31 @@
   }
 
 
-  ['swDWater', 'swDFruit', 'swDVeg', 'swDProtein', 'swDLog', 'swDFast'].forEach((id) => {
+  /* 提醒开关：点了立刻生效（写盘 + 引擎立刻按新值判断），不用再点「保存」。
+     「关不掉」的一半原因就是：关掉之后没保存，晚上照旧被催。 */
+  DIET_SWITCHES.map(([id]) => id).concat(['swDFast']).forEach((id) => {
     const el = $(id);
-    if (el) el.addEventListener('click', () => setSw(el, !swOn(el)));
+    if (!el) return;
+    el.addEventListener('click', () => {
+      setSw(el, !swOn(el));
+      if (id === 'swDDiet') paintDietMaster();
+      saveDietSwitches();
+    });
+  });
+
+  /* 待办回顾 / 专注结束通知存在 config.json 里，同样点了就写 */
+  ['swReview', 'swFocusNotice'].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('click', () => {
+      setSw(el, !swOn(el));
+      try {
+        api.saveConfig({
+          eveningReview: swOn($('swReview')),
+          focusNotice: swOn($('swFocusNotice'))
+        });
+      } catch (_) {}
+    });
   });
 
   $('save').addEventListener('click', save);

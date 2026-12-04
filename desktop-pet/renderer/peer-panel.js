@@ -131,10 +131,18 @@
   }
   const swOn = (el) => el.classList.contains('on');
 
-  function hhmm(ts) {
-    const d = new Date(ts || Date.now());
-    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-  }
+  /* 聊天时间戳（今天 / 昨天 / 11月12日）在 peer-chat-time.js 里，html 中先于本文件加载。
+     这里只留接线；万一脚本没挂上，退化成「只写几点几分」，而不是整行没有时间。 */
+  const chatTime = window.QCChatTime || {
+    atMs: (ts) => (Number(ts) > 0 ? Number(ts) : 0),
+    hhmm: (ts) => {
+      const d = new Date(Number(ts) || Date.now());
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    },
+    dayNo: () => 0,
+    dayLabel: () => '',
+    whenText: (ts) => (Number(ts) > 0 ? chatTime.hhmm(ts) : '')
+  };
 
   /* 默认不加超时（普通操作本来就该等主进程）；进房这种关键动作加一道闸，
      免得某个挂住的 IPC 把 busy 永久锁死，之后每次点击都静默 return。 */
@@ -417,7 +425,9 @@
       dmMsgs.map((m) => (m.id || '') + (m.st || '') + (m.unread ? 'u' : '') +
         (m.rd === true ? 'R' : m.rd === false ? 'r' : '') +
         (m.recalled ? 'X' : '') + (m.img ? 'i' + m.img.id : '') +
-        (m.emoji ? 'e' : '')).join(',');
+        (m.emoji ? 'e' : '')).join(',') +
+      /* 跨天时「今天」要变成「昨天」：把当天日期并进 key */
+      '|' + chatTime.dayNo(Date.now());
     if (!force && key === dmKey) return;
     dmKey = key;
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -433,15 +443,22 @@
     const peerAva = { fp: dmFp, nick: nick, av: peerRow.av || null };
     dmIndex.clear();
     let html = '';
+    let lastDay = 0;
     for (const m of dmMsgs) {
       if (!m || (!m.text && !m.voice && !m.img && !m.recalled)) continue;
+      const dk = chatTime.atMs(m.at) ? chatTime.dayNo(m.at) : 0;
+      if (dk && dk !== lastDay) {
+        lastDay = dk;
+        html += '<div class="daysep"><span>' + esc(chatTime.dayLabel(m.at)) + '</span></div>';
+      }
       if (m.recalled) {
         html += '<div class="msg sys recalled"><div class="bubble">' +
           esc(m.self ? '你' : nick) + '撤回了一条消息</div></div>';
         continue;
       }
       dmIndex.set(String(m.id), m);
-      const who = esc(m.self ? '我' : nick) + ' · ' + hhmm(m.at);
+      const stamp = chatTime.whenText(m.at);
+      const who = esc(m.self ? '我' : nick) + (stamp ? ' · ' + stamp : '');
       const attrs = ' data-dmid="' + esc(m.id) + '"' + (m.self ? ' data-self="1"' : '');
       let body;
       if (m.voice) {
@@ -1681,6 +1698,7 @@
       selfProfile.av && selfProfile.av.k, selfProfile.av && selfProfile.av.v,
       selfProfile.data ? 1 : 0,
       peers.map((p) => [p.fp, p.nick, p.lost, p.state, p.act, p.actn, p.note, p.owner,
+        p.hid ? 1 : 0,
         p.av && p.av.k, p.av && p.av.v, avatarMap.has(p.fp) ? 1 : 0])]);
     if (key === lastMembersKey) { paintSelection(); return; }
     lastMembersKey = key;
@@ -1704,9 +1722,11 @@
          两条都显示会互相挤掉（成员行只有 100px 出头），
          留言仍然在 title 里，桌面上也有木牌。 */
       const sub = lost ? '连接不稳'
-        : (p.state === 'suspect' ? '暂时没响应'
-          : (act || note || '在线'));
+        : (p.hid ? '隐身中'
+          : (p.state === 'suspect' ? '暂时没响应'
+            : (act || note || '在线')));
       const title = (p.nick || '朋友') +
+        (p.hid ? '正在隐身（桌宠收起来了）' : '') +
         (note ? '：' + note : '') +
         (act ? '（' + act + '）' : '') +
         '（点一下：互动只对他）';
@@ -1717,6 +1737,7 @@
         '<div class="mbody"><div class="mname"><span class="mnick">' +
         esc(p.nick || String(p.fp || '').slice(0, 4)) + '</span>' +
         (p.owner ? '<span class="mrole">房主</span>' : '') +
+        (p.hid ? '<span class="mrole">隐身</span>' : '') +
         '</div>' +
         '<div class="msub">' + esc(sub) + '</div></div>' +
         (isFriend(p.fp) ? '' :
@@ -2692,7 +2713,11 @@
       } else if (r && r.reason === 'busy') {
         toast('正在连接，稍等一下', 'bad');
       } else if (r) {
-        toast(joinErrText(r), 'bad');
+        /* 已经在房里时引导页是隐藏的，toast 只会写进设置页那个看不见的 savebar；
+           这里补一条聊天页可见的提示，否则「加入群聊」失败看起来就是没反应。 */
+        const text = joinErrText(r);
+        toast(text, 'bad');
+        if (lastJoined) chatToast(text, 'bad');
       }
     } finally {
       $('gpGo').disabled = false;
@@ -3393,7 +3418,9 @@
     const nickKey = Array.from(liveNick).map(([fp, n]) => fp + ':' + n).join(',');
     const key = shown.length + '|' + shown.map((m) => (m.id || '') + (m.recalled ? 'R' : '')).join(',') +
       '|' + (last ? last.at + '|' + (last.text || '') + '|' + (last.img ? last.img.id : '') +
-        '|' + (last.voice ? last.voice.id : '') : '') + '|' + nickKey;
+        '|' + (last.voice ? last.voice.id : '') : '') + '|' + nickKey +
+      /* 过了零点「今天」要变成「昨天」：日期进 key，跨天自动重画一次 */
+      '|' + chatTime.dayNo(Date.now());
     if (key === lastChatKey) return;
     lastChatKey = key;
 
@@ -3401,12 +3428,20 @@
     const oldTop = log.scrollTop;
     msgIndex.clear();
     let html = '';
+    let lastDay = 0;
     for (const m of shown) {
+      const dk = chatTime.atMs(m.at) ? chatTime.dayNo(m.at) : 0;
+      /* 跨天插一条分隔：一整段对话里「昨天 / 11月12日」一眼就能找到分界 */
+      if (dk && dk !== lastDay) {
+        lastDay = dk;
+        html += '<div class="daysep"><span>' + esc(chatTime.dayLabel(m.at)) + '</span></div>';
+      }
       if (m.sys) {
         html += '<div class="msg sys"><div class="bubble">' + esc(m.text) + '</div></div>';
         continue;
       }
-      const who = esc(nameOf(m)) + ' · ' + hhmm(m.at);
+      const stamp = chatTime.whenText(m.at);
+      const who = esc(nameOf(m)) + (stamp ? ' · ' + stamp : '');
       if (m.recalled) {
         html += '<div class="msg sys recalled"><div class="bubble">' +
           (m.self ? '你撤回了一条消息' : esc(nameOf(m) || '对方') + ' 撤回了一条消息') +
@@ -3901,11 +3936,12 @@
     const r = await joinByInvite(invite);
     if (r.ok) {
       $('obCode').value = '';
-    } else if (r.reason !== 'busy') {
-      /* 失败不清输入框：让人能直接改，不用重新粘贴 */
-      toast(joinErrText(r), 'bad');
+      return;
     }
-    obState('', '');
+    /* toast 在没进房时会把同一句话写进引导页；这里再 obState('') 会把它
+       立刻擦掉 —— 用户看到的就是「点了加入什么都没发生」。 */
+    if (r.reason === 'busy') { obState('', ''); return; }
+    toast(joinErrText(r), 'bad');
   }
 
   function openInvite(invite) {
@@ -4931,6 +4967,7 @@
     setSw($('swNotice'), cfg.peerShareNotice !== false);
     setSw($('swNoCap'), cfg.peerNoCapture !== false);
     setSw($('swIdle'), cfg.peerIdleHide !== false);
+    setSw($('swHideAll'), cfg.peerHideAll !== false);
     setSw($('swDing'), cfg.peerAllowDing !== false);
     setSw($('swActivity'), cfg.peerShareActivity !== false);
 
@@ -4960,6 +4997,7 @@
     swNotice: 'peerShareNotice',
     swNoCap: 'peerNoCapture',
     swIdle: 'peerIdleHide',
+    swHideAll: 'peerHideAll',
     swHideReceipts: 'peerHideReceipts',
     swDing: 'peerAllowDing',
     swActivity: 'peerShareActivity'
@@ -5017,6 +5055,7 @@
       peerShareNotice: swOn($('swNotice')),
       peerNoCapture: swOn($('swNoCap')),
       peerIdleHide: swOn($('swIdle')),
+      peerHideAll: swOn($('swHideAll')),
       peerHideReceipts: swOn($('swHideReceipts')),
       peerAllowDing: swOn($('swDing')),
       peerShareActivity: swOn($('swActivity'))

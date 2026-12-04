@@ -107,6 +107,9 @@ contextBridge.exposeInMainWorld('petAPI', {
   onPeerData: (cb) => ipcRenderer.on('peer:data', (_e, d) => cb(d)),
   onPeerCmd: (cb) => ipcRenderer.on('peer:cmd', (_e, c) => cb(c)),
   onAnchor: (cb) => ipcRenderer.on('pet:anchor', (_e, a) => cb(a)),
+  /* 「我自己把桌宠收起来了」：渲染层据此把 hid 随 state 心跳发给房间，
+     对面就会看到半透明的「隐身中」 */
+  onPetHidden: (cb) => ipcRenderer.on('pet:peer-hidden', (_e, d) => cb(d)),
   openPeerPanel: () => ipcRenderer.invoke('peer-panel:open'),
   closePeerPanel: () => ipcRenderer.send('peer-panel:close'),
   peerPanelResize: (w, h) => ipcRenderer.send('peer-panel:resize', { width: w, height: h }),

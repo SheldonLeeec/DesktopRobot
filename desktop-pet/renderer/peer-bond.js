@@ -28,9 +28,7 @@
   let sparkMap = new Map();
   let selected = '';
   let inviteType = 'cp';
-  let inviteFp = '';
   let mask = null;
-  let mini = null;
   let observer = null;
   let badgeTimer = 0;
   let timer = 0;
@@ -83,35 +81,35 @@
   function css() {
     const st = document.createElement('style');
     st.textContent = `
-      .bnd-mini {
-        display: flex; align-items: center; gap: 7px;
-        margin: 2px 8px 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer;
-        border: 1px solid var(--qc-line, rgba(255,255,255,.10));
-        background: color-mix(in srgb, #d96a8b 7%, transparent);
-        -webkit-app-region: no-drag;
+      /* 关系不再是侧栏一个「全局入口」，只在好友行 / 私聊头点开某一个人 */
+      .bnd-tag {
+        flex: 0 0 auto; margin-left: auto; padding: 1px 5px; border-radius: 6px; cursor: pointer;
+        font-size: 10px; font-weight: 600; color: #b5506f; white-space: nowrap;
+        background: color-mix(in srgb, #d96a8b 15%, transparent);
+        border: 1px solid color-mix(in srgb, #d96a8b 30%, transparent);
       }
-      .bnd-mini:hover { background: color-mix(in srgb, #d96a8b 14%, transparent); }
-      .bnd-mini .bi { font-size: 13px; line-height: 1; }
-      .bnd-mini .bt { font-size: 11.5px; font-weight: 600; color: var(--qc-text, #dfe5ef); }
-      .bnd-mini .bn { margin-left: auto; font-size: 10.5px; color: var(--qc-sub, #8b95a7); white-space: nowrap; }
+      .bnd-tag.hot { color: #fff; background: #c05b7c; border-color: transparent; }
       .fmini.bnd-pair { box-shadow: inset 0 0 0 1px color-mix(in srgb, #d96a8b 55%, transparent); }
       .bnd-dm {
         display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 5px;
-        font-size: 10px; font-weight: 600; color: #b5506f; vertical-align: 1px;
+        font-size: 10px; font-weight: 600; color: #b5506f; vertical-align: 1px; cursor: pointer;
         background: color-mix(in srgb, #d96a8b 15%, transparent);
       }
-      .bnd-mask { position: absolute; inset: 0; z-index: 64; display: flex; align-items: flex-end; justify-content: center; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
+      .bnd-dm.zero { color: var(--qc-sub, #8b95a7); background: var(--qc-soft, rgba(255,255,255,.06)); }
+      /* 以 .app 为坐标居中（不是聊天区底部）。侧栏入口在任何页签都能点，
+         所以弹层也挂在 .app 上，切页签不会把它一起隐藏。 */
+      .bnd-mask { position: absolute; inset: 0; z-index: 64; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
       .bnd-card {
-        width: min(380px, calc(100% - 22px)); margin: 0 0 12px; max-height: calc(100% - 18px);
+        width: min(380px, 100%); margin: 0; max-height: 100%;
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--qc-line, rgba(255,255,255,.12)); border-radius: 15px;
         background: var(--qc-bg-2, #1b202b); color: var(--qc-text, #e8ecf4);
         box-shadow: 0 18px 44px rgba(0,0,0,.46);
       }
-      .bnd-hd { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); }
+      .bnd-hd { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); -webkit-app-region: drag; }
       .bnd-hd b { font-size: 14px; }
       .bnd-hd .sub { flex: 1 1 auto; font-size: 10.5px; color: var(--qc-sub, #8b95a7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .bnd-x { width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
+      .bnd-x { -webkit-app-region: no-drag; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
       .bnd-x:hover { background: var(--qc-soft, rgba(255,255,255,.06)); }
       .bnd-bd { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px 12px; }
       .bnd-sec { margin: 4px 0 12px; }
@@ -193,7 +191,7 @@
         .bnd-stats b { font-size: 11px; }
         .bnd-stats span { font-size: 8px; }
         .bnd-bd { padding: 8px 8px 10px; }
-        .bnd-card { width: calc(100% - 12px); }
+        .bnd-card { width: 100%; }
         /* 窄窗里 92px 的标签会把输入框挤到 0：标签、输入、保存各占一行 */
         .bnd-field { flex-wrap: wrap; }
         .bnd-field label { flex: 1 1 100%; }
@@ -213,6 +211,7 @@
       }
       .bnd-chip.on { border-color: #c05b7c; background: color-mix(in srgb, #d96a8b 14%, transparent); color: #b5506f; font-weight: 600; }
       .bnd-chip:disabled { opacity: .38; cursor: default; }
+      .bnd-invite .bnd-btn.primary { width: 100%; }
       .bnd-invite select {
         width: 100%; height: 30px; margin-bottom: 7px; padding: 0 7px; border-radius: 7px;
         border: 1px solid var(--qc-line, rgba(255,255,255,.12));
@@ -238,36 +237,22 @@
     const tab = $('tab-chat');
     if (!side || !tab) return false;
 
-    mini = document.createElement('div');
-    mini.className = 'bnd-mini';
-    mini.id = 'bondMini';
-    mini.setAttribute('role', 'button');
-    mini.tabIndex = 0;
-    mini.innerHTML = '<span class="bi">💞</span><span class="bt">亲密关系</span><span class="bn" id="bondMiniN"></span>';
-    const anchor = $('sparkMini') || side;
-    anchor.insertAdjacentElement('afterend', mini);
-    mini.addEventListener('click', () => openSheet());
-    mini.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(); }
-    });
-
     mask = document.createElement('div');
     mask.className = 'bnd-mask';
     mask.id = 'bondMask';
     mask.hidden = true;
     mask.innerHTML = '<div class="bnd-card" role="dialog" aria-modal="true" aria-label="亲密关系">' +
-      '<div class="bnd-hd"><b>亲密关系</b><span class="sub" id="bondSub">只有你们两个人看得到</span>' +
+      '<div class="bnd-hd"><b id="bondTitle">亲密关系</b><span class="sub" id="bondSub">只有你们两个人看得到</span>' +
       '<button class="bnd-x" id="bondClose" type="button" aria-label="关闭">×</button></div>' +
       '<div class="bnd-bd" id="bondBody"></div>' +
       '<div class="bnd-ft"><span>纪念日前 3 天提醒</span><button class="bnd-sw" id="bondRemind" type="button" role="switch" aria-checked="true"></button></div>' +
       '</div>';
-    tab.appendChild(mask);
+    (document.querySelector('.app') || tab).appendChild(mask);
     $('bondClose').addEventListener('click', closeSheet);
     mask.addEventListener('click', (e) => { if (e.target === mask) closeSheet(); });
     $('bondRemind').addEventListener('click', toggleRemind);
 
     $('bondBody').addEventListener('click', onBodyClick);
-    $('bondBody').addEventListener('change', onBodyChange);
     $('bondBody').addEventListener('keydown', (e) => {
       if (e.key === 'Escape') closeSheet();
       if (e.key === 'Enter' && (e.target.id === 'bndNick' || e.target.id === 'bndDay' || e.target.id === 'bndInviteNick')) {
@@ -287,8 +272,15 @@
     return true;
   }
 
-  function openSheet() {
-    if (!mask) return;
+  /* 关系是「和某一个人的」：从好友行或私聊头点进来，只显示这一段关系。
+     不再有列出所有关系的总面板。 */
+  function openSheet(fp) {
+    const id = String(fp || '');
+    if (!mask || !id) return;
+    selected = id;
+    /* 换了人就要强制重画：dataset.bondId 还是上一个人的 */
+    const body = $('bondBody');
+    if (body) body.dataset.bondId = '';
     mask.hidden = false;
     renderSheet();
   }
@@ -309,12 +301,10 @@
       incoming = r.incoming || [];
       outgoing = r.outgoing || [];
       limits = r.limits || {};
-      if (selected && !bonds.has(selected)) selected = '';
-      if (!selected && bonds.size) selected = [...bonds.keys()][0];
+      /* selected 是「好友 fp」，不是 bondId：这里不能再按 bonds 的键去清它 */
     }
     if (sr && sr.ok) sparkMap = new Map((sr.pairs || []).map((p) => [p.fp, p]));
     if (fr && Array.isArray(fr.friends)) friends = fr.friends.filter((f) => f.state === 'accepted');
-    renderMini();
     paintBadges();
     if (mask && !mask.hidden) renderSheet();
   }
@@ -325,19 +315,6 @@
     const s = sparkMap.get(fp);
     if (!s) return { streak: 0, today: false, value: 0 };
     return s;
-  }
-
-  function renderMini() {
-    if (!mini) return;
-    const total = bonds.size;
-    const inc = incoming.length;
-    mini.hidden = !(total || inc || friends.length);
-    if (mini.hidden) return;
-    let txt = '';
-    if (inc) txt = inc + ' 个邀请';
-    else if (total) txt = total + ' 段关系';
-    else txt = '可以绑定';
-    $('bondMiniN').textContent = txt;
   }
 
   function pickAvaInner(fp) {
@@ -362,33 +339,62 @@
     return null;
   }
 
+  /* 好友行上的 💞：只标「有关系」和「有新邀请」两种人。
+     点它就直接进这段关系；没有关系的人不占位，入口在私聊头。 */
   function paintBadges() {
     const list = $('sideFriends');
     if (!list) return;
     const rows = list.querySelectorAll('.fmini[data-dm-fp]');
     for (const row of rows) {
-      const b = byFp(row.dataset.dmFp);
+      const fp = row.dataset.dmFp;
+      const b = byFp(fp);
+      const inc = incoming.some((x) => String(x.fp) === String(fp));
       row.classList.toggle('bnd-pair', !!(b && b.sameOutfit));
+      let tag = row.querySelector('.bnd-tag');
+      if (!b && !inc) { if (tag) tag.remove(); continue; }
+      if (!tag) {
+        tag = document.createElement('span');
+        tag.className = 'bnd-tag' + (inc ? ' hot' : '');
+        tag.addEventListener('click', (e) => { e.stopPropagation(); openSheet(fp); });
+        row.appendChild(tag);
+      }
+      const txt = inc ? '💞 邀请' : ('💞' + (b.nickname ? ' ' + b.nickname : ''));
+      if (tag.textContent !== txt) {
+        tag.textContent = txt;
+        tag.title = inc ? 'TA 想和你绑定关系' : ('在一起 ' + b.days + ' 天 · ' + (TYPE_NAME[b.type] || '关系'));
+      }
     }
     paintDmBadge();
   }
 
+  /* 私聊头那颗：有关系显示称呼，没有就显示一个暗的 💞（点开是绑定表单）。 */
   function paintDmBadge() {
     const name = $('dmName');
     if (!name) return;
     const fp = name.dataset.fp || '';
+    if (!fp) return;
     const b = byFp(fp);
+    const inc = incoming.some((x) => String(x.fp) === String(fp));
     let el = name.parentElement ? name.parentElement.querySelector('.bnd-dm') : null;
-    if (!b) { if (el) el.remove(); return; }
     if (!el) {
       el = document.createElement('span');
       el.className = 'bnd-dm';
       name.insertAdjacentElement('afterend', el);
+      /* 换私聊对象时这颗徽章是复用的：fp 必须在点击那一刻读，
+         闭包里的 fp 还停在上一个人身上。 */
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const who = el.dataset.fp || '';
+        if (who) openSheet(who);
+      });
     }
-    const txt = (b.nickname || TYPE_NAME[b.type] || '关系');
+    el.dataset.fp = fp;
+    el.classList.toggle('zero', !b && !inc);
+    const txt = inc ? '💞 邀请' : (b ? (b.nickname || TYPE_NAME[b.type] || '关系') : '💞');
     if (el.textContent !== txt) {
       el.textContent = txt;
-      el.title = '在一起 ' + b.days + ' 天 · ' + (b.typeLabel || '关系');
+      el.title = inc ? 'TA 想和你绑定关系'
+        : (b ? ('在一起 ' + b.days + ' 天 · ' + (b.typeLabel || '关系')) : '和 TA 绑定关系');
     }
   }
 
@@ -408,17 +414,6 @@
       '<div class="bnd-offer-note">' + esc(b.typeNote || '') + ' · 只有你们两个人看得到</div>' +
       '<div class="bnd-row2"><button class="bnd-btn primary" data-bnd="accept" data-bid="' + esc(b.bondId) + '" type="button">同意</button>' +
       '<button class="bnd-btn" data-bnd="decline" data-bid="' + esc(b.bondId) + '" type="button">暂不接受</button></div></div>';
-  }
-
-  function listHtml() {
-    const all = [...bonds.values()];
-    return '<div class="bnd-list">' + all.map((b) => (
-      '<div class="bnd-row' + (b.bondId === selected ? ' on' : '') + '" data-bnd="select" data-bid="' + esc(b.bondId) + '" role="button" tabindex="0">' +
-      avaHtml(b.fp, b.display) +
-      '<span class="nm">' + esc(b.nickname || b.display) + '</span>' +
-      '<span class="tp">' + esc(TYPE_NAME[b.type] || '关系') + '</span>' +
-      '<span class="dy">' + b.days + ' 天</span></div>'
-    )).join('') + '</div>';
   }
 
   function detailHtml(b) {
@@ -461,29 +456,20 @@
       '</div>';
   }
 
-  function inviteHtml() {
-    /* 待回应的邀请也算「正在处理」，不要再给同一个人发第二条。 */
-    const taken = new Set([...bonds.values()].map((b) => b.fp)
-      .concat(outgoing.map((b) => b.fp))
-      .concat(incoming.map((b) => b.fp)));
-    const cand = friends.filter((f) => !taken.has(f.fp));
-    /* 默认 cp 可能已经满了：自动落到第一个还有名额的类型，
-       否则用户看到的是一个灰掉的选中项和一个永远点不了的按钮。 */
+  /* 只给「这个人」发邀请：没有好友下拉框，也不列别人的关系。 */
+  function inviteHtml(fp) {
+    const f = friends.find((x) => x.fp === fp);
+    const name = (f && (f.display || f.nick)) || 'TA';
+    const title = '和 ' + name + ' 绑定';
+    if (!f) return section(title, '<div class="bnd-empty">先加好友，才能绑定关系。关系不会发给群或房间。</div>');
     const room = TYPES.filter((t) => {
       const l = limits[t] || { used: 0, limit: 4 };
       return Number(l.used) < Number(l.limit);
     });
-    if (room.length && room.indexOf(inviteType) < 0) inviteType = room[0];
     if (!room.length) {
-      return section('绑定新的关系', '<div class="bnd-empty">每种关系都已经到上限了。解除一段之后才能再绑定。</div>');
+      return section(title, '<div class="bnd-empty">每种关系都已经到上限了。解除一段之后才能再绑定。</div>');
     }
-    if (!friends.length) {
-      return section('绑定新的关系', '<div class="bnd-empty">先加好友，才能绑定关系。关系不会发给群或房间。</div>');
-    }
-    if (!cand.length) {
-      return section('绑定新的关系', '<div class="bnd-empty">现在的好友都已经有关系，或者正在等回应。</div>');
-    }
-    if (!cand.some((f) => f.fp === inviteFp)) inviteFp = cand[0].fp;
+    if (room.indexOf(inviteType) < 0) inviteType = room[0];
     const chips = TYPES.map((t) => {
       const lim = limits[t] || { used: 0, limit: 4 };
       const full = Number(lim.used) >= Number(lim.limit);
@@ -491,23 +477,20 @@
         (full ? ' disabled' : '') + '>' + TYPE_ICON[t] + ' ' + esc(TYPE_NAME[t]) +
         ' ' + lim.used + '/' + lim.limit + '</button>';
     }).join('');
-    const opts = cand.map((f) => '<option value="' + esc(f.fp) + '"' + (f.fp === inviteFp ? ' selected' : '') + '>' +
-      esc(f.display || f.nick || '好友') + '</option>').join('');
     const lim = limits[inviteType] || { used: 0, limit: 4 };
     const full = Number(lim.used) >= Number(lim.limit);
-    return section('绑定新的关系',
+    return section(title,
       '<div class="bnd-invite">' +
       '<div class="bnd-chips">' + chips + '</div>' +
-      '<select id="bndFriend">' + opts + '</select>' +
       '<div class="bnd-field"><label>称呼（可选）</label>' +
       '<input id="bndInviteNick" maxlength="6" placeholder="只有你看得到"></div>' +
       '<button class="bnd-btn primary" data-bnd="invite" type="button"' + (full ? ' disabled' : '') + '>' +
-      (full ? '这个类型已经满了' : '发出邀请') + '</button>' +
+      (full ? '这个类型已经满了' : '发给 ' + esc(name)) + '</button>' +
       '<div class="bnd-tip">邀请 7 天内有效。对方同意之前，不会创建关系。</div></div>');
   }
 
   function dirtyInput() {
-    const b = pair(selected);
+    const b = byFp(selected);
     const n = $('bndNick');
     const d = $('bndDay');
     const inv = $('bndInviteNick');
@@ -519,32 +502,33 @@
 
   function renderSheet(force) {
     if (!mask || mask.hidden) return;
-    /* 有没保存的内容时不要重画；只是聚焦但没改动可以重画（按回车保存后要立刻看到新值）。
-       下拉框展开时也不重画，否则选择会被打断。 */
-    const ae = document.activeElement;
-    if (!force && ae && ae.tagName === 'SELECT' && mask.contains(ae)) return;
-
     const body = $('bondBody');
     if (!body) return;
     const switched = body.dataset.bondId !== selected;
     if (!force && !switched && dirtyInput()) return;
     const keepScroll = body.scrollTop;
     const r = last || {};
+    const b = byFp(selected);
+    const inc = incoming.filter((x) => String(x.fp) === String(selected));
+    const sent = outgoing.filter((x) => String(x.fp) === String(selected));
+    const f = friends.find((x) => String(x.fp) === String(selected));
+    const who = (b && (b.display || b.nickname)) || (f && (f.display || f.nick)) || 'TA';
+    const title = $('bondTitle');
+    if (title) title.textContent = (b || f) ? ('和 ' + who + ' 的关系') : '亲密关系';
     const sub = $('bondSub');
-    if (sub) sub.textContent = incoming.length ? (incoming.length + ' 个邀请等你回应') : '只有你们两个人看得到';
+    if (sub) sub.textContent = inc.length ? 'TA 在等你回应' : '只有你们两个人看得到';
     const sw = $('bondRemind');
     if (sw) {
       const on = r.remind !== false;
       sw.classList.toggle('on', on);
       sw.setAttribute('aria-checked', on ? 'true' : 'false');
     }
-
     let html = '';
-    if (incoming.length) html += section('等你回应', incoming.map(offerHtml).join(''));
-    html += section('我的关系', bonds.size
-      ? listHtml() + detailHtml(pair(selected))
-      : '<div class="bnd-empty">还没有绑定关系。<br>选一个好友和一种关系，邀请对方同意后才会生效。</div>');
-    html += inviteHtml();
+    if (inc.length) html += section('等你回应', inc.map(offerHtml).join(''));
+    if (b) html += section('这段关系', detailHtml(b));
+    else if (sent.length) {
+      html += section('等对方回应', '<div class="bnd-empty">已经发出邀请，等 TA 同意。<br>7 天内有效，过期后可以再发。</div>');
+    } else html += inviteHtml(selected);
     body.innerHTML = html;
     body.dataset.bondId = selected;
     body.scrollTop = keepScroll;
@@ -563,13 +547,6 @@
       return r;
     } finally {
       busy = false;
-    }
-  }
-
-  function onBodyChange(e) {
-    if (e.target && e.target.id === 'bndFriend') {
-      inviteFp = e.target.value;
-      renderSheet(true);
     }
   }
 
@@ -712,25 +689,27 @@
   }
 
   function saveNick() {
-    const id = selected;
+    const id = byFp(selected) ? byFp(selected).bondId : '';
     const input = $('bndNick');
     if (!id || !input) return;
     act('称呼已改', () => call('bond-nick', { bondId: id, nickname: input.value }));
   }
 
   function saveDay() {
-    const id = selected;
+    const id = byFp(selected) ? byFp(selected).bondId : '';
     const input = $('bndDay');
     if (!id || !input) return;
     act('纪念日已改', () => call('bond-anniversary', { bondId: id, day: input.value }));
   }
 
   async function sendOffer() {
-    if (!inviteFp) return;
+    /* 只发给当前打开的这个好友 */
+    const fp = selected;
+    if (!fp) return;
     const input = $('bndInviteNick');
     const nick = input ? input.value : '';
     const r = await act('邀请已发出', () => call('bond-offer', {
-      fp: inviteFp, type: inviteType, nickname: nick
+      fp: fp, type: inviteType, nickname: nick
     }));
     /* 发出去之后清空称呼输入，否则下一轮 poll 会以为还有没保存的内容。 */
     if (r && r.ok) {
@@ -771,6 +750,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && mask && !mask.hidden) closeSheet();
     });
+    window.__qcBond = { open: (fp) => openSheet(fp), get: () => last, dbg: () => ({ friends: friends.map(f=>f.fp), selected: selected, n: friends.length }) };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

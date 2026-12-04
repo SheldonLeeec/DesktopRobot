@@ -43,6 +43,11 @@ class PeerHub extends EventEmitter {
     this.timer = null;
     this.anchor = null;
     this.muted = false;
+    /* 用户自己把桌宠收起来了（Ctrl+Alt+H）。和 muted 分开存：
+       muted 是「客人回避 / Ctrl+Alt+O」那条手动开关，两条互不覆盖，
+       否则隐身一次会把录屏回避的关闭，反过来也一样。
+       真正生效还要看设置里的 peerHideAll（有人只想藏自己）。 */
+    this.userHidden = false;
     this.lastSnap = null;
     this.relays = { ok: 0, total: 0 };
     this.roomLabel = '';
@@ -368,9 +373,20 @@ class PeerHub extends EventEmitter {
     };
     this.pending = payload;
 
-    const want = cfg.peerShowPeers !== false && !this.muted && peers.length > 0;
-    if (want) this._show(payload);
+    if (this.overlayWanted()) this._show(payload);
     else this._hide();
+  }
+
+  /* 访客层该不该在屏幕上。只有一个判据，主进程的健康检查也走这里
+     （以前 main.js 自己抄了一份 `peers.length && !muted`，加隐身状态后
+     必然有一边忘了改，表现为「显示回来了 2 秒又被藏掉」）。 */
+  overlayWanted() {
+    const cfg = this.getConfig();
+    const peers = (this.lastSnap && Array.isArray(this.lastSnap.peers)) ? this.lastSnap.peers : [];
+    /* peerHideAll 默认开：收自己就一起收别人。
+       关掉的人保留原来的行为 —— 自己藏了，朋友的还留在桌面上。 */
+    const hideAll = this.userHidden && cfg.peerHideAll !== false;
+    return cfg.peerShowPeers !== false && !this.muted && !hideAll && peers.length > 0;
   }
 
   /* ---------------- 对外 ---------------- */
@@ -390,6 +406,16 @@ class PeerHub extends EventEmitter {
     this.muted = !!v;
     this._flush();
     return this.muted;
+  }
+
+  /* 用户自己收起 / 叫回桌宠。只记事实，是否连别人一起收由 overlayWanted()
+     按设置判断，这样改开关不用重启、也不用再发一轮通知。 */
+  setUserHidden(v) {
+    const next = !!v;
+    if (this.userHidden === next) return next;
+    this.userHidden = next;
+    this._flush();
+    return next;
   }
 
   setReady() {
@@ -425,6 +451,8 @@ class PeerHub extends EventEmitter {
         note: p.note || '',
         act: p.act || '',
         actn: p.actn || '',
+        /* 他自己隐身了没有：面板要给成员行标一下，不然只看到「在线」 */
+        hid: p.hid ? 1 : 0,
         ver: p.ver || ''
       })),
       relays: this.relays,
@@ -434,7 +462,8 @@ class PeerHub extends EventEmitter {
       /* 面板的「聊天」页签红圈用这个数字；桌宠头顶的红点走另一条路（Q.peer.onUnread） */
       unread: Math.max(0, Number(this.lastSnap && this.lastSnap.unread) || 0),
       overlay: !!(this.overlay && !this.overlay.isDestroyed() && this.overlay.isVisible()),
-      muted: this.muted
+      muted: this.muted,
+      hidden: this.userHidden
     };
   }
 
@@ -501,6 +530,9 @@ class PeerHub extends EventEmitter {
         md: '',
         mv: 1,
         away: 0,
+        /* 截图验收用：PEER_FAKE_HID=1 时第一只演「隐身」，
+           看它是不是半透明、昵称牌上有没有「隐身中」 */
+        hid: process.env.PEER_FAKE_HID && i === 0 ? 1 : 0,
         state: 'present',
         entering: true,
         conn: i === 2 ? 'failed' : 'connected',

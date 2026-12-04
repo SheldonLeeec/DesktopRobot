@@ -16,7 +16,6 @@
   let pairs = new Map();
   let selected = '';
   let timer = 0;
-  let mini = null;
   let mask = null;
   let dmBadge = null;
   let badgeTimer = 0;
@@ -31,17 +30,6 @@
   function css() {
     const st = document.createElement('style');
     st.textContent = `
-      .spk-mini {
-        display: flex; align-items: center; gap: 7px;
-        margin: 2px 8px 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer;
-        border: 1px solid var(--qc-line, rgba(255,255,255,.10));
-        background: color-mix(in srgb, var(--qc-accent, #c77955) 7%, transparent);
-        -webkit-app-region: no-drag;
-      }
-      .spk-mini:hover { background: color-mix(in srgb, var(--qc-accent, #c77955) 13%, transparent); }
-      .spk-mini .sf { font-size: 13px; line-height: 1; }
-      .spk-mini .st { font-size: 11.5px; font-weight: 600; color: var(--qc-text, #dfe5ef); }
-      .spk-mini .sn { margin-left: auto; font-size: 11px; color: var(--qc-sub, #8b95a7); font-variant-numeric: tabular-nums; }
       .spk-badge {
         flex: 0 0 auto; margin-left: auto; padding: 1px 5px; border-radius: 6px;
         font-size: 10px; font-weight: 600; color: #b5502f; cursor: pointer;
@@ -54,17 +42,18 @@
         font-size: 10px; font-weight: 600; color: #b5502f; cursor: pointer;
         background: color-mix(in srgb, #e8895f 16%, transparent);
       }
-      .spk-mask { position: absolute; inset: 0; z-index: 63; display: flex; align-items: flex-end; justify-content: center; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
+      .spk-badge.zero, .spk-dm.zero { color: var(--qc-sub, #8b95a7); background: var(--qc-soft, rgba(255,255,255,.06)); border-color: var(--qc-line, rgba(255,255,255,.10)); }
+      .spk-mask { position: absolute; inset: 0; z-index: 63; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
       .spk-card {
-        width: min(360px, calc(100% - 24px)); margin: 0 0 12px; max-height: calc(100% - 20px);
+        width: min(360px, 100%); margin: 0; max-height: 100%;
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--qc-line, rgba(255,255,255,.12)); border-radius: 14px;
         background: var(--qc-bg-2, #1b202b); color: var(--qc-text, #e8ecf4);
         box-shadow: 0 16px 40px rgba(0,0,0,.42);
       }
-      .spk-hd { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); }
-      .spk-hd b { flex: 1 1 auto; font-size: 14px; }
-      .spk-x { width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
+      .spk-hd { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); -webkit-app-region: drag; }
+      .spk-hd b { flex: 1 1 auto; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .spk-x { -webkit-app-region: no-drag; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
       .spk-x:hover { background: var(--qc-soft, rgba(255,255,255,.06)); }
       .spk-bd { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px 12px; }
       .spk-empty { padding: 14px 6px; font-size: 12px; color: var(--qc-sub, #8b95a7); line-height: 1.6; }
@@ -92,6 +81,8 @@
       .spk-pill { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: var(--qc-soft, rgba(255,255,255,.06)); color: var(--qc-sub, #8b95a7); }
       /* minmax(0,1fr)：格子里的数字不能把 7 列撑宽，否则窄窗会横向溢出 */
       .spk-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; margin: 8px 0 10px; }
+      /* 「还没有记录」占的那一格要横跨 7 列，否则被挤成竖排单字 */
+      .spk-cal .spk-empty { grid-column: 1 / -1; padding: 8px 2px; }
       .spk-cell {
         aspect-ratio: 1; min-width: 0; overflow: hidden; border-radius: 4px; display: grid; place-items: center;
         font-size: 8.5px; color: var(--qc-sub, #7d8798); background: var(--qc-soft, rgba(255,255,255,.04));
@@ -125,29 +116,19 @@
     const tab = $('tab-chat');
     if (!side || !tab) return false;
 
-    mini = document.createElement('div');
-    mini.className = 'spk-mini';
-    mini.id = 'sparkMini';
-    mini.hidden = true;
-    mini.setAttribute('role', 'button');
-    mini.tabIndex = 0;
-    mini.innerHTML = '<span class="sf">🔥</span><span class="st">火花</span><span class="sn" id="sparkMiniN"></span>';
-    side.insertAdjacentElement('afterend', mini);
-    mini.addEventListener('click', () => openSheet(''));
-    mini.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(''); }
-    });
-
+    /* 不再有「火花」总入口：火花是「和某一个人的」，入口挂在好友行和私聊头。
+       这样侧栏不会因为多一个功能就多出一块，也不会出现一张全好友的大列表。 */
     mask = document.createElement('div');
     mask.className = 'spk-mask';
     mask.id = 'sparkMask';
     mask.hidden = true;
     mask.innerHTML = '<div class="spk-card" role="dialog" aria-modal="true" aria-label="火花">' +
-      '<div class="spk-hd"><b>火花</b><button class="spk-x" id="sparkClose" type="button" aria-label="关闭">×</button></div>' +
-      '<div class="spk-bd"><div id="sparkTasks"></div><div id="sparkList"></div><div id="sparkDetail"></div></div>' +
+      '<div class="spk-hd"><b id="sparkTitle">火花</b><button class="spk-x" id="sparkClose" type="button" aria-label="关闭">×</button></div>' +
+      /* 先详情、后任务：打开的是「这个人的火花」，任务只是附带的说明 */
+      '<div class="spk-bd"><div id="sparkDetail"></div><div id="sparkTasks"></div></div>' +
       '<div class="spk-ft"><span>每天 21:00 提醒续火花</span><button class="spk-sw" id="sparkRemind" type="button" role="switch" aria-checked="true"></button></div>' +
       '</div>';
-    tab.appendChild(mask);
+    (document.querySelector('.app') || tab).appendChild(mask);
     $('sparkClose').addEventListener('click', closeSheet);
     mask.addEventListener('click', (e) => { if (e.target === mask) closeSheet(); });
     $('sparkRemind').addEventListener('click', toggleRemind);
@@ -161,12 +142,14 @@
     return true;
   }
 
+  /* 只按一个人打开：没有 fp 就不弹（不再有「所有人」的列表页）。 */
   function openSheet(fp) {
-    if (!mask) return;
-    selected = String(fp || selected || '');
+    const id = String(fp || '');
+    if (!mask || !id) return;
+    selected = id;
     mask.hidden = false;
     renderSheet();
-    if (selected) loadDetail(selected);
+    loadDetail(id);
   }
 
   function closeSheet() {
@@ -175,9 +158,11 @@
 
   function pair(fp) { return pairs.get(String(fp || '')) || null; }
 
+  /* 每个好友都要有一个入口：没连续天数时显示一个暗一点的 🔥，
+     点开就是「和 TA 的火花」。不再有「列出所有人」的总入口。 */
   function badgeText(p) {
-    if (!p || p.streak < 3) return '';
-    return '🔥' + p.streak;
+    if (!p) return '';
+    return p.streak > 0 ? '🔥' + p.streak : '🔥';
   }
 
   /* peer-panel 每 900ms 重画好友行；这里只补缺失的徽章，不重写整行。 */
@@ -203,9 +188,10 @@
         });
         row.appendChild(b);
       }
+      b.classList.toggle('zero', !(p && p.streak));
       if (b.textContent !== txt) {
         b.textContent = txt;
-        b.title = '连续 ' + p.streak + ' 天 · 火花值 ' + p.value;
+        b.title = (p.streak > 0 ? '连续 ' + p.streak + ' 天' : '还没开始') + ' · 火花值 ' + p.value;
       }
     }
     paintDmBadge();
@@ -224,49 +210,33 @@
     if (!dmBadge) {
       dmBadge = document.createElement('span');
       dmBadge.className = 'spk-dm';
-      dmBadge.addEventListener('click', (e) => { e.stopPropagation(); openSheet(fp); });
+      /* 徽章是复用的：点的时候再读当前是谁 */
+      dmBadge.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const who = dmBadge.dataset.fp || '';
+        if (who) openSheet(who);
+      });
       name.insertAdjacentElement('afterend', dmBadge);
     }
+    dmBadge.dataset.fp = fp;
+    dmBadge.classList.toggle('zero', !(p && p.streak));
     if (dmBadge.textContent !== txt) {
       dmBadge.textContent = txt;
-      dmBadge.title = '连续 ' + p.streak + ' 天';
+      dmBadge.title = p.streak > 0 ? ('连续 ' + p.streak + ' 天') : '还没有火花记录';
     }
-  }
-
-  function renderMini() {
-    if (!mini) return;
-    const list = [...pairs.values()];
-    if (!list.length) {
-      mini.hidden = true;
-      return;
-    }
-    mini.hidden = false;
-    const confirmed = list.filter((p) => p.today).length;
-    $('sparkMiniN').textContent = list.length + ' 位 · 已续 ' + confirmed;
   }
 
   function renderSheet() {
     if (!mask || mask.hidden) return;
-    const list = $('sparkList');
     const detail = $('sparkDetail');
-    if (!list || !detail) return;
+    if (!detail) return;
     renderTasks();
-    const all = [...pairs.values()];
-    if (!all.length) {
-      list.innerHTML = '<div class="spk-empty">还没有可以养火花的好友。<br>加好友之后，每天发一条消息、一起专注或玩一局，就会开始记。</div>';
-      detail.innerHTML = '';
-      return;
-    }
-    if (!selected || !pair(selected)) selected = all[0].fp;
-    list.innerHTML = '<div class="spk-list">' + all.map((p) => (
-      '<div class="spk-row' + (p.fp === selected ? ' on' : '') + '" data-spk-fp="' + esc(p.fp) + '" role="button" tabindex="0">' +
-      '<span class="sname">' + esc(p.display || p.nick) + '</span>' +
-      '<span class="sstreak">' + (p.streak ? '🔥' + p.streak : '还没开始') + '</span>' +
-      '<span class="sval">Lv' + p.level + '</span></div>'
-    )).join('') + '</div>';
-    /* 详情单独放 #sparkDetail：和列表塞进同一个 innerHTML 会画两遍。 */
-    detail.innerHTML = renderDetail(pair(selected));
-
+    const p = pair(selected);
+    const title = $('sparkTitle');
+    if (title) title.textContent = p ? ('和 ' + (p.display || p.nick) + ' 的火花') : '火花';
+    detail.innerHTML = p
+      ? renderDetail(p)
+      : '<div class="spk-empty">这个好友还没有火花记录。<br>每天发一条消息、一起专注或玩一局，就会开始记。</div>';
     const remind = $('sparkRemind');
     if (remind) {
       const on = !last || last.remind !== false;
@@ -326,15 +296,17 @@
     let r;
     try { r = await api.peerCommand('spark-detail', { fp: fp }); } catch (e) { return; }
     if (!r || !r.ok || !mask || mask.hidden) return;
-    const p = pair(r.fp);
+    /* r.fp 缺失时退回「打开时那个人」：老主进程 / 异常回包不能把详情擦成空白 */
+    const p = pair(r.fp || fp);
     if (p) {
       p.calendar = r.calendar || [];
-      p.countsToday = r.countsToday || {};
-      p.confirmedDays = r.confirmedDays;
+      if (r.countsToday) p.countsToday = r.countsToday;
+      /* 字段缺省时不要覆盖：否则一次异常回包就把「已确认 N 天」变成 undefined */
+      if (r.confirmedDays != null) p.confirmedDays = r.confirmedDays;
       if (r.summary) Object.assign(p, r.summary);
     }
     const detail = $('sparkDetail');
-    if (detail) detail.innerHTML = renderDetail(p);
+    if (detail && p) detail.innerHTML = renderDetail(p);
   }
 
   async function toggleRemind() {
@@ -384,9 +356,11 @@
     last = r;
     pairs = new Map((r.pairs || []).map((p) => {
       const old = pairs.get(p.fp);
-      return [p.fp, Object.assign({ calendar: (old && old.calendar) || [] }, p)];
+      /* spark-status 里的 calendar 通常是个空数组（真正的日历走 spark-detail）。
+         空数组不能覆盖已经拉到的那份，否则每 7 秒就会把日历擦掉一次。 */
+      const cal = (p.calendar && p.calendar.length) ? p.calendar : ((old && old.calendar) || []);
+      return [p.fp, Object.assign({}, p, { calendar: cal })];
     }));
-    renderMini();
     paintBadges();
     paintDmBadge();
     renderSheet();
@@ -406,6 +380,17 @@
     poll();
     schedule(1200);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+    window.__qcSpark = { open: (fp) => openSheet(fp), get: () => last };
+    /* 私聊头是 peer-panel 每次换人重画的：这里盯着「当前是谁」，
+       换了人就补一次徽章，不用等下一轮 7 秒的 spark-status。 */
+    let dmSeen = '!';
+    setInterval(() => {
+      const name = $('dmName');
+      const fp = name ? (name.dataset.fp || '') : '';
+      if (fp === dmSeen) return;
+      dmSeen = fp;
+      try { paintDmBadge(); } catch (e) {}
+    }, 700);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

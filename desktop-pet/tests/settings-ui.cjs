@@ -156,6 +156,40 @@ app.whenReady().then(async () => {
     assert.equal(s3.page, false, '不填就不该继续翻页');
     results.push('autoFill off drops autoPage');
 
+    /* 3b. 提醒：每一个都必须有开关，点了立刻写盘；总开关关掉子项变灰 */
+    const remind = await read(`(() => {
+      const ids = ['swDDiet','swDWater','swDFruit','swDVeg','swDProtein','swDLog','swDEmpty','swDDaily','swDMicro'];
+      return ids.map((id) => {
+        const el = document.getElementById(id);
+        return { id, ok: !!el, on: !!(el && el.classList.contains('on')), label: el ? el.getAttribute('aria-label') : '' };
+      });
+    })()`);
+    for (const r of remind) {
+      assert.ok(r.ok, '缺少提醒开关：' + r.id);
+      assert.equal(r.on, true, r.id + ' 默认应该开着');
+      assert.ok(r.label, r.id + ' 要有 aria-label');
+    }
+    results.push('reminder switches present');
+
+    await read(`document.getElementById('swDLog').click()`);
+    await pause(60);
+    let lastDiet = await read(`window.__dietSaved.filter((x) => x[0] === 'settings').pop()`);
+    assert.equal(lastDiet[1].remindLog, false, '饭点记录提醒点一下就要写盘（不用点保存）');
+    assert.equal(await read(`document.querySelector('#swDWater').closest('.swrow').classList.contains('mute')`), false,
+      '总开关还开着时子项不该变灰');
+
+    await read(`document.getElementById('swDDiet').click()`);
+    await pause(60);
+    lastDiet = await read(`window.__dietSaved.filter((x) => x[0] === 'settings').pop()`);
+    assert.equal(lastDiet[1].remindDiet, false, '总开关点一下就要写盘');
+    assert.equal(await read(`['swDWater','swDLog','swDMicro'].every((id) => document.getElementById(id).closest('.swrow').classList.contains('mute'))`),
+      true, '总开关关掉后子项要变灰');
+
+    await read(`document.getElementById('swDDiet').click()`);
+    await read(`document.getElementById('swDLog').click()`);
+    await pause(60);
+    results.push('reminder instant save + mute');
+
     // 4. 保存：翻页打开、50 页、快捷键 S
     await read(`
       document.getElementById('baseUrl').value = 'https://api.deepseek.com/v1';
@@ -196,6 +230,8 @@ app.whenReady().then(async () => {
     assert.equal(saved.appearanceSkin, 'cosmos', '特色皮肤要一起保存');
     assert.ok(typeof saved.appearanceFont === 'string' && saved.appearanceFont.length > 0, '字体要一起保存');
     assert.equal(saved.appearanceFontWeight, 600, '字重要一起保存');
+    assert.equal(saved.eveningReview, true, '每晚待办回顾要跟着保存');
+    assert.equal(saved.focusNotice, true, '专注结束通知要跟着保存');
     assert.equal(saved.shotMode, true, '截图开关要一起保存');
     assert.equal(saved.visionModel, 'gpt-4o-mini');
     assert.equal(saved.visionBaseUrl, 'https://api.openai.com/v1');
@@ -223,13 +259,19 @@ app.whenReady().then(async () => {
 
     const dietSaved = await read(`window.__dietSaved`);
     const prof = dietSaved.find((x) => x[0] === 'profile');
-    const dset = dietSaved.find((x) => x[0] === 'settings');
+    /* 提醒开关点了会立刻写一次，所以取最后一次（= 点「保存」时那份完整状态） */
+    const dset = dietSaved.filter((x) => x[0] === 'settings').pop();
     assert.ok(prof, '饮食档案要一起保存');
     assert.equal(prof[1].weightKg, 68);
     assert.equal(prof[1].deficit, 300);
     assert.ok(dset, '饮食提醒开关要一起保存');
     assert.equal(dset[1].remindWater, false, '关掉的喝水提醒要传下去');
     assert.equal(dset[1].fastPlan, '16:8', '16:8 轻断食要跟着保存');
+    assert.equal(dset[1].remindLog, true, '最后又开回来了');
+    assert.equal(dset[1].remindDiet, true, '总开关最后是开的');
+    assert.equal(typeof dset[1].remindDaily, 'boolean', '营养日报要一起带上');
+    assert.equal(typeof dset[1].remindEmptyCalorie, 'boolean', '空热量要一起带上');
+    assert.equal(typeof dset[1].remindMicro, 'boolean', '微量营养要一起带上');
     results.push('diet profile payload');
 
     await pause(200);

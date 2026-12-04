@@ -34,6 +34,8 @@
   height: 0;
   transform-origin: 0 0;
   will-change: transform;
+  /* 隐身时这里会降到 .34，加过渡免得「啪」地一下变淡 */
+  transition: opacity .5s ease, filter .5s ease;
   /* scale() 会新建层叠上下文，里面所有 z-index（气泡 12、铃铛 6）
      都只在这个盒子里比大小；盒子自己不写 z-index 就是 auto(0)，
      会被木牌的 z-index:2 整块盖住 —— 表现就是「气泡显示在牌子下面」。
@@ -54,6 +56,15 @@
 /* 掉线：淡出但留在原位，别突然消失 */
 .qc-peer[data-lost="1"] { opacity: .32; }
 .qc-peer[data-away="1"] { opacity: .45; }
+/* 隐身：人还在，只是收起了桌宠。
+   只淡本体（.qc-peer-scale），昵称牌保持不透明 —— 牌子上写着「隐身中」,
+   要是整只一起淡下去，别人反而看不出这是刻意躲起来还是掉线了。 */
+.qc-peer[data-hid="1"] .qc-peer-scale { opacity: .34; filter: saturate(.55); }
+.qc-peer[data-hid="1"] .qc-name {
+  color: #d6dff0;
+  background: rgba(22, 28, 42, .8);
+  border-color: rgba(160, 182, 224, .4);
+}
 /* 排队等入场：先藏起来，别静态站在终点 */
 .qc-peer[data-queue="1"] { opacity: 0; }
 

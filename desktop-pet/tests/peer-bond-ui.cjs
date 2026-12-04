@@ -157,52 +157,74 @@ app.whenReady().then(async () => {
     await wait(2200);
     const js = (c) => w.webContents.executeJavaScript(c);
 
-    /* 1. 侧栏入口：有 1 个邀请 */
-    assert.equal(await js(`document.getElementById('bondMini').hidden`), false, '有关系/好友时入口可见');
-    assert.ok((await js(`document.getElementById('bondMini').textContent`)).includes('1 个邀请'));
+    /* 1. 没有「所有关系」的总入口 */
+    assert.equal(await js(`document.getElementById('bondMini') === null`), true, '不该再有全局关系入口');
 
-    /* 2. 好友行：B 是情侣，C 是待回应，不算关系；同款给 B 加配对边框 */
+    /* 2. 好友行：B 是情侣，C 有邀请；同款给 B 加配对边框 */
     await wait(1200);
     assert.equal(await js(`document.querySelector('.fmini[data-dm-fp="${B}"]').classList.contains('bnd-pair')`), true, '同款要有配对边框');
     assert.equal(await js(`document.querySelector('.fmini[data-dm-fp="${C}"]').classList.contains('bnd-pair')`), false, '没有同款不加边框');
+    const bTag = await js(`(()=>{const e=document.querySelector('.fmini[data-dm-fp="${B}"] .bnd-tag');return e?e.textContent:'';})()`);
+    assert.ok(bTag.includes('💞'), '有关系的人行上要有 💞：' + bTag);
+    const cTag = await js(`(()=>{const e=document.querySelector('.fmini[data-dm-fp="${C}"] .bnd-tag');return e?e.textContent+'|'+e.className:'';})()`);
+    assert.ok(cTag.includes('邀请') && cTag.includes('hot'), '有待回应的邀请要高亮：' + cTag);
 
-    /* 3. 私聊头显示称呼 */
-    await js(`document.querySelector('.fmini[data-dm-fp="${B}"]').click()`);
-    await wait(900);
-    assert.equal(await js(`document.getElementById('dmName').textContent`), '阿满');
-    assert.equal(await js(`(()=>{const b=document.querySelector('.bnd-dm');return b?b.textContent:'';})()`), '满满');
-
-    /* 4. 打开面板：邀请卡 + 关系卡 */
-    await js(`document.getElementById('bondMini').click()`);
+    /* 3. 点 B 行上的 💞：只显示和 B 的关系 */
+    await js(`document.querySelector('.fmini[data-dm-fp="${B}"] .bnd-tag').click()`);
     await wait(900);
     assert.equal(await js(`document.getElementById('bondMask').hidden`), false, '面板要打开');
+    assert.ok((await js(`document.getElementById('bondTitle').textContent`)).includes('阿满'), '标题要是这个人');
     const body = await js(`document.getElementById('bondBody').textContent`);
-    assert.ok(body.includes('等你回应'), '要有邀请区');
-    assert.ok(body.includes('想和你成为「家人」'), '邀请要写清类型');
     assert.ok(body.includes('在一起 128 天'), '关系卡要显示天数');
     assert.ok(body.includes('满满 · 情侣'), '标题优先用我给 TA 的称呼');
     assert.ok(body.includes('Lv3 · 恋爱中'), '关系卡要显示等级称号');
     assert.ok(body.includes('纪念日'), '关系卡要显示纪念日');
     assert.ok(body.includes('双心框'), '关系卡要显示合照框');
     assert.equal(await js(`document.getElementById('bondRemind').classList.contains('on')`), true);
+    assert.ok(!body.includes('豆豆'), '不该把别人的关系列进来');
+    await js(`document.getElementById('bondClose').click()`);
+    await wait(200);
 
-    /* 5. 同意 C 的邀请：邀请消失，关系数变 2 */
+    /* 3b. 私聊头的 💞 也是按人打开 */
+    await js(`document.querySelector('.fmini[data-dm-fp="${B}"]').click()`);
+    await wait(900);
+    assert.equal(await js(`document.getElementById('dmName').textContent`), '阿满');
+    const dmChip = await js(`(()=>{const b=document.querySelector('.bnd-dm');return b?b.textContent:'';})()`);
+    assert.equal(dmChip, '满满');
+    await js(`document.querySelector('.bnd-dm').click()`);
+    await wait(500);
+    assert.ok((await js(`document.getElementById('bondTitle').textContent`)).includes('阿满'), '私聊头点开也是这个人');
+
+    /* 4. 同意 C 的邀请：只影响 C 这一段 */
+    await js(`document.getElementById('bondClose').click()`);
+    await wait(200);
+    await js(`document.querySelector('.fmini[data-dm-fp="${C}"] .bnd-tag').click()`);
+    await wait(700);
+    const inc = await js(`document.getElementById('bondBody').textContent`);
+    assert.ok(inc.includes('等你回应'), '要有邀请区');
+    assert.ok(inc.includes('想和你成为「家人」'), '邀请要写清类型');
     await js(`document.querySelector('[data-bnd="accept"]').click()`);
     await wait(900);
     const body2 = await js(`document.getElementById('bondBody').textContent`);
     assert.ok(!body2.includes('等你回应'), '同意后邀请区消失');
-    assert.ok((await js(`document.getElementById('bondMini').textContent`)).includes('2 段关系'));
+    assert.ok(body2.includes('在一起'), '同意后直接变成关系卡');
 
-    /* 6. 改称呼 */
+    /* 5. 改称呼（只改 B） */
+    await js(`document.getElementById('bondClose').click()`);
+    await wait(200);
+    await js(`document.querySelector('.fmini[data-dm-fp="${B}"] .bnd-tag').click()`);
+    await wait(600);
     const beforeNick = calls.filter((c) => c.a === 'bond-nick').length;
     await js(`(()=>{const i=document.getElementById('bndNick');i.value='小满';i.focus();})()`);
     await js(`document.querySelector('[data-bnd="save-nick"]').click()`);
     await wait(700);
     assert.ok(calls.filter((c) => c.a === 'bond-nick').length > beforeNick, '改称呼要发 IPC');
+    const nickCall = calls.filter((c) => c.a === 'bond-nick').pop();
+    assert.ok(nickCall.q.bondId, '要带 bondId');
     assert.equal(await js(`document.getElementById('bndNick').value`), '小满');
     assert.ok((await js(`document.getElementById('bondBody').textContent`)).includes('小满 · 情侣'), '改称呼后标题跟着变');
 
-    /* 7. 改纪念日 */
+    /* 6. 改纪念日 */
     const beforeDay = calls.filter((c) => c.a === 'bond-anniversary').length;
     await js(`(()=>{const i=document.getElementById('bndDay');i.value='11-20';i.focus();})()`);
     await js(`document.querySelector('[data-bnd="save-day"]').click()`);
@@ -211,35 +233,46 @@ app.whenReady().then(async () => {
     const dayCall = calls.filter((c) => c.a === 'bond-anniversary').pop();
     assert.equal(dayCall.q.day, '11-20');
 
-    /* 8. 同款开关 */
+    /* 7. 同款开关 */
     const beforeWear = calls.filter((c) => c.a === 'bond-wear-share').length;
     await js(`document.querySelector('[data-bnd="wear"]').click()`);
     await wait(700);
     assert.ok(calls.filter((c) => c.a === 'bond-wear-share').length > beforeWear, '同款开关要发 IPC');
     assert.equal(calls.filter((c) => c.a === 'bond-wear-share').pop().q.on, false, '默认开启，点一下关掉');
 
-    /* 9. 选 D 发 best 邀请 */
+    /* 7b. 保存合影 */
+    assert.ok(await js(`!!document.querySelector('[data-bnd="photo"]')`), '关系卡要有保存合影');
+    await js(`document.querySelector('[data-bnd="photo"]').click()`);
+    await wait(900);
+    assert.ok(savedPhoto && /^data:image\/png;base64,/.test(savedPhoto.dataUrl), '要生成 PNG dataURL');
+    assert.ok(savedPhoto.dataUrl.length > 1000, '合影不能是空图');
+    await js(`document.getElementById('bondClose').click()`);
+    await wait(200);
+
+    /* 8. 和 D 绑定：从私聊头进去（D 还没有任何关系） */
+    await js(`document.querySelector('.fmini[data-dm-fp="${D}"]').click()`);
+    await wait(1300);
+    await js(`document.querySelector('.bnd-dm').click()`);
+    await wait(500);
+    const dBind = await js(`document.getElementById('bondBody').textContent`);
+    assert.ok(dBind.includes('和 小北 绑定'), '没关系的人打开就是绑定表单：' + dBind.slice(0, 60));
+    assert.ok(!dBind.includes('在一起'), '没关系的人不该看到别人的关系卡');
     await js(`(()=>{document.querySelector('[data-bnd="type"][data-type="best"]').click();})()`);
-    await wait(400);
-    await js(`(()=>{const s=document.getElementById('bndFriend');s.value='${D}';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await wait(300);
     await js(`(()=>{const i=document.getElementById('bndInviteNick');i.value='北北';})()`);
     await js(`document.querySelector('[data-bnd="invite"]').click()`);
     await wait(700);
     const offer = calls.filter((c) => c.a === 'bond-offer').pop();
     assert.ok(offer, '要发邀请');
-    assert.equal(offer.q.fp, D);
+    assert.equal(offer.q.fp, D, '邀请只能发给当前这个人');
     assert.equal(offer.q.type, 'best');
     assert.equal(offer.q.nickname, '北北');
 
-    /* 9b. 保存合影：canvas 生成 PNG，交给主进程写盘 */
-    assert.ok(await js(`!!document.querySelector('[data-bnd="photo"]')`), '关系卡要有保存合影');
-    await js(`document.querySelector('[data-bnd="photo"]').click()`);
-    await wait(900);
-    assert.ok(savedPhoto && /^data:image\/png;base64,/.test(savedPhoto.dataUrl), '要生成 PNG dataURL');
-    assert.ok(savedPhoto.dataUrl.length > 1000, '合影不能是空图');
-
-    /* 10. 解除：确认框在测试里直接放行 */
+    /* 9. 解除：确认框在测试里直接放行 */
+    await js(`document.getElementById('bondClose').click()`);
+    await wait(200);
+    await js(`document.querySelector('.fmini[data-dm-fp="${B}"] .bnd-tag').click()`);
+    await wait(600);
     await js(`(()=>{window.confirm=()=>true;return true;})()`);
     const beforeEnd = calls.filter((c) => c.a === 'bond-end').length;
     await js(`document.querySelector('[data-bnd="end"]').click()`);
@@ -247,9 +280,9 @@ app.whenReady().then(async () => {
     assert.ok(calls.filter((c) => c.a === 'bond-end').length > beforeEnd, '解除要发 IPC');
     const body3 = await js(`document.getElementById('bondBody').textContent`);
     assert.ok(!body3.includes('在一起 128 天'), '解除后关系卡立刻消失');
-    assert.ok(body3.includes('豆豆'), '另一段关系还在');
+    assert.ok(body3.includes('和 阿满 绑定'), '解除后回到绑定表单：' + body3.slice(0, 40));
 
-    console.log('PASS bond UI: mini / pair-border / dm-nick / offer / card / accept / nick / day / wear / photo / invite / end');
+    console.log('PASS bond UI: per-friend / tags / dm-chip / accept / card / nick / day / wear / photo / invite / end');
     w.destroy();
     app.exit(0);
   } catch (e) {

@@ -376,9 +376,12 @@ function initFocus() {
   setInterval(() => {
     if (focusEngine.tick()) {
       saveFocus(); broadcastFocus();
-      const n = focusEngine.data.notice;
-      const notice = new Notification({ title: n.kind === 'focus' ? '专注完成，辛苦了' : '休息结束', body: n.kind === 'focus' ? '站起来活动一下，下一轮由你开始。' : '准备好了，再开始下一轮专注。' });
-      notice.on('click', openPomo); notice.show();
+      /* 系统通知单独可关：坐在电脑前盯着计时的人不需要再来一条 */
+      if (loadConfig().focusNotice !== false) {
+        const n = focusEngine.data.notice;
+        const notice = new Notification({ title: n.kind === 'focus' ? '专注完成，辛苦了' : '休息结束', body: n.kind === 'focus' ? '站起来活动一下，下一轮由你开始。' : '准备好了，再开始下一轮专注。' });
+        notice.on('click', openPomo); notice.show();
+      }
     }
     if (remindReady) {
       const due = focusEngine.dueReminders();
@@ -387,7 +390,8 @@ function initFocus() {
         due.forEach(fireReminder);
       }
       const review = focusEngine.dueDailyReview();
-      if (review) {
+      /* 照样算出「今天回顾过了」，但开关关掉就不弹：不然第二天补发一串。 */
+      if (review && loadConfig().eveningReview !== false) {
         saveFocus();
         fireDailyReview(review);
       }
@@ -541,6 +545,27 @@ function menuTemplate(forTray) {
 
 let hintedHide = false;
 
+/* 隐身：用户自己把桌宠收起来了（Ctrl+Alt+H / 托盘图标）。
+   这件事不能只是 win.hide()，还有三个下游要知道：
+     1. 访客层要一起收起来 —— 否则自己的没了、别人的还在桌面上晃，
+        想「清空屏幕」的时候反而更乱（peer-hub 的 setUserHidden）
+     2. 房间里的人要看到我是半透明的「隐身中」，而不是以为我掉线了
+        （主窗渲染层收到 pet:peer-hidden 后随 state 心跳发出 hid）
+     3. 隐身期间不再接恶作剧 / 双人动作 —— 晃一个看不见的窗口、
+        移动真实鼠标，对谁都不合理（prank-in 会直接拒）
+   muted（Ctrl+Alt+O / 录屏回避）是另一件事，两者互不覆盖。 */
+let petHidden = false;
+
+function setPetHiddenByUser(on) {
+  const next = !!on;
+  if (petHidden === next) return;
+  petHidden = next;
+  try {
+    if (win && !win.isDestroyed()) win.webContents.send('pet:peer-hidden', { on: next });
+  } catch (e) {}
+  try { if (peerHub) peerHub.setUserHidden(next); } catch (e) {}
+}
+
 /* 主窗重新显示后，把穿透状态拉回一个有确定起点的值：
    先允许鼠标事件（renderer 才能收到 mousemove 并重新判断 hover），
    240ms 后无论有没有人碰它，都恢复「默认穿透 + 转发鼠标移动」。
@@ -572,6 +597,8 @@ function resetPetInput() {
 function showPet() {
   if (!win || win.isDestroyed()) return;
   win.show();
+  /* 叫回来了就是「我人在」：隐身标记、访客层、恶作剧权限一起恢复。 */
+  setPetHiddenByUser(false);
   /* 联机时访客层是一块全屏透明窗口。重新显示主窗后它可能还停在
      「临时接管鼠标」的状态，整块屏幕都被它盖住 —— 自己的桌宠就拖不动了。
      这里把命中盒、拖动标记和穿透一起复位，让下一次心跳重新上报。 */
@@ -674,13 +701,17 @@ function toggleWin() {
     /* 主窗藏起来后，访客层可能还停在「接管鼠标」的状态；
        复位一次，别让一块看不见的全屏窗口挡着桌面。 */
     try { resetOverlayInput(true); } catch (e) {}
+    /* 自己收了，屋里的人也一起收（见 setPetHiddenByUser 的注释）。
+       正在晃窗 / 抢鼠标的恶作剧先停掉：对象已经不在了。 */
+    setPetHiddenByUser(true);
+    try { stopSystemEffects('hide'); } catch (e) {}
     // 藏起来就找不回来了（skipTaskbar + 托盘图标可能缩在 ^ 里），所以留一句话
     if (!hintedHide && tray && tray.displayBalloon) {
       hintedHide = true;
       try {
         tray.displayBalloon({
           title: '桌宠收起来了',
-          content: '联机还在。点托盘图标，或再按 Ctrl+Alt+H / Ctrl+Alt+Q 叫它回来'
+          content: '联机还在。朋友那边会看到你半透明的「隐身中」；再按 Ctrl+Alt+H / Ctrl+Alt+Q 叫回来'
         });
       } catch (e) {}
     }
@@ -733,6 +764,7 @@ const DEFAULT_CONFIG = {
   temperature: 0.7,
   chatLevel: 3,   // 闲聊：0 安静 / 1 少 / 2 正常 / 3 多
   appLevel: 3,    // 切换软件：0 不说 / 1 少 / 2 正常 / 3 多
+  eveningReview: true, focusNotice: true,  // 每晚待办回顾 22:30 · 专注/休息结束系统通知
   petScale: 1,    // 桌宠大小：0.7 小 / 0.8 / 0.9 / 1 标准
   appearancePalette: 'cream', // 窗口配色：设置页里可实时预览
   appearanceSkin: 'cabin',    // 窗口皮肤：材质、边框与角标装饰
@@ -910,6 +942,8 @@ ipcMain.handle('settings:save', async (e, cfg) => {
      渲染层没提交的字段保持原值，新增字段也不会被一次保存冲掉。 */
   const next = Object.assign({}, DEFAULT_CONFIG, prev, cfg || {}, peerCheck.value);
   next.petScale = Math.max(0.7, Math.min(1, Number(next.petScale) || 1));
+  /* 提醒开关只认布尔：别让一个字符串 "false" 被当成开着 */
+  for (const k of ['eveningReview', 'focusNotice']) next[k] = next[k] !== false;
   next.appearancePalette = APPEARANCE_PALETTES.has(String(next.appearancePalette)) ? String(next.appearancePalette) : appearanceSnapshot(prev).palette;
   next.appearanceSkin = APPEARANCE_SKINS.has(String(next.appearanceSkin)) ? String(next.appearanceSkin) : appearanceSnapshot(prev).skin;
   next.appearanceFont = APPEARANCE_FONTS.has(String(next.appearanceFont)) ? String(next.appearanceFont) : appearanceSnapshot(prev).font;
@@ -3352,6 +3386,9 @@ ipcMain.handle('peer:command', async (e, action, arg) => {
   }
   if (a === 'prank-in') {
     if (!prank) return { ok: false, reason: 'no-prank' };
+    /* 隐身中不接恶作剧。L2/L3 会去晃窗口、抢真实鼠标，而窗口根本不在屏幕上；
+       对方还会收到「已执行」，等于整了一个看不见的人。回热更诚实的回执。 */
+    if (petHidden) return { ok: false, why: 'hidden', reason: 'hidden' };
     const q = arg || {};
     const r = await prank.run({
       kind: q.kind, level: q.level, fromFp: q.fromFp, fromNick: q.fromNick
@@ -5042,9 +5079,9 @@ if (!gotLock) {
       try {
         const ov = peerHub && peerHub.overlay;
         if (!ov || ov.isDestroyed()) return;
-        const wantVisible = !!(peerHub && peerHub.lastSnap &&
-          Array.isArray(peerHub.lastSnap.peers) && peerHub.lastSnap.peers.length &&
-          !peerHub.muted);
+        /* 「该不该显示」只有一个判据：peer-hub 自己算（房间有人 + 没静音 +
+           没在隐身）。以前这里手抄了一份 !muted，加隐身状态后两处就会打架。 */
+        const wantVisible = !!(peerHub && typeof peerHub.overlayWanted === 'function' && peerHub.overlayWanted());
         if (wantVisible && !ov.isVisible()) ov.showInactive();
         if (!peerHub.holdBelow && !ov.isAlwaysOnTop()) {
           try { ov.setAlwaysOnTop(true, 'screen-saver'); } catch (e) {}
@@ -6180,6 +6217,8 @@ if (!gotLock) {
               "var sb=n.querySelector('.qc-peer-scale');var r=(sb||n).getBoundingClientRect();" +
               "out.push({nick:(n.querySelector('.qc-name')||{}).textContent||''," +
               "x:Math.round(r.x),y:Math.round(r.y),op:getComputedStyle(n).opacity," +
+              /* opb 是本体（.qc-peer-scale）的透明度：隐身只看这一层，根节点仍是 1 */
+              "hid:n.dataset.hid||'',opb:getComputedStyle(n.querySelector('.qc-peer-scale')||n).opacity," +
               "sk:((n.querySelector('.qc-bot')||{}).dataset||{}).skin||''," +
               "hat:((n.querySelector('.qc-bot')||{}).dataset||{}).hat||''," +
               "anims:(n.getAnimations?n.getAnimations().map(function(a){return Math.round(a.currentTime||0)+'/'+Math.round(a.effect.getTiming().duration);}).join(','):'')," +

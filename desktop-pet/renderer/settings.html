@@ -86,6 +86,9 @@
     color: #7f8da8; text-transform: uppercase;
   }
   .swrow { display: flex; align-items: center; gap: 12px; }
+  /* 总开关关掉时，下面那些子开关变灰、点不动：避免「点了没反应」 */
+  .swrow.mute { opacity: .4; }
+  .swrow.mute .sw { pointer-events: none; }
   .swtxt { flex: 1 1 auto; min-width: 0; }
   .swtxt b { display: block; font-size: 12px; font-weight: 500; color: #dfe6f5; }
   .swtxt span { display: block; font-size: 10.5px; color: #7f8da8; line-height: 1.45; margin-top: 1px; }
@@ -377,7 +380,7 @@
       </section>
 
       <section data-pane-body="life" hidden>
-        <p class="pane-hint">减脂记录和健康提醒，跟答题完全独立。第一次用只填「身体档案」就够了。</p>
+        <p class="pane-hint">减脂记录、健康提醒和每晚回顾，跟答题完全独立。第一次用只填「身体档案」就够了。</p>
 
       <div class="grp sec">
         <div class="grp-t">饮食助手（减脂）</div>
@@ -440,6 +443,10 @@
         </div>
 
         <div class="swrow">
+          <div class="swtxt"><b>饮食提醒</b><span>总开关。关掉之后，下面这些一条都不发；记录和统计不受影响</span></div>
+          <button class="sw on" id="swDDiet" role="switch" aria-checked="true" aria-label="饮食提醒"></button>
+        </div>
+        <div class="swrow">
           <div class="swtxt"><b>喝水提醒</b><span>距上次记录 90 分钟、今天还没喝够时提醒</span></div>
           <button class="sw on" id="swDWater" role="switch" aria-checked="true" aria-label="喝水提醒"></button>
         </div>
@@ -456,9 +463,22 @@
           <button class="sw on" id="swDProtein" role="switch" aria-checked="true" aria-label="蛋白质提醒"></button>
         </div>
         <div class="swrow">
-          <div class="swtxt"><b>记录提醒</b><span>饭点后 40 分钟还没记，提醒一句</span></div>
-          <button class="sw on" id="swDLog" role="switch" aria-checked="true" aria-label="记录提醒"></button>
+          <div class="swtxt"><b>饭点记录提醒</b><span>早 9:30 / 午 13:30 / 晚 20:00 还没记，提醒一句（最多等 2 小时）</span></div>
+          <button class="sw on" id="swDLog" role="switch" aria-checked="true" aria-label="饭点记录提醒"></button>
         </div>
+        <div class="swrow">
+          <div class="swtxt"><b>空热量提醒</b><span>18:30 后热量够了、但营养很空时，说一句</span></div>
+          <button class="sw on" id="swDEmpty" role="switch" aria-checked="true" aria-label="空热量提醒"></button>
+        </div>
+        <div class="swrow">
+          <div class="swtxt"><b>营养日报</b><span>20:30 后汇总今天的营养分，只挑最缺的一项说</span></div>
+          <button class="sw on" id="swDDaily" role="switch" aria-checked="true" aria-label="营养日报"></button>
+        </div>
+        <div class="swrow">
+          <div class="swtxt"><b>微量营养提醒</b><span>21:00 后，钙、铁这类不到一半时提醒补什么</span></div>
+          <button class="sw on" id="swDMicro" role="switch" aria-checked="true" aria-label="微量营养提醒"></button>
+        </div>
+        <div class="tip">上面这些提醒开关点了立刻生效，不用再点「保存」。</div>
 
         <div class="row">
           <label>
@@ -473,6 +493,30 @@
 
         <div class="tip">
           按 <b>Ctrl + Alt + D</b> 打开「今天吃了什么」。记录只存在本机 <b>diet-state.json</b>；照片分析会发给你配的视觉模型。
+        </div>
+      </div>
+
+      <div class="grp sec">
+        <div class="grp-t">提醒</div>
+
+        <div class="swrow">
+          <div class="swtxt">
+            <b>每晚待办回顾</b>
+            <span>22:30 只说今天还剩几件没做完，不念成绩；没有没做完的就不打扰</span>
+          </div>
+          <button class="sw on" id="swReview" role="switch" aria-checked="true" aria-label="每晚待办回顾"></button>
+        </div>
+
+        <div class="swrow">
+          <div class="swtxt">
+            <b>专注 / 休息结束通知</b>
+            <span>番茄钟一轮结束时弹一条系统通知；关掉之后只在桌宠里说一声</span>
+          </div>
+          <button class="sw on" id="swFocusNotice" role="switch" aria-checked="true" aria-label="专注结束通知"></button>
+        </div>
+
+        <div class="tip">
+          自己用「明天九点提醒我交报告」设的提醒不归这里管，它们永远会到点弹出来。
         </div>
       </div>
       </section>

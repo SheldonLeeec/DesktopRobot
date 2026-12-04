@@ -18,12 +18,15 @@ const DEF_PROFILE = {
 };
 
 const DEF_SETTINGS = {
+  /* 总开关：关掉之后下面这些一条都不发（记录本身不受影响） */
+  remindDiet: true,
   remindWater: true,
   remindFruit: true,
   remindVeg: true,
   remindProtein: true,
   remindLog: true,
   remindEmptyCalorie: true,
+  remindDaily: true,
   remindMicro: true,
   quietFrom: '22:30',
   quietTo: '07:30',
@@ -766,6 +769,8 @@ class DietEngine {
   dueDietReminders(now = this.now()) {
     const s = this.summary(dayKey(now));
     const st = this.data.settings;
+    /* 总开关：一键静音。下面每一条都还有自己的开关。 */
+    if (st.remindDiet === false) return [];
     const date = s.date;
     const d = new Date(now);
     const hm = d.getHours() * 60 + d.getMinutes();
@@ -813,13 +818,17 @@ class DietEngine {
     );
 
     // 1) 哪个饭点还没记（过了 40 分钟才提醒，最多等 2 小时）
-    const slots = [['breakfast', 9 * 60 + 30], ['lunch', 13 * 60 + 30], ['dinner', 20 * 60]];
-    for (const [slot, at] of slots) {
-      /* 16:8 本来就会跳过早餐，别催他记一顿他故意不吃的饭 */
-      if (fast.on && slot === 'breakfast') continue;
-      if (hm < at || hm > at + 120) continue;
-      if (s.meals.some((m) => m.slot === slot)) continue;
-      food.push(['log-' + slot, `${SLOT_CN[slot]}还没记，说一句或者拍张照就行`]);
+    /* 这个开关以前只写进了配置、引擎根本没读：关了「记录提醒」照样在晚饭点催。
+       开关必须真的挡住发送，不然它就只是个装饰。 */
+    if (st.remindLog !== false) {
+      const slots = [['breakfast', 9 * 60 + 30], ['lunch', 13 * 60 + 30], ['dinner', 20 * 60]];
+      for (const [slot, at] of slots) {
+        /* 16:8 本来就会跳过早餐，别催他记一顿他故意不吃的饭 */
+        if (fast.on && slot === 'breakfast') continue;
+        if (hm < at || hm > at + 120) continue;
+        if (s.meals.some((m) => m.slot === slot)) continue;
+        food.push(['log-' + slot, `${SLOT_CN[slot]}还没记，说一句或者拍张照就行`]);
+      }
     }
 
     // 2) 空热量：热量够了但营养空，晚上还有机会补
@@ -847,7 +856,7 @@ class DietEngine {
 
       // 6) 营养日报 / 微量：晚上兜底，只挑一条最要紧的
       const first = n.missing[0] ? n.rows[n.missing[0]] : null;
-      if (hm >= 20 * 60 + 30 && n.score < 80 && first) {
+      if (st.remindDaily !== false && hm >= 20 * 60 + 30 && n.score < 80 && first) {
         food.push(['daily', `今天营养 ${n.score} 分，${first.label}差 ${Math.round(first.target - first.value)}${first.unit}。明天早餐就能补上`]);
       }
       if (st.remindMicro && hm >= 21 * 60) {

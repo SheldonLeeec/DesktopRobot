@@ -13,7 +13,11 @@
   * { box-sizing: border-box; }
   /* .log / .composer 自己写了 display:flex，会盖掉 hidden 属性的 display:none */
   [hidden] { display: none !important; }
+  /* 定位上下文：所有弹层都挂在 .app 上，用 inset:0 居中。
+     不给 .app 定位的话，absolute 弹层会落到视口上，
+     圆角外的两块三角会露出来（窗口是透明的，看着像没对齐）。 */
   .app {
+    position: relative;
     height: 100%; display: flex; flex-direction: column;
     background: rgba(20, 24, 33, .98);
     border: 1px solid rgba(255, 255, 255, .09);
@@ -704,7 +708,8 @@
   }
   .log { position: relative; z-index: 1; min-height: 0; height: 100%; scrollbar-gutter: stable; overflow: auto; padding: 12px 14px 6px; display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; }
   .log > .msg { flex-shrink: 0; }
-  .log > .msg:first-child { margin-top: auto; }
+  /* 首个子元素顶到底部（消息少时贴着输入框），现在第一个也可能是跨天分隔 */
+  .log > :first-child { margin-top: auto; }
   /* 默认会被 .log 的 stretch 拉成一整条灰带；桌宠面板的消息应该贴着字走 */
   /* 消息行 = 头像 + 内容。头像固定在左侧（自己右侧），
      昵称、气泡、送达状态都收在 .msg-main 里，切房/重绘时不会跳。 */
@@ -945,6 +950,15 @@
   .msg.sys { align-self: center; max-width: 90%; flex-direction: column; }
   .msg.sys .bubble { background: transparent; color: #748092; font-size: 11px; padding: 2px 0; }
   .msg.emoji .bubble { font-size: 26px; line-height: 1.2; padding: 4px 8px; background: transparent; }
+
+  /* 跨天分隔：只写几点几分的话，第二天的对话看不出从哪儿断开 */
+  .daysep { flex-shrink: 0; display: flex; justify-content: center; margin: 2px 0; }
+  .daysep span {
+    padding: 1px 8px; border-radius: 9px;
+    font-size: 10.5px; line-height: 1.7; color: #7f8a9c;
+    background: rgba(255, 255, 255, .05);
+  }
+  body[data-chatbg-on="1"] .daysep span { background: rgba(10, 13, 19, .62); color: #9aa6b8; }
 
   .composer { position: relative; flex-shrink: 0; border-top: 1px solid rgba(255, 255, 255, .07); padding: 8px 12px 12px; }
   /* 表情收进右下角的弹出面板：不再常年占一行，点 😊 才出来。
@@ -2170,6 +2184,10 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
               <div class="swtxt"><b>前台全屏时回避</b><span>OBS / PPT / 会议在前台时先藏起来</span></div>
               <button class="sw on" id="swIdle" role="switch"></button>
             </div>
+            <div class="swrow">
+              <div class="swtxt"><b>收起自己时一起收起别人</b><span>按 Ctrl+Alt+H 收起桌宠时，朋友的桌宠和特效也不出现在你屏幕上；对方会看到你半透明的「隐身中」</span></div>
+              <button class="sw on" id="swHideAll" role="switch"></button>
+            </div>
           </div>
 
           <div class="sec">
@@ -2441,6 +2459,7 @@ body[data-chatbg-on="1"]:not([data-chatbg="custom"]) .logwrap {
 <!-- 活动和留言的文案与桌宠上保持一致（只取文案函数，不挂样式） -->
 <script src="./theme.js"></script>
 <script src="./peer-extra.js"></script>
+<script src="./peer-chat-time.js"></script>
 <script src="./peer-panel.js"></script>
 <!-- 自习室：独立挂载，不往 peer-panel.js 里加逻辑 -->
 <script src="./peer-study.js"></script>

@@ -15,14 +15,15 @@
   if (!api || typeof api.peerCommand !== 'function') return;
 
   const $ = (id) => document.getElementById(id);
-  let bar = null;
+  let chip = null;
   let sheet = null;
   let toastEl = null;
   let last = null;
+  let lastErr = '';
+  let lastAt = 0;
   let timer = 0;
   let toastTimer = 0;
   let busy = false;
-  let formMode = '25-5';
   let formRounds = 4;
   let formAuto = true;
   let formFocus = 25;
@@ -54,46 +55,54 @@
   function css() {
     const style = document.createElement('style');
     style.textContent = `
-      .qs-bar {
-        flex: 0 0 auto; display: flex; align-items: center; gap: 9px;
-        margin: 8px 12px 0; padding: 7px 9px 7px 10px;
-        border: 1px solid var(--qc-line, rgba(255,255,255,.10));
-        border-radius: 10px;
-        background: color-mix(in srgb, var(--qc-accent, #c77955) 8%, var(--qc-soft, rgba(255,255,255,.04)));
-        -webkit-app-region: no-drag;
-      }
-      .qs-bar[data-phase="break"] { background: color-mix(in srgb, #6aa6c9 9%, var(--qc-soft, rgba(255,255,255,.04))); }
-      .qs-bar[data-phase="paused"], .qs-bar[data-phase="done"] { background: var(--qc-soft, rgba(255,255,255,.04)); }
-      .qs-ico { font-size: 15px; line-height: 1; color: var(--qc-accent, #c77955); }
-      .qs-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; }
-      .qs-title { font-size: 12.5px; font-weight: 600; color: var(--qc-text, #eef2f9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .qs-title b { font-variant-numeric: tabular-nums; font-size: 14px; margin-left: 4px; }
-      .qs-sub { font-size: 10.5px; color: var(--qc-sub, #7d8798); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .qs-act {
-        flex: 0 0 auto; height: 26px; padding: 0 9px; border-radius: 7px; cursor: pointer;
+      /* 不再占一整条：有会话时只在标题栏挂一颗小药丸（带倒计时），
+         没会话就什么都不显示。入口统一收进「⋯ → 一起」里。 */
+      .qs-chip {
+        flex: 0 0 auto; display: flex; align-items: center; gap: 5px;
+        height: 26px; padding: 0 9px; border-radius: 999px; cursor: pointer;
         border: 1px solid color-mix(in srgb, var(--qc-accent, #c77955) 42%, transparent);
         background: color-mix(in srgb, var(--qc-accent, #c77955) 12%, transparent);
-        color: var(--qc-accent, #c77955); font: inherit; font-size: 11.5px; font-weight: 600;
+        color: var(--qc-accent, #c77955); font: inherit; -webkit-app-region: no-drag;
       }
-      .qs-act.ghost { border-color: var(--qc-line, rgba(255,255,255,.12)); background: transparent; color: var(--qc-sub, #8b95a7); }
-      .qs-act:disabled { opacity: .45; cursor: default; }
-      .qs-progress { height: 3px; border-radius: 2px; overflow: hidden; background: var(--qc-line, rgba(255,255,255,.10)); margin-top: 4px; }
-      .qs-progress i { display: block; height: 100%; background: var(--qc-accent, #c77955); transition: width .9s linear; }
+      .qs-chip i { font-style: normal; font-size: 12px; line-height: 1; }
+      .qs-chip b { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .2px; }
+      .qs-chip[data-phase="break"] { border-color: color-mix(in srgb, #6aa6c9 42%, transparent); background: color-mix(in srgb, #6aa6c9 12%, transparent); color: #6aa6c9; }
+      .qs-chip[data-phase="paused"], .qs-chip[data-phase="done"] { border-color: var(--qc-line, rgba(255,255,255,.12)); background: transparent; color: var(--qc-sub, #8b95a7); }
+      /* 群聊信息抽屉里的「一起」两行；由本脚本注入，不动 peer-panel.js */
+      .gi-play { padding: 6px 0 0; }
+      .gi-play .gi-cap { padding: 2px 2px 3px; font-size: 11px; color: var(--qc-sub, #7d8798); }
+      .gi-act {
+        width: 100%; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 2px;
+        border: 0; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.05));
+        background: transparent !important; color: var(--qc-text, #dfe5ef) !important;
+        font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+      }
+      .gi-act:hover { color: var(--qc-accent, #c77955) !important; }
+      .gi-act i { font-style: normal; font-size: 14px; width: 18px; text-align: center; }
+      .gi-act .k { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .gi-act .v { flex: 0 0 auto; max-width: 56%; font-size: 11px; color: var(--qc-sub, #7d8798); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .gi-act .chev { flex: 0 0 auto; color: #5f6a7d; }
 
-      .qs-sheet { position: absolute; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
+      /* 弹层以 .app 为坐标（.app 已 position:relative + overflow:hidden），
+         所以居中、跟着窗口走、还会被圆角裁掉。
+         以前挂在 #tab-chat 上又贴底：窗口一拉高就离中线越来越远，
+         看起来「越缩放越靠下」。 */
+      .qs-sheet { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
       .qs-card {
-        width: min(340px, calc(100% - 24px)); margin: 0 0 12px;
-        /* 面板最小高度 420：卡片不能只靠 70vh，必须自己封顶，
+        width: min(340px, 100%); margin: 0;
+        /* 面板最小高度 480：卡片不能只靠 70vh，必须自己封顶，
            否则矮窗口里底部按钮会被裁到屏幕外。 */
-        max-height: calc(100% - 18px);
+        max-height: 100%;
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--qc-line, rgba(255,255,255,.12)); border-radius: 14px;
         background: var(--qc-bg-2, #1b202b); color: var(--qc-text, #e8ecf4);
         box-shadow: 0 16px 40px rgba(0,0,0,.42);
       }
-      .qs-hd { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); }
+      .qs-hd { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); -webkit-app-region: drag; }
       .qs-hd b { font-size: 14px; flex: 1 1 auto; }
-      .qs-x { width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
+      /* 弹层现在盖住整个窗口，标题栏的拖动区被它压住了；
+         让标题自己当把手，否则开着弹层就拖不动窗口。 */
+      .qs-x { -webkit-app-region: no-drag; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
       .qs-x:hover { background: var(--qc-soft, rgba(255,255,255,.06)); }
       .qs-bd { padding: 12px 14px 14px; flex: 1 1 auto; min-height: 0; overflow: auto; }
       .qs-note { min-height: 16px; margin: 2px 0 8px; font-size: 11.5px; color: var(--qc-sub, #8b95a7); line-height: 1.5; }
@@ -110,6 +119,7 @@
       }
       .qs-seg button.on { border-color: var(--qc-accent, #c77955); background: color-mix(in srgb, var(--qc-accent, #c77955) 12%, transparent); color: var(--qc-accent, #c77955); font-weight: 600; }
       .qs-num { width: 58px; height: 30px; border-radius: 8px; border: 1px solid var(--qc-line, rgba(255,255,255,.12)); background: transparent; color: var(--qc-text, #e8ecf4); font: inherit; text-align: center; }
+      .qs-unit { flex: 0 0 auto; font-style: normal; font-size: 11px; color: var(--qc-sub, #8b95a7); }
       /* 关态也要能看见：浅色主题下 --qc-line 几乎是白的，只用它当轨道
          会变成一个空心的白胶囊（截图验收时发现的）。 */
       .qs-sw { width: 36px; height: 20px; border-radius: 12px; border: 0; position: relative; cursor: pointer;
@@ -138,7 +148,7 @@
       .qs-foot { margin-top: 10px; font-size: 10.5px; color: var(--qc-sub, #7d8798); line-height: 1.55; }
       /* 最小窗口里卡片只有 ~120 宽：32px 的倒计时会横向顶出去。 */
       @media (max-width: 620px) {
-        .qs-card { width: calc(100% - 12px); }
+        .qs-card { width: 100%; }
         .qs-hd { padding: 10px 10px 8px; }
         .qs-bd { padding: 9px 8px 10px; }
         .qs-big { font-size: 24px; letter-spacing: 0; }
@@ -162,21 +172,35 @@
     const tab = $('tab-chat');
     if (!hd || !tab) return false;
 
-    bar = document.createElement('div');
-    bar.className = 'qs-bar';
-    bar.id = 'qcStudyBar';
-    bar.hidden = true;
-    bar.setAttribute('role', 'status');
-    hd.insertAdjacentElement('afterend', bar);
+    /* 入口统一收进「⋯（聊天信息）→ 一起」里，标题栏只留一颗运行中的小药丸。
+       以前这里是一个常驻 📚 按钮 + 一整条状态条：两个新功能就多占两块地。 */
+    chip = document.createElement('button');
+    chip.className = 'qs-chip';
+    chip.id = 'qcStudyChip';
+    chip.type = 'button';
+    chip.hidden = true;
+    chip.setAttribute('aria-label', '一起自习');
+    chip.innerHTML = '<i>◐</i><b>00:00</b>';
+    chip.style.webkitAppRegion = 'no-drag';
+    /* 谁先插谁负责把整组顶到右边：后面插进来的小游戏药丸把自动外边距让出来。 */
+    chip.style.marginLeft = 'auto';
+    const more = $('chatMore');
+    if (more) {
+      more.style.marginLeft = '0';
+      hd.insertBefore(chip, more);
+    } else hd.appendChild(chip);
+    chip.addEventListener('click', () => { openSheet(); });
 
     sheet = document.createElement('div');
     sheet.className = 'qs-sheet';
     sheet.id = 'qcStudySheet';
     sheet.hidden = true;
-    sheet.innerHTML = '<div class="qs-card" role="dialog" aria-modal="true" aria-label="一起专注">' +
-      '<div class="qs-hd"><b id="qsTitle">一起专注</b><button class="qs-x" id="qsClose" type="button" aria-label="关闭">×</button></div>' +
+    sheet.innerHTML = '<div class="qs-card" role="dialog" aria-modal="true" aria-label="一起自习">' +
+      '<div class="qs-hd"><b id="qsTitle">一起自习</b><button class="qs-x" id="qsClose" type="button" aria-label="关闭">×</button></div>' +
       '<div class="qs-bd"><div class="qs-note" id="qsNote" hidden></div><div id="qsBody"></div></div></div>';
-    tab.appendChild(sheet);
+    /* 挂到 .app 而不是聊天页：切页签时弹层不该跟着消失，
+       位置也不该只按聊天区算（那是它以前贴底的原因）。 */
+    (document.querySelector('.app') || tab).appendChild(sheet);
 
     toastEl = $('qsNote');
     $('qsClose').addEventListener('click', closeSheet);
@@ -194,13 +218,67 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && sheet && !sheet.hidden) closeSheet();
     });
+
+    /* 「⋯ → 聊天信息」抽屉由 peer-panel.js 整块重写：
+       在它每次画完之后补一行「一起自习」。入口归到那里，标题栏不再多一个按钮。 */
+    const gi = $('giBody');
+    if (gi) {
+      new MutationObserver(() => { try { paintGi(); } catch (e) {} })
+        .observe(gi, { childList: true });
+    }
+    paintGi();
     return true;
+  }
+
+  /* 在抽屉里维护「一起」那一块：容器由两个脚本共用，谁先画谁建。 */
+  function giHost() {
+    const body = $('giBody');
+    if (!body) return null;
+    let host = $('giPlay');
+    if (host) return host;
+    host = document.createElement('div');
+    host.id = 'giPlay';
+    host.className = 'gi-play';
+    host.innerHTML = '<div class="gi-cap">一起</div>';
+    const members = body.querySelector('.g-members');
+    if (members && members.parentElement === body) body.insertBefore(host, members.nextSibling);
+    else body.insertBefore(host, body.firstChild);
+    return host;
+  }
+
+  function paintGi() {
+    const host = giHost();
+    if (!host) return;
+    let row = host.querySelector('[data-gi="study"]');
+    if (!row) {
+      row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'gi-act';
+      row.dataset.gi = 'study';
+      row.innerHTML = '<i>◐</i><span class="k">一起自习</span><span class="v"></span><span class="chev">›</span>';
+      row.addEventListener('click', (e) => { e.stopPropagation(); openSheet(); });
+      host.appendChild(row);
+    }
+    const v = last && last.view;
+    const stale = !last || Date.now() - lastAt > 5000;
+    let txt;
+    if (stale && lastErr) txt = staleReason(lastErr) ? '桌宠是旧版本' : '读取失败';
+    else if (!last) txt = '读取中…';
+    else if (v && v.active) txt = ((PHASE[v.phase] || PHASE.focus).label) + ' ' + clockText(v.remainMs);
+    else if (last.canStart) txt = '发起一轮';
+    else if (!(last.room && last.room.joined)) txt = '先进一个群';
+    else txt = '等朋友进来';
+    const el = row.querySelector('.v');
+    if (el && el.textContent !== txt) el.textContent = txt;
   }
 
   function openSheet() {
     if (!sheet) return;
     sheet.hidden = false;
     renderSheet();
+    /* 打开就补一帧：上一次轮询可能是几秒前，甚至是失败的那一帧。
+       不补的话用户会看到「先加入房间」这种过期结论。 */
+    poll();
   }
 
   function closeSheet() {
@@ -230,50 +308,39 @@
     'not-paused': '当前不是暂停状态',
     'no-session': '这一轮已经结束',
     'no-identity': '身份还没准备好，重启桌宠再试',
+    'status-fail': '读取自习状态失败，点重试',
+    /* 主进程不认这条命令 = 面板已经是新脚本、桌宠主进程还是旧的。
+       重新打开面板只会重载渲染层，主进程不会重启，所以只能整只退出。 */
+    unknown: '桌宠主进程还是旧版本：完全退出桌宠（托盘 → 退出）再打开',
+    'unknown-action': '桌宠主进程还是旧版本：完全退出桌宠（托盘 → 退出）再打开',
     ipc: '面板和主进程没连上，重开面板再试'
   };
+  const staleReason = (r) => r === 'unknown' || r === 'unknown-action' || r === 'ipc';
   const reasonText = (r) => ERR[(r && r.reason) || ''] || '没成功（' + ((r && r.reason) || '未知') + '）';
 
-  function barHtml() {
+  /* 标题栏那颗药丸：只有真的有会话时才出现，显示阶段 + 倒计时。
+     没有会话就完全隐藏 —— 功能入口在「⋯ → 一起」里，不在这里占位。 */
+  function renderChip() {
+    if (!chip) return;
     const v = last && last.view;
-    if (!v || !v.active) return '';
-    const p = PHASE[v.phase] || PHASE.focus;
-    const joined = v.joined || v.isHost;
-    const people = Math.max(1, (v.members || []).length);
-    const sub = v.phase === 'break'
-      ? ('休息 ' + clockText(v.remainMs) + (v.lastValidCount ? ' · 上轮 ' + v.lastValidCount + ' 人完成' : '') + ' · 下一轮 ' + v.mode.focus + ' 分钟')
-      : ('第 ' + v.round + '/' + v.rounds + ' 轮 · ' + people + ' 人');
-    return '<span class="qs-ico">' + p.icon + '</span>' +
-      '<div class="qs-main"><span class="qs-title">' + p.label + '<b>' + clockText(v.remainMs) + '</b></span>' +
-      '<span class="qs-sub">' + esc(sub) + '</span></div>' +
-      (joined
-        ? '<button class="qs-act ghost" data-qs="details" type="button">详情</button>'
-        : '<button class="qs-act" data-qs="join" type="button">加入</button>');
-  }
-
-  function renderBar() {
-    if (!bar) return;
-    const v = last && last.view;
-    const st = last || {};
-    /* idle 的 phase 是 'idle'，不是 'done'。只看 phase 会把空状态
-       画成「专注中 00:00」—— 这里以 active 为准。 */
     if (!v || !v.active) {
-      /* 没有会话、但房间里有人：给一个轻量入口，别放一个大按钮占聊天区。 */
-      if (st.canStart) {
-        bar.hidden = false;
-        bar.dataset.phase = 'idle';
-        bar.innerHTML = '<span class="qs-ico">◐</span>' +
-          '<div class="qs-main"><span class="qs-title">一起专注</span>' +
-          '<span class="qs-sub">25 分钟一轮，结束时一起休息</span></div>' +
-          '<button class="qs-act" data-qs="start" type="button">发起</button>';
-      } else {
-        bar.hidden = true;
-      }
+      chip.hidden = true;
+      chip.__txt = '';
       return;
     }
-    bar.hidden = false;
-    bar.dataset.phase = v.phase;
-    bar.innerHTML = barHtml();
+    const p = PHASE[v.phase] || PHASE.focus;
+    const txt = clockText(v.remainMs);
+    const sub = v.phase === 'break'
+      ? ('休息 ' + txt + (v.mode && v.mode.focus ? ' · 下一轮 ' + v.mode.focus + ' 分钟' : ''))
+      : (p.label + ' · 第 ' + v.round + '/' + v.rounds + ' 轮 · ' + Math.max(1, (v.members || []).length) + ' 人');
+    chip.hidden = false;
+    chip.dataset.phase = v.phase;
+    if (chip.__txt !== txt) {
+      chip.__txt = txt;
+      chip.querySelector('b').textContent = txt;
+      chip.title = '一起自习 · ' + sub + '（点开看详情）';
+      chip.setAttribute('aria-label', '一起自习，' + sub);
+    }
   }
 
   function membersHtml(v) {
@@ -291,34 +358,32 @@
     }).join('') + '</div>';
   }
 
+  /* 全部可改：快捷只是把数字填进去，不锁死模式。
+     以前只有「25/5」「50/10」两块，看起来像只支持 25 分钟。 */
+  const PRESETS = [[15, 5], [25, 5], [45, 10], [60, 10]];
+  const clampFocus = (n) => Math.max(5, Math.min(120, Math.round(Number(n) || 25)));
+  const clampBreak = (n) => Math.max(1, Math.min(30, Math.round(Number(n) || 5)));
+
   function formValues() {
-    if (formMode === '25-5') return { focus: 25, break: 5 };
-    if (formMode === '50-10') return { focus: 50, break: 10 };
-    return {
-      focus: Math.max(5, Math.min(120, Math.round(Number(formFocus) || 25))),
-      break: Math.max(1, Math.min(30, Math.round(Number(formBreak) || 5)))
-    };
+    return { focus: clampFocus(formFocus), break: clampBreak(formBreak) };
   }
 
   function startFormHtml() {
     const v = formValues();
-    const custom = formMode === 'custom';
+    const key = v.focus + '-' + v.break;
     return '' +
-      '<div class="qs-row"><span>模式</span><div class="qs-seg">' +
-      '<button type="button" data-mode="25-5" class="' + (formMode === '25-5' ? 'on' : '') + '">25 / 5</button>' +
-      '<button type="button" data-mode="50-10" class="' + (formMode === '50-10' ? 'on' : '') + '">50 / 10</button>' +
-      '<button type="button" data-mode="custom" class="' + (custom ? 'on' : '') + '">自定义</button>' +
+      '<div class="qs-row"><span>常用节奏</span><div class="qs-seg">' +
+      PRESETS.map(([f, b]) => '<button type="button" data-preset="' + f + '-' + b + '"' +
+        (key === f + '-' + b ? ' class="on"' : '') + '>' + f + ' / ' + b + '</button>').join('') +
       '</div></div>' +
-      (custom
-        ? '<div class="qs-row"><span>专注分钟</span><input class="qs-num" id="qsFocus" type="number" min="5" max="120" value="' + v.focus + '"></div>' +
-          '<div class="qs-row"><span>休息分钟</span><input class="qs-num" id="qsBreak" type="number" min="1" max="30" value="' + v.break + '"></div>'
-        : '') +
-      '<div class="qs-row"><span>轮数</span><input class="qs-num" id="qsRounds" type="number" min="1" max="8" value="' + formRounds + '"></div>' +
+      '<div class="qs-row"><span>专注</span><input class="qs-num" id="qsFocus" type="number" min="5" max="120" value="' + v.focus + '"><em class="qs-unit">分钟</em></div>' +
+      '<div class="qs-row"><span>休息</span><input class="qs-num" id="qsBreak" type="number" min="1" max="30" value="' + v.break + '"><em class="qs-unit">分钟</em></div>' +
+      '<div class="qs-row"><span>轮数</span><input class="qs-num" id="qsRounds" type="number" min="1" max="8" value="' + formRounds + '"><em class="qs-unit">轮</em></div>' +
       '<div class="qs-row"><span>自动开始下一轮</span><button class="qs-sw ' + (formAuto ? 'on' : '') + '" id="qsAuto" type="button" role="switch" aria-checked="' + formAuto + '"></button></div>' +
-      '<div class="qs-foot">一轮 ' + v.focus + ' 分钟，结束后休息 ' + v.break + ' 分钟。' +
+      '<div class="qs-foot">一轮 ' + v.focus + ' 分钟，结束后休息 ' + v.break + ' 分钟；上面每个数字都能直接改。' +
       '完成判定：有效专注达到本轮的 80%（至少 5 分钟）；5 分钟轮需要完整参与。' +
       '发起之后只有你能暂停、跳过或结束。</div>' +
-      '<button class="qs-btn primary" id="qsStart" type="button">开始 · ' + v.focus + ' 分钟</button>';
+      '<button class="qs-btn primary" id="qsStart" type="button">开始 · ' + v.focus + ' 分钟 × ' + formRounds + ' 轮</button>';
   }
 
   function activeHtml(v) {
@@ -356,6 +421,10 @@
   function setBody(html) {
     const b = $('qsBody');
     if (!b) return;
+    /* 内容没变就别重建：每秒换一次 innerHTML 会把 mousedown 之后的按钮
+       换掉，点击落空，hover 也会闪。 */
+    if (b.__html === html) return;
+    b.__html = html;
     /* 真正的滚动容器是 .qs-bd（它才有 max-height）。换掉 innerHTML 时
        容器的 scrollHeight 会瞬间归零，浏览器把 scrollTop 夹到 0，
        所以必须手动取外层再写回去。 */
@@ -375,7 +444,7 @@
     const v = last && last.view;
     const st = last || {};
     if (!v || !v.active) {
-      $('qsTitle').textContent = v && v.phase === 'done' ? '这轮结束了' : '一起专注';
+      $('qsTitle').textContent = v && v.phase === 'done' ? '这轮结束了' : '一起自习';
       if (v && v.phase === 'done') {
         setBody('<div class="qs-big">' + (v.cancelled ? '—' : '✓') + '</div><div class="qs-cap">' +
           (v.cancelled ? '发起人离开了，这一组提前结束' : ((v.lastValidCount || 0) + ' 人完成了最后一轮')) + '</div>' +
@@ -383,18 +452,32 @@
           '<button class="qs-btn" id="qsDismiss" type="button">知道了</button>');
       } else if (st.canStart) {
         setBody(startFormHtml());
-      } else {
+      } else if (!last || Date.now() - lastAt > 3000) {
+        /* 还没拿到（或者已经过期）的状态：不能直接下结论说「你不在房间」，
+           那会把人已经进了房的情况说成没进。 */
         setBody('<div class="qs-foot">' +
-          (st.room && st.room.joined ? '房间里还没有别人。等朋友进来，或者先把邀请码发给他。' : '先进一个房间，再发起一起专注。') +
-          '</div>');
+          (lastErr
+            ? (staleReason(lastErr)
+              ? esc(reasonText({ reason: lastErr }))
+              : '还没拿到房间状态：' + esc(reasonText({ reason: lastErr })))
+            : '正在读取房间状态…') +
+          '</div>' + (lastErr ? '<button class="qs-btn" id="qsRefresh" type="button">重试</button>' : ''));
+      } else {
+        const joined = !!(st.room && st.room.joined);
+        setBody('<div class="qs-foot">' +
+          (joined
+            ? '房间里还没有别人。等朋友进来，或者先把邀请码发给他。'
+            : '你现在不在任何房间里。先在左边「群聊」里加入一个房间，再和朋友一起专注。') +
+          '</div><button class="qs-btn" id="qsRefresh" type="button">刷新状态</button>');
       }
       return;
     }
-    $('qsTitle').textContent = '一起专注';
+    $('qsTitle').textContent = '一起自习';
     setBody(activeHtml(v));
   }
 
   async function act(name) {
+    if (name === 'retry') { await poll(); return; }
     if (name === 'start') {
       formRounds = 4;
       formAuto = true;
@@ -442,23 +525,27 @@
     }
   }
 
-  /* 事件委托：bar 和 sheet 都是整块 innerHTML 重写的，逐次绑监听会丢。 */
+  /* 事件委托：chip 和 sheet 都是整块 innerHTML 重写的，逐次绑监听会丢。 */
   document.addEventListener('click', (e) => {
     const t = e.target.closest('[data-qs]');
     if (t) { act(t.dataset.qs).catch(() => {}); return; }
-    const mode = e.target.closest('[data-mode]');
-    if (mode) { formMode = mode.dataset.mode; renderSheet(); return; }
+    const preset = e.target.closest('[data-preset]');
+    if (preset) {
+      const [f, b] = String(preset.dataset.preset || '').split('-').map(Number);
+      formFocus = clampFocus(f);
+      formBreak = clampBreak(b);
+      renderSheet();
+      return;
+    }
     if (e.target.id === 'qsAuto') { formAuto = !formAuto; renderSheet(); return; }
     if (e.target.id === 'qsStart') {
-      const n = Number(($('qsRounds') || {}).value) || formRounds;
-      formRounds = Math.max(1, Math.min(8, Math.round(n)));
-      if (formMode === 'custom') {
-        formFocus = Math.max(5, Math.min(120, Math.round(Number(($('qsFocus') || {}).value) || formFocus)));
-        formBreak = Math.max(1, Math.min(30, Math.round(Number(($('qsBreak') || {}).value) || formBreak)));
-      }
+      /* 三个数字都从输入框读：没有「自定义模式」这一层，
+         改哪个就是哪个。 */
+      formRounds = Math.max(1, Math.min(8, Math.round(Number(($('qsRounds') || {}).value) || formRounds)));
+      formFocus = clampFocus(Number(($('qsFocus') || {}).value) || formFocus);
+      formBreak = clampBreak(Number(($('qsBreak') || {}).value) || formBreak);
       const mv = formValues();
-      const mode = [mv.focus, mv.break];
-      call('study-create', { mode: mode, rounds: formRounds, autoAdvance: formAuto })
+      call('study-create', { mode: [mv.focus, mv.break], rounds: formRounds, autoAdvance: formAuto })
         .then(async (r) => {
           if (!r || !r.ok) { toast(reasonText(r), true); return; }
           closeSheet();
@@ -472,14 +559,19 @@
     if (e.target.id === 'qsJoin') { act('join').catch(() => {}); return; }
     if (e.target.id === 'qsLeave') { act('leave').catch(() => {}); return; }
     if (e.target.id === 'qsDismiss') { act('dismiss').catch(() => {}); return; }
+    if (e.target.id === 'qsRefresh') { act('retry').catch(() => {}); return; }
   });
 
   async function poll() {
-    let r;
-    try { r = await api.peerCommand('study-status'); } catch (e) { return; }
-    if (!r || !r.ok) return;
-    last = r;
-    renderBar();
+    let r = null;
+    try { r = await api.peerCommand('study-status'); }
+    catch (e) { r = { ok: false, reason: 'ipc' }; }
+    /* 拿不到就保留上一帧：一次抖动不该把倒计时清成空白；
+       但要把原因记下来，弹层里能说清楚是「没进房」还是「没连上」。 */
+    if (r && r.ok) { last = r; lastErr = ''; lastAt = Date.now(); }
+    else lastErr = String((r && r.reason) || 'ipc');
+    renderChip();
+    paintGi();
     if (sheet && !sheet.hidden) renderSheet();
   }
 
@@ -493,6 +585,8 @@
       poll();
     }, 1000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+    /* 给布局巡检 / 其它脚本留一个稳定入口，不必去猜 DOM */
+    window.__qcStudy = { open: () => openSheet(), get: () => last };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

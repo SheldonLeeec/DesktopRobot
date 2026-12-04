@@ -563,6 +563,12 @@
     if (lastCfg && lastCfg.allowPat === false && ev.k !== 'ding') return;
     const n = nodes.get(ev.fp);
     if (!n || (n.dragging && ev.k !== 'chat')) return;
+    /* 对方正在隐身：聊天和叮照收（人还在，只是不想露脸），
+       但特效一律不播 —— 一只半透明的宠物在那儿放巨人 / 彗星，
+       看起来像「鬼在动」，而且会让人误以为他已经回来了。
+       撤回要放行，否则隐身之后之前发的泡泡收不回来。 */
+    if (n.root.dataset.hid === '1' &&
+        ev.k !== 'chat' && ev.k !== 'recall' && ev.k !== 'ding' && ev.k !== 'notice') return;
 
     if (ev.k === 'chat') {
       sayOn(n, ev.nick, ev.text, ev.ms, ev.img, ev.mid);
@@ -1098,10 +1104,16 @@
 
       n.scaleBox.style.transform = 'scale(' + petScale + ')';
       applyLook(n.bot, p);
-      n.name.textContent = p.nick || shortFp(p.fp);
-      n.root.dataset.showName = cfg.showName ? '1' : '0';
+      /* 隐身的人：名字后面缀一句「隐身中」。这是给别人看的提示，
+         所以不管「显示昵称牌」开关关没关，隐身时牌子都要露出来。
+         身体半透明交给 CSS（.qc-peer[data-hid="1"] .qc-peer-scale），
+         牌子保持不透明 —— 淡到看不清就起不到提醒作用了。 */
+      n.name.textContent = (p.nick || shortFp(p.fp)) + (p.hid ? ' · 隐身中' : '');
+      n.root.dataset.showName = (cfg.showName || p.hid) ? '1' : '0';
       n.root.dataset.lost = (p.state === 'suspect' || p.lost) ? '1' : '0';
-      n.root.dataset.away = p.away ? '1' : '0';
+      /* 隐身时不要再叠 away 的 45%：两层 opacity 相乘会淡到几乎看不见 */
+      n.root.dataset.away = (p.away && !p.hid) ? '1' : '0';
+      n.root.dataset.hid = p.hid ? '1' : '0';
 
       /* 木牌：他自己的留言，立在他脚边。空字符串就是把牌子收走。 */
       try { if (Q.peerExtra) Q.peerExtra.setSign(n.root, p.note); } catch (e) {}

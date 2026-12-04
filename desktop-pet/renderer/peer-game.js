@@ -15,10 +15,12 @@
   const CHOICE_NAME = { 1: '布', 2: '剪刀', 3: '石头' };
   const COLORS = ['#2f3542', '#d9534f', '#e08a3c', '#3f8f5e', '#3f72af', '#8a5cb8', '#c2477a', '#8a6a4a'];
 
-  let bar = null;
+  let chip = null;
   let mask = null;
   let stage = null;
   let last = null;
+  let lastErr = '';
+  let lastAt = 0;
   let seq = 0;
   let timer = 0;
   let busy = false;
@@ -60,36 +62,49 @@
   function css() {
     const st = document.createElement('style');
     st.textContent = `
-      .qg-bar {
-        flex: 0 0 auto; display: flex; align-items: center; gap: 9px;
-        margin: 8px 12px 0; padding: 7px 9px 7px 10px;
-        border: 1px solid var(--qc-line, rgba(255,255,255,.10));
-        border-radius: 10px;
-        background: color-mix(in srgb, #6aa6c9 10%, var(--qc-soft, rgba(255,255,255,.04)));
-        -webkit-app-region: no-drag;
+      /* 和自习一样：标题栏只留一颗小药丸（有邀请 / 在玩 / 读不到时），
+         入口统一在「⋯ → 一起」里，不再单独占一条。 */
+      .qg-chip {
+        flex: 0 0 auto; display: flex; align-items: center; gap: 5px;
+        height: 26px; padding: 0 9px; border-radius: 999px; cursor: pointer;
+        border: 1px solid var(--qc-line, rgba(255,255,255,.12));
+        background: var(--qc-soft, rgba(255,255,255,.05));
+        color: var(--qc-text, #dfe5ef); font: inherit; -webkit-app-region: no-drag;
       }
-      .qg-ico { font-size: 15px; line-height: 1; }
-      .qg-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; }
-      .qg-title { font-size: 12.5px; font-weight: 600; color: var(--qc-text, #eef2f9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .qg-sub { font-size: 10.5px; color: var(--qc-sub, #7d8798); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .qg-act {
-        flex: 0 0 auto; height: 26px; padding: 0 9px; border-radius: 7px; cursor: pointer;
-        border: 1px solid color-mix(in srgb, var(--qc-accent, #c77955) 42%, transparent);
-        background: color-mix(in srgb, var(--qc-accent, #c77955) 12%, transparent);
-        color: var(--qc-accent, #c77955); font: inherit; font-size: 11.5px; font-weight: 600;
+      .qg-chip i { font-style: normal; font-size: 12px; line-height: 1; }
+      .qg-chip b { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .qg-chip[data-hot="1"] {
+        border-color: color-mix(in srgb, var(--qc-accent, #c77955) 46%, transparent);
+        background: color-mix(in srgb, var(--qc-accent, #c77955) 14%, transparent);
+        color: var(--qc-accent, #c77955);
       }
-      .qg-act.ghost { border-color: var(--qc-line, rgba(255,255,255,.12)); background: transparent; color: var(--qc-sub, #8b95a7); }
+      .gi-play { padding: 6px 0 0; }
+      .gi-play .gi-cap { padding: 2px 2px 3px; font-size: 11px; color: var(--qc-sub, #7d8798); }
+      .gi-act {
+        width: 100%; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 2px;
+        border: 0; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.05));
+        background: transparent !important; color: var(--qc-text, #dfe5ef) !important;
+        font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+      }
+      .gi-act:hover { color: var(--qc-accent, #c77955) !important; }
+      .gi-act i { font-style: normal; font-size: 14px; width: 18px; text-align: center; }
+      .gi-act .k { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .gi-act .v { flex: 0 0 auto; max-width: 56%; font-size: 11px; color: var(--qc-sub, #7d8798); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .gi-act .chev { flex: 0 0 auto; color: #5f6a7d; }
 
-      .qg-mask { position: absolute; inset: 0; z-index: 62; display: flex; align-items: flex-end; justify-content: center; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
+      /* 同自习室：以 .app 为坐标居中。以前挂在聊天页上贴底，
+         窗口越高越靠下，缩放时也不跟中线走。 */
+      .qg-mask { position: absolute; inset: 0; z-index: 62; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(8,10,14,.46); backdrop-filter: blur(2px); }
       .qg-card {
-        width: min(360px, calc(100% - 24px)); margin: 0 0 12px; max-height: calc(100% - 24px); overflow: auto;
+        width: min(360px, 100%); margin: 0; max-height: 100%; overflow: auto;
         border: 1px solid var(--qc-line, rgba(255,255,255,.12)); border-radius: 14px;
         background: var(--qc-bg-2, #1b202b); color: var(--qc-text, #e8ecf4);
         box-shadow: 0 16px 40px rgba(0,0,0,.42);
       }
-      .qg-hd { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); }
+      .qg-hd { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--qc-line, rgba(255,255,255,.08)); -webkit-app-region: drag; }
       .qg-hd b { font-size: 14px; flex: 1 1 auto; }
-      .qg-x { width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
+      /* 弹层盖住整个窗口后，标题栏的拖动区没了；标题自己当把手。 */
+      .qg-x { -webkit-app-region: no-drag; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--qc-sub, #8b95a7); font-size: 17px; cursor: pointer; }
       .qg-x:hover { background: var(--qc-soft, rgba(255,255,255,.06)); }
       .qg-bd { padding: 12px 14px 14px; }
       .qg-note { min-height: 16px; margin: 2px 0 8px; font-size: 11.5px; color: var(--qc-sub, #8b95a7); line-height: 1.5; }
@@ -182,26 +197,22 @@
     const tab = $('tab-chat');
     if (!hd || !tab) return false;
 
-    const open = document.createElement('button');
-    open.className = 'icon';
-    open.id = 'qgOpen';
-    open.type = 'button';
-    open.title = '房间游戏';
-    open.setAttribute('aria-label', '房间游戏');
-    open.textContent = '🎮';
-    open.style.marginLeft = 'auto';
-    open.style.webkitAppRegion = 'no-drag';
+    /* 入口收进「⋯ → 一起」；标题栏只在有邀请 / 在玩 / 读不到时出现一颗小药丸。 */
+    chip = document.createElement('button');
+    chip.className = 'qg-chip';
+    chip.id = 'qgChip';
+    chip.type = 'button';
+    chip.hidden = true;
+    chip.setAttribute('aria-label', '房间游戏');
+    chip.innerHTML = '<i>🎮</i><b></b>';
+    chip.style.webkitAppRegion = 'no-drag';
+    chip.style.marginLeft = $('qcStudyChip') ? '0' : 'auto';
     const more = $('chatMore');
     if (more) {
+      /* ⋯ 不再自己吃自动外边距，否则会和药丸平分空白 */
       more.style.marginLeft = '0';
-      hd.insertBefore(open, more);
-    } else hd.appendChild(open);
-
-    bar = document.createElement('div');
-    bar.className = 'qg-bar';
-    bar.id = 'qgBar';
-    bar.hidden = true;
-    hd.insertAdjacentElement('afterend', bar);
+      hd.insertBefore(chip, more);
+    } else hd.appendChild(chip);
 
     mask = document.createElement('div');
     mask.className = 'qg-mask';
@@ -210,7 +221,9 @@
     mask.innerHTML = '<div class="qg-card" role="dialog" aria-modal="true" aria-label="房间游戏">' +
       '<div class="qg-hd"><b>房间游戏</b><button class="qg-x" id="qgClose" type="button" aria-label="关闭">×</button></div>' +
       '<div class="qg-bd"><div class="qg-note" id="qgNote" hidden></div><div id="qgLobby"></div></div></div>';
-    tab.appendChild(mask);
+    /* 挂到 .app 而不是聊天页：切页签时弹层不该跟着消失，
+       位置也不该只按聊天区算（那是它以前贴底的原因）。 */
+    (document.querySelector('.app') || tab).appendChild(mask);
 
     stage = document.createElement('div');
     stage.className = 'qg-stage';
@@ -220,18 +233,28 @@
 
     $('qgClose').addEventListener('click', () => { mask.hidden = true; });
     mask.addEventListener('click', (e) => { if (e.target === mask) mask.hidden = true; });
-    open.addEventListener('click', () => { hiddenStage = false; openLobby(); });
+    chip.addEventListener('click', () => { hiddenStage = false; openLobby(); });
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       if (mask && !mask.hidden) { mask.hidden = true; return; }
       if (stage && !stage.hidden) closeStage();
     });
+    /* 「⋯ → 聊天信息」抽屉每次整块重写，画完补一行「房间游戏」 */
+    const gi = $('giBody');
+    if (gi) {
+      new MutationObserver(() => { try { paintGi(); } catch (e) {} })
+        .observe(gi, { childList: true });
+    }
+    paintGi();
     return true;
   }
 
   function openLobby() {
     mask.hidden = false;
     renderLobby();
+    /* 打开就补一帧：上一次 game-status 可能是失败/几秒前的，
+       直接拿它下结论会把「已经在房间里」说成「先进一个房间」。 */
+    poll().catch(() => {});
   }
 
   function closeStage() {
@@ -263,37 +286,89 @@
     'already-guessed': '你已经猜中了',
     'bad-choice': '出拳没被接受，再试一次',
     finished: '这一局已经结束',
+    'status-fail': '读取游戏状态失败，点重试',
+    /* 主进程不认这条命令 = 面板已经换成新脚本，桌宠主进程还是旧的。
+       开发时最容易踩：关掉面板再打开只会重载渲染层，主进程不会重启。 */
+    unknown: '桌宠主进程还是旧版本：完全退出桌宠（托盘 → 退出）再打开',
+    'unknown-action': '桌宠主进程还是旧版本：完全退出桌宠（托盘 → 退出）再打开',
     ipc: '面板和主进程没连上，重开面板再试'
   };
+  /* 这三类都是「不是当前状态的问题，而是这条链路根本没通」，
+     值得在状态条上直接说人话，而不是让人点进弹层看一行技术原因。 */
+  const staleReason = (r) => r === 'unknown' || r === 'unknown-action' || r === 'ipc';
   const reasonText = (r) => ERR[(r && r.reason) || ''] || '没成功（' + ((r && r.reason) || '未知') + '）';
 
-  function renderBar() {
-    if (!bar) return;
+  /* 标题栏药丸：邀请 > 进行中 > 出错，三种状态共用一颗。
+     没有邀请、没有对局、也没出错时完全隐藏（入口在「⋯ → 一起」）。 */
+  function renderChip() {
+    if (!chip) return;
     const v = view();
     const inv = last && last.invite;
-    if (inv && !inv.mine) {
-      bar.hidden = false;
-      bar.innerHTML = '<span class="qg-ico">🎮</span><div class="qg-main">' +
-        '<span class="qg-title">' + esc(inv.fromNick || '朋友') + ' 邀请你玩' + esc(KIND_NAME[inv.kind] || '游戏') + '</span>' +
-        '<span class="qg-sub">30 秒内回应</span></div>' +
-        '<button class="qg-act" data-qg="accept" type="button">接受</button>' +
-        '<button class="qg-act ghost" data-qg="decline" type="button">忽略</button>';
+    let txt = '';
+    let hot = false;
+    /* 药丸要短：完整名字放在 title 里。600 宽的窗口里聊天区只有 ~274，
+       药丸写「你画我猜 3/8」会把 ⋯ 挤出去。 */
+    if (inv && !inv.mine) { txt = '邀请'; hot = true; }
+    else if (v && v.active) {
+      txt = v.kind === 'rps' ? (v.state.phase === 'result' ? '结算' : v.round + ' 轮') : (v.round + '/' + v.rounds);
+    } else if ((!last || Date.now() - lastAt > 5000) && lastErr) {
+      txt = staleReason(lastErr) ? '旧版本' : '读取失败';
+    }
+    if (!txt) {
+      chip.hidden = true;
+      chip.__txt = '';
       return;
     }
-    if (v && v.active) {
-      bar.hidden = false;
-      const sub = v.kind === 'draw'
-        ? ('第 ' + v.round + '/' + v.rounds + ' 轮 · ' + (v.state.drawerFp === v.selfFp ? '轮到你画' : '正在画'))
-        : (v.kind === 'rps' ? ('第 ' + v.round + ' 轮 · ' + (v.state.phase === 'result' ? resultText(v) : '进行中')) : ('第 ' + v.round + ' 轮 · ' + (v.state.winner ? '已结束' : '进行中')));
-      bar.innerHTML = '<span class="qg-ico">🎮</span><div class="qg-main">' +
-        '<span class="qg-title">' + esc(KIND_NAME[v.kind] || '游戏') + '</span>' +
-        '<span class="qg-sub">' + esc(sub) + '</span></div>' +
-        (v.kind === 'draw' && !v.isPlayer
-          ? '<button class="qg-act" data-qg="join" type="button">加入</button>'
-          : '<button class="qg-act" data-qg="open" type="button">进入</button>');
-      return;
+    chip.hidden = false;
+    chip.dataset.hot = hot ? '1' : '0';
+    if (chip.__txt !== txt) {
+      chip.__txt = txt;
+      chip.querySelector('b').textContent = txt;
+      chip.title = '房间游戏 · ' + (v && v.active ? (KIND_NAME[v.kind] || '对局') + ' ' + txt : txt) + '（点开）';
+      chip.setAttribute('aria-label', '房间游戏，' + txt);
     }
-    bar.hidden = true;
+  }
+
+  function giHost() {
+    const body = $('giBody');
+    if (!body) return null;
+    let host = $('giPlay');
+    if (host) return host;
+    host = document.createElement('div');
+    host.id = 'giPlay';
+    host.className = 'gi-play';
+    host.innerHTML = '<div class="gi-cap">一起</div>';
+    const members = body.querySelector('.g-members');
+    if (members && members.parentElement === body) body.insertBefore(host, members.nextSibling);
+    else body.insertBefore(host, body.firstChild);
+    return host;
+  }
+
+  function paintGi() {
+    const host = giHost();
+    if (!host) return;
+    let row = host.querySelector('[data-gi="game"]');
+    if (!row) {
+      row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'gi-act';
+      row.dataset.gi = 'game';
+      row.innerHTML = '<i>🎮</i><span class="k">房间游戏</span><span class="v"></span><span class="chev">›</span>';
+      row.addEventListener('click', (e) => { e.stopPropagation(); hiddenStage = false; openLobby(); });
+      host.appendChild(row);
+    }
+    const v = view();
+    const inv = last && last.invite;
+    const stale = !last || Date.now() - lastAt > 5000;
+    let txt;
+    if (stale && lastErr) txt = staleReason(lastErr) ? '桌宠是旧版本' : '读取失败';
+    else if (!last) txt = '读取中…';
+    else if (inv && !inv.mine) txt = '收到邀请';
+    else if (v && v.active) txt = (KIND_NAME[v.kind] || '游戏') + ' ' + v.round + '/' + v.rounds + ' 轮';
+    else if (!last.canInvite) txt = (last.room && last.room.joined) ? '房间里没人' : '先进一个群';
+    else txt = '猜拳 · 五子棋 · 你画我猜';
+    const el = row.querySelector('.v');
+    if (el && el.textContent !== txt) el.textContent = txt;
   }
 
   function resultText(v) {
@@ -305,6 +380,13 @@
     return (p ? p.nick : '胜者') + ' 胜';
   }
 
+  /* 内容没变就别重建：轮询 800ms 一次，重建会把正在按下的按钮换掉。 */
+  function setLobby(box, html) {
+    if (box.__html === html) return;
+    box.__html = html;
+    box.innerHTML = html;
+  }
+
   function renderLobby() {
     if (!mask || mask.hidden) return;
     const box = $('qgLobby');
@@ -312,37 +394,51 @@
     const inv = last && last.invite;
     const v = view();
     const st = last || {};
+    /* 超过 3 秒没刷新就当「还不知道」：拿一份进房前的旧状态去下结论，
+       会把人明明在房里说成「先进一个房间」。 */
+    const stale = !last || Date.now() - lastAt > 3000;
+    if (stale) {
+      setLobby(box, '<div class="qg-note">' +
+        (lastErr
+          ? (staleReason(lastErr)
+            ? esc(reasonText({ reason: lastErr }))
+            : '房间状态读取失败：' + esc(reasonText({ reason: lastErr })))
+          : '正在读取房间状态…') +
+        '</div>' + (lastErr ? '<button class="qg-btn" data-qg="retry" type="button">重试</button>' : ''));
+      return;
+    }
     if (inv && !inv.mine) {
-      box.innerHTML = '<div class="qg-invite"><b>' + esc(inv.fromNick || '朋友') + ' 邀请你玩' + esc(KIND_NAME[inv.kind] || '游戏') + '</b>' +
+      setLobby(box, '<div class="qg-invite"><b>' + esc(inv.fromNick || '朋友') + ' 邀请你玩' + esc(KIND_NAME[inv.kind] || '游戏') + '</b>' +
         '<p>接受后由对方开局；两个人就能玩，画猜最多 8 人。</p>' +
         '<div class="qg-row"><button class="qg-btn primary" data-qg="accept" type="button">接受</button>' +
-        '<button class="qg-btn ghost" data-qg="decline" type="button">暂不</button></div></div>';
+        '<button class="qg-btn ghost" data-qg="decline" type="button">暂不</button></div></div>');
       return;
     }
     if (v && v.active) {
-      box.innerHTML = '<div class="qg-invite"><b>' + esc(KIND_NAME[v.kind] || '游戏') + ' 正在进行</b>' +
+      setLobby(box, '<div class="qg-invite"><b>' + esc(KIND_NAME[v.kind] || '游戏') + ' 正在进行</b>' +
         '<p>第 ' + v.round + '/' + v.rounds + ' 轮 · ' + (v.players || []).length + ' 人</p>' +
         (v.kind === 'draw' && !v.isPlayer
           ? '<button class="qg-btn primary" data-qg="join" type="button">加入这一局</button>'
-          : '<button class="qg-btn primary" data-qg="open" type="button">进入这一局</button>') + '</div>';
+          : '<button class="qg-btn primary" data-qg="open" type="button">进入这一局</button>') + '</div>');
       return;
     }
     if (inv && inv.mine) {
-      box.innerHTML = '<div class="qg-invite"><b>邀请已发出</b><p>等朋友点「接受」。30 秒内没人回应就自动取消。</p>' +
-        '<button class="qg-btn ghost" data-qg="cancel" type="button">取消邀请</button></div>';
+      setLobby(box, '<div class="qg-invite"><b>邀请已发出</b><p>等朋友点「接受」。30 秒内没人回应就自动取消。</p>' +
+        '<button class="qg-btn ghost" data-qg="cancel" type="button">取消邀请</button></div>');
       return;
     }
     if (!st.canInvite) {
-      box.innerHTML = '<div class="qg-note">' +
-        (st.room && st.room.joined ? '房间里还没有别人。等朋友进来，或者先把邀请码发给他。' : '先进一个房间，再发起游戏。') +
-        '</div>';
+      const joined = !!(st.room && st.room.joined);
+      setLobby(box, '<div class="qg-note">' +
+        (joined ? '房间里还没有别人。等朋友进来，或者先把邀请码发给他。' : '你现在不在任何房间里。先在左边「群聊」里加入一个房间，再来玩。') +
+        '</div><button class="qg-btn" data-qg="retry" type="button">刷新状态</button>');
       return;
     }
-    box.innerHTML = '<div class="qg-games">' +
+    setLobby(box, '<div class="qg-games">' +
       '<button class="qg-g" data-qg-game="rps" type="button"><i>✊</i><span><b>猜拳</b><small>三局两胜，先承诺后揭晓，不能后出</small></span></button>' +
       '<button class="qg-g" data-qg-game="gomoku" type="button"><i>⬛</i><span><b>五子棋</b><small>15×15，自由规则，每步 60 秒</small></span></button>' +
       '<button class="qg-g" data-qg-game="draw" type="button"><i>🎨</i><span><b>你画我猜</b><small>2–8 人，轮流出题，每轮 60 秒</small></span></button>' +
-      '</div><div class="qg-foot">发起后，房间里的人会看到邀请；接受的人和你开局。</div>';
+      '</div><div class="qg-foot">发起后，房间里的人会看到邀请；接受的人和你开局。</div>');
   }
 
   /* ---------------- 舞台 ---------------- */
@@ -911,9 +1007,20 @@
   /* ---------------- 轮询 ---------------- */
 
   async function poll() {
-    let r;
-    try { r = await api.peerCommand('game-status', { after: seq }); } catch (e) { return; }
-    if (!r || !r.ok) return;
+    let r = null;
+    try { r = await api.peerCommand('game-status', { after: seq }); }
+    catch (e) { r = { ok: false, reason: 'ipc' }; }
+    if (!r || !r.ok) {
+      /* 失败要记账：下一帧才能说清是「没进房」还是「没连上」，
+         而不是一直拿一个空 last 冒充「你不在房间」。 */
+      lastErr = String((r && r.reason) || 'ipc');
+      renderChip();
+      paintGi();
+      renderLobby();
+      return;
+    }
+    lastErr = '';
+    lastAt = Date.now();
     const prev = last;
     last = r;
     const v = view();
@@ -927,7 +1034,8 @@
       if (reset && v.state.phase === 'draw' && v.state.drawerFp === v.selfFp) selfSkip = true;
     }
     seq = Number(r.strokeSeq) || 0;
-    renderBar();
+    renderChip();
+    paintGi();
     renderLobby();
     if (ensureStageShell()) {
       if (v.kind === 'rps') renderRps();
@@ -958,10 +1066,12 @@
           mask.hidden = true;
           return poll();
         });
+      } else if (act === 'retry') {
+        poll().catch(() => {});
       } else if (act === 'open') {
         hiddenStage = false;
         mask.hidden = true;
-        poll();
+        poll().catch(() => {});
       }
       return;
     }
@@ -978,9 +1088,14 @@
   function schedule(ms) {
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      if (!document.hidden) await poll();
-      const v = view();
-      const fast = v && v.active && v.kind === 'draw' && stage && !stage.hidden;
+      /* 轮询必须自己活着：以前 await poll() 一抛异常，这条 setTimeout 链
+         就断了，之后再也不刷新，状态永远停在「还没进房间」那一帧。 */
+      try { if (!document.hidden) await poll(); } catch (e) {}
+      let fast = false;
+      try {
+        const v = view();
+        fast = !!(v && v.active && v.kind === 'draw' && stage && !stage.hidden);
+      } catch (e) {}
       schedule(fast ? 260 : 800);
     }, ms);
   }
@@ -988,9 +1103,10 @@
   function start() {
     if (!build()) return;
     css();
-    poll();
+    poll().catch(() => {});
     schedule(800);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll().catch(() => {}); });
+    window.__qcGame = { open: () => { hiddenStage = false; openLobby(); }, get: () => last };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

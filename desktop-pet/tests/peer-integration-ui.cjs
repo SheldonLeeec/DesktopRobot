@@ -172,10 +172,10 @@ app.whenReady().then(async () => {
     const js = (code) => w.webContents.executeJavaScript(code);
 
     /* 1. 自习：真实 view 的成员、轮次、剩余时间 */
-    assert.equal(await js(`document.getElementById('qcStudyBar').hidden`), false, '自习条应出现');
-    const studyText = await js(`document.getElementById('qcStudyBar').textContent`);
-    assert.ok(studyText.includes('专注中') && studyText.includes('第 1/2 轮'), '自习条应显示真实阶段与轮次：' + studyText);
-    await js(`document.querySelector('#qcStudyBar [data-qs="details"]').click()`);
+    assert.equal(await js(`document.getElementById('qcStudyChip').hidden`), false, '有会话时药丸应出现');
+    const studyText = await js(`document.getElementById('qcStudyChip').textContent`);
+    assert.ok(/[0-9][0-9]:[0-9][0-9]/.test(studyText), '药丸应显示真实倒计时：' + studyText);
+    await js(`document.getElementById('qcStudyChip').click()`);
     await wait(500);
     const qs = await js(`document.getElementById('qsBody').textContent`);
     assert.ok(qs.includes('阿满'), '详情应列出真实成员：' + qs.slice(0, 120));
@@ -184,8 +184,10 @@ app.whenReady().then(async () => {
     await js(`document.getElementById('qsClose').click()`);
 
     /* 2. 画猜：真实 private.word 与 stage */
-    assert.equal(await js(`document.getElementById('qgBar').hidden`), false, '游戏条应出现');
-    await js(`document.querySelector('#qgBar [data-qg="open"]').click()`);
+    assert.equal(await js(`document.getElementById('qgChip').hidden`), false, '有对局时药丸应出现');
+    await js(`document.getElementById('qgChip').click()`);
+    await wait(400);
+    await js(`document.querySelector('#qgLobby [data-qg="open"]').click()`);
     await wait(900);
     assert.equal(await js(`document.getElementById('qgStage').hidden`), false, '舞台应打开');
     const wordText = await js(`document.getElementById('qgWord').textContent`);
@@ -194,21 +196,19 @@ app.whenReady().then(async () => {
     assert.equal(scores, 2, '真实会话有 2 位玩家');
     await js(`document.getElementById('qgStageClose').click()`);
 
-    /* 3. 火花：真实 dayCount / 已确认天数 */
-    await js(`document.getElementById('sparkMini').click()`);
+    /* 3. 火花：按人打开，真实 dayCount / 已确认天数 */
+    await js(`window.__qcSpark.open('${B}')`);
     await wait(700);
     assert.equal(await js(`document.getElementById('sparkMask').hidden`), false, '火花弹层应打开');
-    const spk = await js(`document.getElementById('sparkList').textContent`);
-    assert.ok(spk.includes('阿满'), '火花列表应有真实好友：' + spk.slice(0, 120));
-    assert.ok(/Lv\d/.test(spk), '应显示真实等级：' + spk.slice(0, 120));
-    await js(`document.querySelector('#sparkList .spk-row').click()`);
-    await wait(500);
+    const spkTitle = await js(`document.getElementById('sparkTitle').textContent`);
+    assert.ok(spkTitle.includes('阿满'), '标题应是这个好友：' + spkTitle);
     const spkDetail = await js(`document.getElementById('sparkDetail').textContent`);
+    assert.ok(/Lv\d/.test(spkDetail), '应显示真实等级：' + spkDetail.slice(0, 120));
     assert.ok(spkDetail.includes('已确认 1 天'), '已确认天数应来自真实账本：' + spkDetail.slice(0, 160));
     await js(`document.getElementById('sparkClose').click()`);
 
-    /* 4. 关系：真实 days / 称呼 */
-    await js(`document.getElementById('bondMini').click()`);
+    /* 4. 关系：按人打开，真实 days / 称呼 */
+    await js(`window.__qcBond.open('${B}')`);
     await wait(800);
     assert.equal(await js(`document.getElementById('bondMask').hidden`), false, '关系弹层应打开');
     const bnd = await js(`document.getElementById('bondBody').textContent`);

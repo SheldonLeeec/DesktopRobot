@@ -102,22 +102,23 @@ app.whenReady().then(async () => {
     await wait(2000);
     const js = (c) => w.webContents.executeJavaScript(c);
 
-    /* 1. 侧栏入口 */
-    assert.equal(await js(`document.getElementById('sparkMini').hidden`), false, '有好友时火花入口可见');
-    assert.ok((await js(`document.getElementById('sparkMini').textContent`)).includes('2 位'));
+    /* 1. 没有「所有人」的总入口 */
+    assert.equal(await js(`document.getElementById('sparkMini') === null`), true, '不该再有全局火花入口');
+    assert.equal(await js(`document.getElementById('sparkList') === null`), true, '不该再有全好友列表');
 
-    /* 2. 好友行徽章：B 连续 12 天有，C 只有 2 天没有 */
+    /* 2. 每个好友行都有一个入口：有天数显示天数，没有天数显示暗的 🔥 */
     await wait(1200);
     const bBadge = await js(`(()=>{const r=document.querySelector('.fmini[data-dm-fp="${B}"] .spk-badge');return r?r.textContent:'';})()`);
-    assert.equal(bBadge, '🔥12');
-    const cBadge = await js(`document.querySelector('.fmini[data-dm-fp="${C}"] .spk-badge')===null`);
-    assert.equal(cBadge, true, '不足 3 天不显示徽章');
+    assert.equal(bBadge, '🔥12', '连续 12 天要显示天数');
+    const cBadge = await js(`(()=>{const r=document.querySelector('.fmini[data-dm-fp="${C}"] .spk-badge');return r?r.textContent+'|'+r.className:'';})()`);
+    /* 只有 2 天、以前完全不显示徽章 —— 现在每个好友都要有一个入口 */
+    assert.ok(cBadge.startsWith('🔥2'), '2 天也要有入口：' + cBadge);
 
-    /* 3. 打开火花面板：列表 + 30 天日历 */
-    await js(`document.getElementById('sparkMini').click()`);
-    await wait(700);
+    /* 3. 点 B 的徽章：只显示「和 B 的火花」，没有列表 */
+    await js(`document.querySelector('.fmini[data-dm-fp="${B}"] .spk-badge').click()`);
+    await wait(800);
     assert.equal(await js(`document.getElementById('sparkMask').hidden`), false, '面板要打开');
-    assert.equal(await js(`document.querySelectorAll('#sparkList [data-spk-fp]').length`), 2, '两个好友都在');
+    assert.ok((await js(`document.getElementById('sparkTitle').textContent`)).includes('阿满'), '标题要是这个人');
     assert.equal(await js(`document.querySelectorAll('#sparkDetail .spk-cell').length`), 30, '30 天日历');
     const tasks = await js(`document.getElementById('sparkTasks').textContent`);
     assert.ok(tasks.includes('说句话'), '要有每日任务');
@@ -128,19 +129,25 @@ app.whenReady().then(async () => {
     assert.ok(detail.includes('今天已续'), '今天已续要写出来');
     assert.ok(detail.includes('已确认 9 天'), '已确认天数来自日级确认');
 
-    /* 4. 切到 C：显示待续，没有保护卡 */
-    await js(`document.querySelector('#sparkList [data-spk-fp="${C}"]').click()`);
-    await wait(400);
+    /* 4. 不关弹层，直接看 C：内容换成 C 的 */
+    await js(`document.getElementById('sparkClose').click()`);
+    await wait(200);
+    await js(`document.querySelector('.fmini[data-dm-fp="${C}"] .spk-badge').click()`);
+    await wait(500);
     const d2 = await js(`document.getElementById('sparkDetail').textContent`);
     assert.ok(d2.includes('今天还没续') || d2.includes('待续'), '未续要显示待续');
 
-    /* 5. 冻结 / 解冻 IPC */
-    await js(`document.querySelector('#sparkList [data-spk-fp="${B}"]').click()`);
-    await wait(300);
+    /* 5. 冻结 / 解冻 IPC（按当前这个人） */
+    await js(`document.getElementById('sparkClose').click()`);
+    await wait(200);
+    await js(`document.querySelector('.fmini[data-dm-fp="${B}"] .spk-badge').click()`);
+    await wait(500);
     const froze = calls.filter((c) => c.a === 'spark-freeze').length;
     await js(`document.querySelector('#sparkDetail [data-spk-act="freeze"]').click()`);
     await wait(400);
     assert.ok(calls.filter((c) => c.a === 'spark-freeze').length > froze, '点冻结要发 IPC');
+    const freezeArg = calls.filter((c) => c.a === 'spark-freeze').pop();
+    assert.equal(freezeArg.q.fp, B, '冻结的必须是当前这个人');
 
     /* 6. 提醒开关 */
     const before = remind;
@@ -148,17 +155,22 @@ app.whenReady().then(async () => {
     await wait(300);
     assert.notEqual(remind, before, '提醒开关要改配置');
 
-    /* 7. 私聊头徽章 */
+    /* 7. 私聊头徽章：点开的是这个人的火花 */
     await js(`document.getElementById('sparkClose').click()`);
     await wait(300);
     await js(`document.querySelector('.fmini[data-dm-fp="${B}"]').click()`);
-    await wait(800);
+    await wait(900);
     const dmText = await js(`document.getElementById('dmName').textContent`);
     assert.equal(dmText, '阿满');
     const dmBadge = await js(`(()=>{const b=document.querySelector('.spk-dm');return b?b.textContent:'';})()`);
     assert.equal(dmBadge, '🔥12');
+    await js(`document.querySelector('.spk-dm').click()`);
+    await wait(600);
+    assert.ok((await js(`document.getElementById('sparkTitle').textContent`)).includes('阿满'), '私聊头点开也要是这个人');
+    await js(`document.getElementById('sparkClose').click()`);
+    await wait(200);
 
-    console.log('PASS spark UI: mini / badges / tasks / confirmed / calendar / freeze / remind / dm head');
+    console.log('PASS spark UI: per-friend / badges / tasks / confirmed / calendar / freeze / remind / dm head');
     w.destroy();
     app.exit(0);
   } catch (e) {
