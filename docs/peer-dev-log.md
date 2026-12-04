@@ -2495,3 +2495,110 @@ B 在好友已在房间的情况下 **3.0 秒**看到对方；改造前同类场
 `peer-boot-join` 5 条）；`pet-note-ui` / `focus-ui` / `peer-room-chat-ui` /
 `peer-settings-ui` / `peer-social-ui` / `pet-badge-ui` 退出码 0；
 隔离配置启动无报错。
+
+## 2026-11-14 10:40 · 联机弹层「怎么这么靠下」+ 明明在房间里却说没进房
+
+**现象**（用户截图）：
+1. 已经在「一个群聊」里（2 人在线、自己是房主），点 🎮 还是弹出「房间游戏 / 先进一个房间，再发起游戏。」
+2. 同一个人完全找不到「一起自习」在哪：房间里明明有人，但聊天区顶部没有那条「一起专注」入口。
+3. 「房间游戏」和「亲密关系」两个弹窗都贴在窗口底部，窗口越高越靠下；拉伸窗口时位置不跟中线走。
+
+**根因**：
+- 位置：四个弹层都是 `position:absolute; inset:0` 挂在 `#tab-chat` 上（它是 `position:relative`），
+  而且 `align-items:flex-end` + 卡片 `margin: 0 0 12px` —— 于是坐标系是「聊天区」而不是「窗口」，
+  锚点是底边而不是中心。窗口一拉高，卡片和窗口中线的距离就线性变大。
+- 入口：自习入口条只在 `canStart === true` 时创建，而 `canStart` 要求「已进房 + 至少一位同房的人」；
+  一个人刚进群时页面上没有任何自习痕迹。游戏只有一个 🎮，自习连图标都没有。
+- 状态：弹层第一帧直接拿 `last`（上一次 `game-status`）下结论。`last` 为 null 时 `st.room` 是 undefined，
+  代码走进 `!(st.room && st.room.joined)` 分支，输出「先进一个房间」——把「不知道」当成了「不在房间」。
+- 为什么会一直是 null：`schedule()` 是 `setTimeout(async () => { await poll(); schedule(); })`，
+  `poll()` 里任何一次渲染异常都会让这条链彻底停掉。面板其余部分是独立轮询，所以看起来一切正常，
+  只有这两个功能永远停在进房前的那一帧。这是「我明明在房里」最合理的解释，也顺手修掉了。
+
+**后续（11:25 拿到第二张截图后确认的真正原因）**：
+面板改完后状态条变成「状态读取失败 · 重试」，说明命令确实返回了 `!ok`。查进程启动时间：
+主 Electron 进程 PID 30372 是 **00:38:43** 启动的，而自习/游戏/火花/关系这套服务是今天上午才写的 ——
+**面板窗口每次打开都会从磁盘重新加载 `renderer/*.js`，主进程不会重启**。
+于是面板是新脚本、主进程是旧代码，`game-status` / `study-status` 一直落到 `peer:command` 末尾的
+`{ ok:false, reason:'unknown' }`，`last` 永远是 null。这也解释了第一张截图里那句「先进入一个房间」：
+不是状态判断写错，是那条命令压根没人接。
+`pet-peer.log` 里 `[study]` / `[game]` / `*-status-fail` 一条都没有，正好印证「服务从未被实例化以外的原因」。
+
+结论：这类「面板新、主进程旧」必须自报家门。现在 `unknown` / `unknown-action` / `ipc` 三个 reason
+会在状态条和弹层里直接写「桌宠还是旧版本，完全退出再打开」，不再让人猜。
+
+
+**改法**：
+- 弹层挂到 `.app`（主题边框内），`inset:0` + `align-items:center; justify-content:center; padding:14px`；
+  卡片 `margin:0; max-height:100%`。`.app` 补 `position:relative`（主题已给 `absolute`，没主题时也能当参照）。
+  标题栏加 `-webkit-app-region: drag`，否则整窗被弹层盖住后拖不动窗口。
+- 标题栏加常驻 📚（自习）和 🎮（游戏），只在聊天页出现；两个按钮靠 `margin-left:auto` 的归属约定排在一行。
+- 状态：`lastAt` 时间戳 + 3 秒新鲜度；不新鲜只说「正在读取」；`lastErr` 时显示原因 + 重试；
+  打开弹层立刻补一帧；`schedule` 里 `try/catch` 包住 `poll()`，异常不再断链。
+- 服务：`room.joined || room.peers.length` 视为在房；`canInvite` 只认未过期的邀请；`status()` 包一层 catch。
+
+**验证**：`npm test` 914 全过；`peer-layout-scenarios-ui`（改成断言居中）、`peer-dialog-center-ui`（新增：
+4 种窗口尺寸的居中、读取中→重试→游戏列表、切页签弹层不消失、真空房间文案）、
+`peer-study-ui` / `peer-game-ui` / `peer-bond-ui` / `peer-spark-ui` / `peer-integration-ui` 全过；
+顺手修好两个一直红着的旧测试：`peer-join-ui`（错误提示被 `obState('')` 擦掉，真 bug）、
+`peer-chat-scroll-ui`（平滑滚动还没走完就断言，测试自身的问题）。
+
+## 2026-11-14 18:10 · 面板归纳：入口收进 ⋯，火花 / 关系按人打开
+
+**现象**（用户原话）：「谁家火花系统是一个总的系统？不都是一个好友对应一个火花系统吗」
+「番茄钟、游戏不都应该归纳到三个点里面吗」「新来一个功能你就又多占一块地」。
+
+**根因**：前几轮每加一个功能就加一块自己的地盘 —— 自习一条状态条 + 一个 📚、游戏一条状态条 + 一个 🎮、
+火花一个侧栏总入口 + 全好友列表、关系一个侧栏总入口 + 全关系列表。功能都能跑，但信息架构是「加法」。
+
+**改法**：
+- **自习 / 游戏 → ⋯**：`renderGroupInfo` 每次画完 `#giBody` 之后，由 `peer-study.js` / `peer-game.js`
+  各自补一行 `.gi-act`（共用 `#giPlay` 容器，谁先画谁建），不改 `peer-panel.js`。
+  标题栏只在「有会话 / 有对局 / 有邀请 / 读不到」时挂一颗药丸（`#qcStudyChip` / `#qgChip`），
+  点了直接开对应弹层；药丸文字尽量短（`邀请`、`3/8`），完整名字放 `title`，否则 600 宽窗口会把 ⋯ 挤出去。
+- **火花 / 关系 → 按人**：删掉 `sparkMini` / `bondMini` 两块常驻入口和两个列表页。
+  好友行上 `🔗` 徽章（`.spk-badge`，0 天时暗色）、`💞` 标签（`.bnd-tag`，有邀请时 `.hot`），
+  私聊头两颗小徽章（`.spk-dm` / `.bnd-dm`，没关系时也是暗色可点）。
+  弹层 `openSheet(fp)` 只渲染这一个人；关系没有记录时就是「和某某绑定」的表单，有待回应邀请时就是邀请卡。
+- **自习表单**：`data-preset` 只负责把数字填进 `qsFocus/qsBreak`，三个输入永远可见可改。
+- **私聊头**：peer-panel 换人重画时徽章会被复用，点击回调必须在点击那一刻读 `el.dataset.fp`，
+  否则换了对象还开着上一个人；另外加了 700ms 的「当前是谁」检查，换人立刻补徽章，不用等 7 秒轮询。
+
+**踩到的两个真 bug**：
+1. `spark-status` 的 pairs 里 `calendar` 是空数组，轮询时 `Object.assign` 会把它覆盖到已拉到的日历上 —— 每 7 秒清空一次。
+   现在空数组不覆盖旧值。
+2. `.spk-cal` 是 7 列 grid，「还没有记录」那一个 div 只占 1 列，被挤成竖排单字；补 `grid-column: 1 / -1`。
+
+**验证**：`peer-study-ui` / `peer-game-ui` / `peer-spark-ui` / `peer-bond-ui` / `peer-layout-scenarios-ui` /
+`peer-integration-ui` / `peer-dialog-center-ui` 全部重写成新入口后通过；`npm test` 914 全过。
+
+## 2026-11-14 18:05 · 聊天时间戳：今天 / 昨天 / 日期
+
+**现象**（用户原话）：「如果是前一天的聊天，也只显示时间，就是几点几分，不会显示日期，如果是昨天你就写昨天，
+更远的就显示日期就行」。
+
+**根因**：消息署名行一直是 `名字 · HH:MM`，`hhmm()` 只取时分，日期信息在渲染这一步就丢了。
+私聊历史是落盘的（`peer-dm.js` 的 `msgs`），隔几天再打开，整段对话看起来都像今天说的。
+
+**改法**（逻辑在 `renderer/peer-chat-time.js`，`peer-panel.js` 只留一行接线 —— 那个文件是「只减不增」）：
+
+| 距今天 | 消息署名行 | 跨天分隔 |
+| --- | --- | --- |
+| 今天 | `阿满 · 14:32` | `今天` |
+| 昨天 | `阿满 · 昨天 14:32` | `昨天` |
+| 今年更早 | `阿满 · 11月12日 14:32` | `11月12日` |
+| 跨年 | `阿满 · 2025年11月12日 14:32` | `2025年11月12日` |
+| 没有 `at` | `阿满`（不编时间） | 不插 |
+
+- 按**本机日历日**算，和火花的 UTC 日界（北京 08:00）无关：聊天是给人看的，昨天就是昨天。
+  日差用 `Date.UTC(y, m, d)` 拼出来的天数做，避开夏令时那种 23/25 小时的一天。
+- 分隔条用 `.daysep`（**不是** `.msg` 的子类），所以「按消息条数」的逻辑和测试不会被它干扰。
+- `.log > .msg:first-child { margin-top:auto }` 改成 `.log > :first-child`：首个子元素现在可能是分隔条，
+  不跟着改的话消息少时不再贴底。
+- 两个渲染缓存 key 里加上当天日期：面板跨过零点后，「今天」会自动变成「昨天」，不用等新消息。
+- 缺 `at` 的旧记录不写时间（以前 `hhmm(0)` 会退回 `Date.now()`，把「不知道」显示成「现在」）。
+
+**验证**：新增 `tests/peer-chat-dates-ui.cjs`（群聊 + 私聊：四种日期、分隔条顺序、没有时间戳、不许出现 1970、
+分隔条不参与 `.msg` 计数、不产生横向滚动），截图见 `docs/chat-dates-group.png` / `docs/chat-dates-dm.png`。
+`npm test` 924 全过（新增 `tests/chat-time.test.js` 10 例：今天 / 昨天 / 更早 / 跨年 / 跨年那两天 / 缺时间戳 / 未来时间 / 日号单调 / 补零）；
+`peer-chat-scroll-ui` / `peer-social-ui` / `peer-groups-ui` / `peer-quote-ui` / `peer-dm-ui` / `peer-layout-scenarios-ui` 全绿。

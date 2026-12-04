@@ -1,23 +1,23 @@
 [
   {
-    "tag_name": "pet-v0.29.3",
+    "tag_name": "pet-v0.30.0",
     "draft": false,
     "prerelease": false,
-    "body": "输入行收成语音/输入/表情/＋，发送键有字才出现；新增拍摄与消息引用；已过期邀请可右键撤回；回到最新按钮恢复；群聊 ＋ 改为新建/加入双入口",
+    "body": "联机自习室：房间里的共享倒计时；房间小游戏：猜拳 / 五子棋 / 你画我猜；火花：连续天数、每日任务与 30 天日历；亲密关系：称呼、纪念日、合影与同款；联机面板归纳：入口收进 ⋯，火花 / 关系按人打开；弹层居中 + 群聊自习入口；聊天时间戳按天显示 + 跨天分隔；提醒开关全部可关，13 个边界与显示缺陷",
     "assets": [
       {
-        "name": "desktop-pet-0.29.3.zip",
-        "browser_download_url": "desktop-pet-0.29.3.zip",
-        "size": 746255
+        "name": "desktop-pet-0.30.0.zip",
+        "browser_download_url": "desktop-pet-0.30.0.zip",
+        "size": 866331
       },
       {
-        "name": "desktop-pet-0.29.3.json",
-        "browser_download_url": "desktop-pet-0.29.3.json",
-        "size": 18680
+        "name": "desktop-pet-0.30.0.json",
+        "browser_download_url": "desktop-pet-0.30.0.json",
+        "size": 22202
       },
       {
-        "name": "desktop-pet-0.29.3.sig",
-        "browser_download_url": "desktop-pet-0.29.3.sig",
+        "name": "desktop-pet-0.30.0.sig",
+        "browser_download_url": "desktop-pet-0.30.0.sig",
         "size": 86
       }
     ]

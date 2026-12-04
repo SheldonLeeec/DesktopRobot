@@ -89,7 +89,7 @@ pet-release-site/       ← 下载页 + 所有安装包 + 索引（会被整个�
 ```bash
 # ① 回归
 cd desktop-pet
-npm test                                  # 期望 910 通过
+npm test                                  # 期望 931 通过
 PBT_SEED=7 npm test                       # 换随机种子重跑属性/模糊测试
 ./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 期望 12 项 PASS
 
@@ -221,7 +221,7 @@ done
 
 ```bash
 cd desktop-pet
-npm test                                                          # 逻辑回归（期望 910 通过）
+npm test                                                          # 逻辑回归（期望 931 通过）
 npm run check                                                     # 结构体检（大文件 / 死代码 / 重复）
 ./node_modules/electron/dist/electron.exe tests/settings-ui.cjs   # 设置页交互
 ./node_modules/electron/dist/electron.exe tools/audit-ui.js       # 文字对比度（<3 会列出来）
@@ -240,6 +240,12 @@ ERROR（单文件 >3000 行）就退出 1。当前基线是 `main.js` 和 `rende
 **加新东西时别再往 `main.js` / `peer-panel.js` 里堆。** 新增主进程能力放独立模块，
 在 `main.js` 只留一行 `require`；新增面板功能放 `renderer/` 的独立脚本，
 在 `peer-panel.js` 只留入口。两个文件现在都在「只减不增」状态。
+
+**加一条自动提醒，必须同时给一个能关的开关。** 设置页在 `renderer/settings.html`，
+饮食类的字段写进 `diet-engine.js` 的 `DEF_SETTINGS`，并在 `renderer/settings.js` 的
+`DIET_SWITCHES` 表里补一行（加载 / 保存 / 立刻生效都走这张表）。
+加字段却没让引擎读，就是 0.29.x 那次「晚饭记录关不掉」；核对清单见
+`docs/reminder-switches-2026-11-22.md`。自设的待办提醒不提供静音。
 
 `shot-windows.js` 支持环境变量覆盖皮肤，方便单套验收：
 

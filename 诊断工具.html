@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网页诊断工具 · 怎么运行</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 48px 20px 80px;
+    background: #f4f5f8;
+    color: #1b2030;
+    font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+
+  header { margin-bottom: 30px; }
+  h1 { font-size: 27px; margin: 0 0 8px; letter-spacing: -.5px; }
+  .sub { margin: 0; color: #6b7385; font-size: 14.5px; }
+
+  .card {
+    background: #fff;
+    border: 1px solid #e5e8ef;
+    border-radius: 14px;
+    padding: 22px 24px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px rgba(20, 28, 50, .04);
+  }
+  .card.done { border-color: #c9d8ff; background: #fbfcff; }
+  .card.note { background: #f8f9fc; border-style: dashed; }
+
+  .step { display: flex; gap: 14px; align-items: flex-start; }
+  .num {
+    flex: 0 0 auto;
+    width: 30px; height: 30px; border-radius: 50%;
+    background: #2f5bea; color: #fff;
+    font: 600 14px/30px ui-monospace, monospace;
+    text-align: center; margin-top: 3px;
+  }
+  h2 { font-size: 16.5px; margin: 0 0 6px; font-weight: 650; letter-spacing: -.2px; }
+  .card p { margin: 0 0 6px; color: #48506a; font-size: 14px; }
+  .card p:last-child { margin-bottom: 0; }
+  .muted { color: #8a92a6 !important; font-size: 13px !important; }
+
+  kbd {
+    display: inline-block;
+    padding: 2px 7px; margin: 0 1px;
+    background: #eef0f5; border: 1px solid #dcdfe8;
+    border-bottom-width: 2px; border-radius: 5px;
+    font: 500 12.5px/1.5 ui-monospace, Consolas, monospace;
+    color: #333b52; white-space: nowrap;
+  }
+  code {
+    background: #eef0f5; border-radius: 4px;
+    padding: 1px 6px;
+    font: 500 13px/1.5 ui-monospace, Consolas, monospace;
+    color: #2b3350;
+  }
+
+  button.copy {
+    width: 100%; margin-top: 16px;
+    padding: 15px 20px;
+    border: 0; border-radius: 10px;
+    background: linear-gradient(180deg, #3b6bf5, #2f5bea);
+    color: #fff; font: 600 15.5px/1.2 inherit;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(47, 91, 234, .26);
+    transition: transform .12s ease, box-shadow .12s ease, background .2s ease;
+  }
+  button.copy:hover { transform: translateY(-1px); box-shadow: 0 7px 18px rgba(47, 91, 234, .3); }
+  button.copy:active { transform: translateY(0); }
+  button.copy.ok {
+    background: linear-gradient(180deg, #2fb37a, #23996a);
+    box-shadow: 0 4px 12px rgba(35, 153, 106, .25);
+    cursor: default;
+  }
+  .dl {
+    display: block;
+    text-align: center;
+    margin-top: 11px;
+    font-size: 12.5px;
+    color: #7b849b;
+    text-decoration: none;
+  }
+  .dl:hover { color: #2f5bea; text-decoration: underline; }
+
+  .mini-wrap { display: flex; align-items: center; gap: 13px; margin: 12px 0 14px; }
+  .mini {
+    width: 46px; height: 46px; flex: 0 0 auto;
+    border-radius: 14px;
+    background: #171c26; border: 1px solid #333d52;
+    color: #8ab4ff;
+    font: 600 11px/46px ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-align: center; letter-spacing: .5px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, .22);
+  }
+  .mini-hint { font-size: 12.5px; color: #8a92a6; }
+
+  .warn {    margin-top: 14px;
+    background: #fff9e9;
+    border: 1px solid #f2dda2;
+    border-left: 3px solid #e8b339;
+    border-radius: 8px;
+    padding: 12px 15px;
+    font-size: 13.5px;
+    color: #6b5320;
+    line-height: 1.7;
+  }
+  .warn b { color: #8a6410; }
+
+  .fig {
+    margin-top: 14px;
+    background: #f8f9fc;
+    border: 1px solid #e5e8ef;
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .fig svg { display: block; width: 100%; height: auto; }
+
+  details {
+    background: #fff;
+    border: 1px solid #e5e8ef;
+    border-radius: 14px;
+    padding: 18px 24px;
+    margin-top: 22px;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 650;
+    font-size: 14.5px;
+    color: #2b3350;
+    list-style: none;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "+ "; color: #2f5bea; font-weight: 700; }
+  details[open] summary::before { content: "− "; }
+  details ol { margin: 14px 0 0; padding-left: 22px; color: #48506a; font-size: 14px; }
+  details li { margin-bottom: 8px; }
+  details li:last-child { margin-bottom: 0; }
+
+  footer {
+    margin-top: 32px; text-align: center;
+    color: #9aa1b3; font-size: 12.5px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>网页诊断工具 · 怎么运行</h1>
+    <p class="sub">跟着下面 5 步走，全程大约两分钟。不用装任何软件。</p>
+  </header>
+
+  <section class="card" id="card1">
+    <div class="step">
+      <span class="num">1</span>
+      <div>
+        <h2>复制脚本</h2>
+        <p>点下面的按钮，把诊断脚本复制到剪贴板。复制成功按钮会变绿。</p>
+      </div>
+    </div>
+    <button class="copy" id="copyBtn">复制诊断脚本</button>
+    <a class="dl" id="dlLink" href="#">复制不成功？下载脚本文件</a>
+  </section>
+
+  <section class="card">
+    <div class="step">
+      <span class="num">2</span>
+      <div>
+        <h2>打开你要诊断的那个网页</h2>
+        <p>就是你觉得「机器人写不进去」的那个页面。新开一个标签页打开它，让它显示在屏幕上。</p>
+        <p class="muted">这个说明页可以先留着，不用关。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="step">
+      <span class="num">3</span>
+      <div>
+        <h2>唤出控制台</h2>
+        <p>在那个网页上按 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd>。屏幕右边或下边会弹出一块深色区域，这就是 Console。</p>
+        <p class="muted">Mac 用 <kbd>⌘</kbd> + <kbd>Option</kbd> + <kbd>J</kbd>。如果没反应，改按 <kbd>F12</kbd>，再点面板顶部的「Console」标签。</p>
+      </div>
+    </div>
+    <div class="fig">
+      <svg viewBox="0 0 640 210" xmlns="http://www.w3.org/2000/svg">
+        <rect x="1" y="1" width="638" height="208" rx="9" fill="#fff" stroke="#d9dde8"/>
+
+        <path d="M1 10 a9 9 0 0 1 9-9 h620 a9 9 0 0 1 9 9 v29 h-638 z" fill="#f2f4f9"/>
+        <circle cx="22" cy="20" r="5" fill="#ff5f57"/>
+        <circle cx="40" cy="20" r="5" fill="#febc2e"/>
+        <circle cx="58" cy="20" r="5" fill="#28c840"/>
+        <rect x="86" y="11" width="300" height="18" rx="9" fill="#e3e7f0"/>
+        <text x="100" y="24" font-family="ui-monospace,monospace" font-size="11" fill="#6f7891">你要诊断的那个网页</text>
+
+        <rect x="30" y="58" width="220" height="9" rx="4.5" fill="#edf0f7"/>
+        <rect x="30" y="76" width="360" height="9" rx="4.5" fill="#edf0f7"/>
+        <rect x="30" y="94" width="150" height="9" rx="4.5" fill="#edf0f7"/>
+
+        <rect x="1" y="118" width="638" height="1" fill="#2a3242"/>
+        <rect x="1" y="119" width="638" height="90" fill="#151a24"/>
+
+        <text x="20" y="140" font-family="ui-monospace,monospace" font-size="11" fill="#5d6b85">Console</text>
+        <text x="20" y="167" font-family="ui-monospace,monospace" font-size="12" fill="#8ab4ff">&#8250;</text>
+        <text x="38" y="167" font-family="ui-monospace,monospace" font-size="12" fill="#a9b6cb">(function () { 'use strict';</text>
+        <text x="38" y="189" font-family="ui-monospace,monospace" font-size="12" fill="#a9b6cb">  var VERSION = '1.0.0';</text>
+
+        <path d="M470 150 L470 176" stroke="#5b8def" stroke-width="1.8" stroke-dasharray="4 4" fill="none"/>
+        <path d="M463 169 L470 179 L477 169" stroke="#5b8def" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="408" y="126" width="124" height="24" rx="12" fill="#2f5bea"/>
+        <text x="470" y="143" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="11.5" fill="#fff" font-weight="600">粘贴到这，回车</text>
+      </svg>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="step">
+      <span class="num">4</span>
+      <div>
+        <h2>粘贴，按回车</h2>
+        <p>在 Console 最下面那一行（开头有个 <code>&gt;</code> 符号）按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，然后按 <kbd>Enter</kbd>。</p>
+        <p class="muted">粘贴后会出现一大段代码，这是正常的。按回车之后，会输出一行蓝色的「WSP v1.0.0 已就绪」。</p>
+      </div>
+    </div>
+    <div class="warn">
+      <b>如果浏览器提示 "Don't paste code..." 或 "allow pasting"</b><br>
+      这是浏览器防止恶意代码的保护。用键盘手动敲 <code>allow pasting</code> 这几个字，按回车，然后再回去粘贴一次就好了。只能手打，不能粘贴这句。
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="step">
+      <span class="num">5</span>
+      <div>
+        <h2>点右下角的 WSP</h2>
+        <p>那个网页的右下角会出现一个深色小方块，长这样：</p>
+        <div class="mini-wrap"><span class="mini">WSP</span><span class="mini-hint">在浏览器窗口的最右下角，点它</span></div>
+        <p>点它，诊断面板就弹出来了。面板里从上往下是：页面概况 → 结论清单（红色最严重）→ iframe 列表 → 可写目标列表。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card note">
+    <div class="step">
+      <span class="num">?</span>
+      <div>
+        <h2>看不懂面板里的结论</h2>
+        <p>面板底部有三个按钮，点「复制 JSON」，然后把复制到的内容整个发给我。我帮你看是哪一环卡住了。</p>
+      </div>
+    </div>
+  </section>
+
+  <details>
+    <summary>想装一次、以后不用每次粘贴（可选）</summary>
+    <ol>
+      <li>浏览器装 <b>Tampermonkey</b> 扩展（在扩展商店搜这个名字，装免费的正式版）。</li>
+      <li>点浏览器右上角的 Tampermonkey 图标 → 选「添加新脚本」。</li>
+      <li>把编辑框里原有的内容全选删掉，然后粘贴上面第 1 步复制的脚本。</li>
+      <li>按 <kbd>Ctrl</kbd> + <kbd>S</kbd> 保存，关掉标签页。</li>
+      <li>以后打开任何网页，右下角都会直接有 WSP 方块，不用再折腾控制台。</li>
+    </ol>
+  </details>
+
+  <footer>这个页面只是说明书，随时可以关掉。</footer>
+</div>
+
+<script>
+var SCRIPT = "// ==UserScript==\n// @name         WebState Probe - 网页可写性诊断\n// @namespace    quiz-copilot/probe\n// @version      1.0.0\n// @description  读取当前页面结构，诊断「能读到题目但写不进去」的原因：跨域 iframe / Shadow DOM / 富文本编辑器 / 受控组件 / canvas 渲染 / 只读锁定\n// @match        *://*/*\n// @run-at       document-start\n// @grant        none\n// ==/UserScript==\n\n/* ============================================================\n * WebState Probe v1.0.0\n * ------------------------------------------------------------\n * 做什么：扫描当前页面，列出所有「理论上可以输入的地方」，标记它们的\n *        可写性障碍，并给出一份结论清单（哪一条最可能是你写不进去的原因）。\n *\n * 不做什么：不提交任何表单、不点击任何按钮、不改页面内容。\n *          唯一的写操作在你手动点「试写测试」时发生，且 300ms 后还原。\n *\n * 用法 A（推荐）：Tampermonkey 安装本文件 -> 页面右下角出现 WSP 按钮 -> 点一下\n * 用法 B：F12 -> Console -> 粘贴本文件全部内容 -> 回车（头部注释不影响执行）\n *\n * 控制台入口：\n *   __wsp.scan()       重新扫描\n *   __wsp.json()       导出完整报告\n *   __wsp.test(n)      对第 n 个目标做试写测试（从 0 开始）\n * ============================================================ */\n(function () {\n  'use strict';\n\n  var VERSION = '1.0.0';\n  var KEY = '__wsp';\n  var UI_ATTR = 'data-wsp-ui';\n\n  if (window[KEY] && window[KEY].version) {\n    try { window[KEY].open(); } catch (e) { }\n    return;\n  }\n\n  // 真正的「早期」= DOM 还没解析完，且页面里还没有脚本跑过。\n  // 只看 readyState 会误判：脚本放在 body 末尾时 readyState 仍是 loading，\n  // 但页面的内联脚本其实早就执行完了。\n  var EARLY_HOOK = document.readyState === 'loading' && document.scripts.length === 0;\n\n  /* =========================================================\n   * 0. 早期监听器记录\n   * 只在 document-start 注入时有效，用来判断页面在键盘/输入事件上\n   * 挂了多少 handler —— 这是「合成事件被吃掉」的强信号。\n   * ========================================================= */\n  var LISTENERS = [];\n  var WATCH = /^(keydown|keypress|keyup|beforeinput|input|paste|copy|cut|drop|dragstart|compositionstart|compositionupdate|compositionend|mousedown|pointerdown|focusin|focus|blur|selectstart|contextmenu)$/;\n\n  function trackTarget(t) {\n    try {\n      if (t === document) return 'document';\n      if (t === window) return 'window';\n      if (t && t.nodeType === 1) {\n        var s = t.tagName.toLowerCase();\n        if (t.id) return s + '#' + t.id;\n        var c = typeof t.className === 'string' ? t.className.trim().split(/\\s+/)[0] : '';\n        return c ? s + '.' + c : s;\n      }\n      if (t && t.constructor) return t.constructor.name;\n    } catch (e) { }\n    return '?';\n  }\n\n  try {\n    var _add = EventTarget.prototype.addEventListener;\n    EventTarget.prototype.addEventListener = function (type, fn, opts) {\n      try {\n        if (WATCH.test(type)) {\n          LISTENERS.push({\n            type: type,\n            on: trackTarget(this),\n            capture: opts === true || !!(opts && opts.capture),\n            passive: !!(opts && opts.passive)\n          });\n          if (LISTENERS.length > 400) LISTENERS.shift();\n        }\n      } catch (e) { }\n      return _add.apply(this, arguments);\n    };\n  } catch (e) { }\n\n  /* =========================================================\n   * 1. 基础设施\n   * ========================================================= */\n  function uniq(arr) {\n    var seen = {}, out = [];\n    for (var i = 0; i < arr.length; i++) {\n      if (!seen[arr[i]]) { seen[arr[i]] = 1; out.push(arr[i]); }\n    }\n    return out;\n  }\n\n  function cssEsc(s) {\n    return String(s).replace(/[^a-zA-Z0-9_\\u00a0-\\uffff-]/g, '\\\\$&');\n  }\n\n  function h(s) {\n    return String(s == null ? '' : s).replace(/[&<>\"']/g, function (c) {\n      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c];\n    });\n  }\n\n  function cssPath(el) {\n    if (!el || el.nodeType !== 1) return '';\n    try {\n      if (el.id) return '#' + cssEsc(el.id);\n\n      var tag = el.nodeName.toLowerCase();\n      var doc = el.ownerDocument || document;\n\n      // name 唯一\n      var nm = el.getAttribute && el.getAttribute('name');\n      if (nm) {\n        var byName = tag + '[name=\"' + String(nm).replace(/\"/g, '\\\\\"') + '\"]';\n        try { if (doc.querySelectorAll(byName).length === 1) return byName; } catch (e) { }\n      }\n\n      // 单个 class 唯一\n      var cls = typeof el.className === 'string' ? el.className.trim().split(/\\s+/)[0] : '';\n      if (cls) {\n        var byCls = tag + '.' + cssEsc(cls);\n        try { if (doc.querySelectorAll(byCls).length === 1) return byCls; } catch (e) { }\n      }\n\n      // 兜底：逐级上溯，跳过 html / body\n      var parts = [], cur = el, guard = 0;\n      while (cur && cur.nodeType === 1 && guard++ < 6) {\n        var name = cur.nodeName.toLowerCase();\n        if (cur.id) { parts.unshift('#' + cssEsc(cur.id)); break; }\n        if (name === 'html' || name === 'body') break;\n        var parent = cur.parentElement;\n        if (parent) {\n          var same = 0, idx = 0;\n          for (var i = 0; i < parent.children.length; i++) {\n            if (parent.children[i].nodeName === cur.nodeName) {\n              same++;\n              if (parent.children[i] === cur) idx = same;\n            }\n          }\n          if (same > 1) name += ':nth-of-type(' + idx + ')';\n        }\n        parts.unshift(name);\n        cur = parent;\n      }\n      return parts.join(' > ') || tag;\n    } catch (e) { return el.tagName ? String(el.tagName).toLowerCase() : '?'; }\n  }\n\n  function isOurs(el) {\n    try {\n      if (el.closest && el.closest('[' + UI_ATTR + ']')) return true;\n      var root = el.getRootNode && el.getRootNode();\n      if (root && root.host && root.host.hasAttribute && root.host.hasAttribute(UI_ATTR)) return true;\n    } catch (e) { }\n    return false;\n  }\n\n  function qsa(root, sel) {\n    var out = [];\n    try {\n      var list = root.querySelectorAll(sel);\n      for (var i = 0; i < list.length; i++) {\n        if (!isOurs(list[i])) out.push(list[i]);\n      }\n    } catch (e) { }\n    return out;\n  }\n\n  function inShadow(el) {\n    try { var r = el.getRootNode(); return !!(r && r.host); } catch (e) { return false; }\n  }\n\n  function rect(el) {\n    try {\n      var r = el.getBoundingClientRect();\n      return {\n        x: Math.round(r.left), y: Math.round(r.top),\n        w: Math.round(r.width), h: Math.round(r.height)\n      };\n    } catch (e) { return { x: 0, y: 0, w: 0, h: 0 }; }\n  }\n\n  function isRendered(el, box) {\n    if (!box.w || !box.h) return false;\n    try {\n      var view = (el.ownerDocument && el.ownerDocument.defaultView) || window;\n      var s = view.getComputedStyle(el);\n      if (s.display === 'none' || s.visibility === 'hidden') return false;\n      if (parseFloat(s.opacity) === 0) return false;\n      return true;\n    } catch (e) { return true; }\n  }\n\n  function styleFlags(el) {\n    try {\n      var view = (el.ownerDocument && el.ownerDocument.defaultView) || window;\n      var s = view.getComputedStyle(el);\n      return {\n        display: s.display,\n        visibility: s.visibility,\n        opacity: s.opacity,\n        pointerEvents: s.pointerEvents,\n        userSelect: s.userSelect || s.webkitUserSelect\n      };\n    } catch (e) { return null; }\n  }\n\n  /* =========================================================\n   * 2. 编辑器 / 框架识别\n   * ========================================================= */\n  var EDITOR_MAP = [\n    ['.ProseMirror', 'ProseMirror'],\n    ['.ql-editor', 'Quill'],\n    ['.ck-editor__editable, .ck-content', 'CKEditor 5'],\n    ['.mce-content-body, .tox-edit-area', 'TinyMCE'],\n    ['.cm-editor', 'CodeMirror 6'],\n    ['.CodeMirror', 'CodeMirror 5'],\n    ['.monaco-editor', 'Monaco'],\n    ['[data-slate-editor]', 'Slate'],\n    ['[data-lexical-editor]', 'Lexical'],\n    ['.edui-body-container, .edui-editor', 'UEditor'],\n    ['.note-editable', 'Summernote'],\n    ['.fr-element', 'Froala']\n  ];\n\n  function detectEditor(el) {\n    for (var i = 0; i < EDITOR_MAP.length; i++) {\n      try {\n        if (el.matches(EDITOR_MAP[i][0])) return EDITOR_MAP[i][1];\n        if (el.closest && el.closest(EDITOR_MAP[i][0])) return EDITOR_MAP[i][1];\n      } catch (e) { }\n    }\n    if (el.tagName === 'IFRAME') {\n      try {\n        var d = el.contentDocument;\n        if (d && (d.designMode === 'on' || (d.body && d.body.isContentEditable))) {\n          return 'iframe 富文本 (designMode)';\n        }\n      } catch (e) { }\n    }\n    return null;\n  }\n\n  function detectFrameworks(doc, win) {\n    var out = [];\n    try {\n      if (win.React || win.__REACT_DEVTOOLS_GLOBAL_HOOK__) out.push('React');\n      if (win.Vue || win.__VUE__) out.push('Vue');\n      if (win.ng || doc.querySelector('[ng-version]')) out.push('Angular');\n      if (win.__svelte__ || doc.querySelector('[data-svelte-h]')) out.push('Svelte');\n\n      // 挂载痕迹：框架会在根节点塞 __reactFiber$ / __reactProps$ / __vue__\n      var sample = doc.querySelector('#root, #app, #__next, [data-reactroot], body > div');\n      if (sample) {\n        var keys = Object.keys(sample);\n        for (var i = 0; i < keys.length; i++) {\n          var k = keys[i];\n          if (k.indexOf('__reactFiber$') === 0 || k.indexOf('__reactProps$') === 0) {\n            if (out.indexOf('React') < 0) out.push('React');\n            out.push('React 受控组件风险');\n            break;\n          }\n          if (k === '__vue__' || k.indexOf('__vueParentComponent') === 0) {\n            if (out.indexOf('Vue') < 0) out.push('Vue');\n            break;\n          }\n        }\n      }\n    } catch (e) { }\n    return uniq(out);\n  }\n\n  /* =========================================================\n   * 3. iframe 树\n   * ========================================================= */\n  function scanFrames(doc, label, depth, out, onDoc) {\n    if (depth > 4 || out.length > 40) return;\n    var frames;\n    try { frames = doc.querySelectorAll('iframe, frame'); } catch (e) { return; }\n    for (var i = 0; i < frames.length; i++) {\n      var f = frames[i];\n      var b = rect(f);\n      var info = {\n        frame: label + ' > iframe[' + i + ']',\n        name: f.name || '',\n        id: f.id || '',\n        src: String(f.src || f.getAttribute('src') || '').slice(0, 220),\n        sandbox: f.getAttribute('sandbox'),\n        box: b,\n        crossOrigin: null,\n        accessible: false,\n        index: out.length\n      };\n      try {\n        var d = f.contentDocument || (f.contentWindow && f.contentWindow.document);\n        if (d) {\n          info.accessible = true;\n          info.crossOrigin = false;\n          out.push(info);\n          // 元素引用挂在不可枚举属性上，JSON 序列化时不会被带出去\n          try { Object.defineProperty(info, '__el', { value: f, enumerable: false }); } catch (e) { }\n          if (onDoc) onDoc(d, info);\n          scanFrames(d, info.frame, depth + 1, out, onDoc);\n        }\n      } catch (e) {\n        info.crossOrigin = true;\n        out.push(info);\n      }\n    }\n  }\n\n  /* =========================================================\n   * 4. 可编辑目标收集\n   * ========================================================= */\n  var TARGET_SEL = 'input, textarea, [contenteditable], [role=\"textbox\"], [role=\"combobox\"], select';\n  var SKIP_TYPES = { hidden: 1, submit: 1, button: 1, reset: 1, image: 1, file: 1 };\n\n  function labelText(el) {\n    try {\n      if (el.labels && el.labels.length) return String(el.labels[0].innerText || '').trim().slice(0, 70);\n      var p = el.closest && el.closest('label');\n      if (p) return String(p.innerText || '').trim().slice(0, 70);\n    } catch (e) { }\n    return '';\n  }\n\n  function collectTargets(root, frameLabel, frameIndex, ctx) {\n    var els = qsa(root, TARGET_SEL);\n    for (var i = 0; i < els.length && ctx.targets.length < 300; i++) {\n      var el = els[i];\n      var tag = el.tagName.toLowerCase();\n      var type = tag === 'input' ? String(el.type || 'text').toLowerCase() : null;\n\n      if (tag === 'input' && SKIP_TYPES[type]) continue;\n\n      var box = rect(el);\n      var rendered = isRendered(el, box);\n\n      // 选项类：不是「写入文本」的目标，但是「点哪个」的目标，单独统计\n      if (tag === 'select' || (tag === 'input' && (type === 'radio' || type === 'checkbox'))) {\n        ctx.choices.push({\n          frame: frameLabel,\n          frameIndex: frameIndex,\n          sel: cssPath(el),\n          kind: tag === 'select' ? 'select' : type,\n          name: el.getAttribute('name') || '',\n          value: el.value == null ? '' : String(el.value).slice(0, 40),\n          checked: !!el.checked,\n          disabled: !!el.disabled,\n          rendered: rendered,\n          label: labelText(el),\n          box: box\n        });\n        continue;\n      }\n\n      var ce = el.getAttribute('contenteditable');\n      if (ce === 'false' && !el.isContentEditable) continue;\n\n      ctx.targets.push({\n        frame: frameLabel,\n        frameIndex: frameIndex,\n        sel: cssPath(el),\n        tag: tag,\n        type: type,\n        id: el.id || '',\n        name: el.getAttribute('name') || '',\n        cls: String(el.className || '').slice(0, 90),\n        placeholder: el.getAttribute('placeholder') || el.getAttribute('data-placeholder') || '',\n        ariaLabel: el.getAttribute('aria-label') || '',\n        role: el.getAttribute('role') || '',\n        disabled: !!el.disabled,\n        readOnly: !!el.readOnly,\n        ariaDisabled: el.getAttribute('aria-disabled'),\n        ariaReadOnly: el.getAttribute('aria-readonly'),\n        contentEditable: ce,\n        ceEffective: !!el.isContentEditable,\n        maxLength: typeof el.maxLength === 'number' && el.maxLength > 0 ? el.maxLength : null,\n        valueLen: String(el.value != null ? el.value : (el.textContent || '')).length,\n        box: box,\n        rendered: rendered,\n        shadow: inShadow(el),\n        editor: detectEditor(el),\n        style: styleFlags(el)\n      });\n    }\n  }\n\n  function eachRoot(doc, cb) {\n    var budget = 6000;\n    function walk(root, depth) {\n      if (depth > 3 || budget <= 0) return;\n      cb(root);\n      var all;\n      try { all = root.querySelectorAll('*'); } catch (e) { return; }\n      budget -= all.length;\n      for (var i = 0; i < all.length; i++) {\n        if (all[i].shadowRoot) walk(all[i].shadowRoot, depth + 1);\n      }\n    }\n    walk(doc, 0);\n  }\n\n  function countShadowHosts(doc) {\n    var n = 0;\n    try {\n      var all = doc.querySelectorAll('*');\n      for (var i = 0; i < all.length && i < 8000; i++) {\n        if (all[i].shadowRoot && !isOurs(all[i])) n++;\n      }\n    } catch (e) { }\n    return n;\n  }\n\n  /* =========================================================\n   * 5. 主扫描\n   * ========================================================= */\n  function scan() {\n    var doc = document;\n    var r = {\n      version: VERSION,\n      at: new Date().toISOString(),\n      page: {\n        url: location.href,\n        title: document.title,\n        readyState: document.readyState,\n        protocol: location.protocol,\n        inFrame: window.top !== window.self,\n        viewport: { w: window.innerWidth, h: window.innerHeight },\n        dpr: window.devicePixelRatio || 1\n      },\n      frameworks: detectFrameworks(doc, window),\n      frames: [],\n      targets: [],\n      choices: [],\n      editors: [],\n      shadowHosts: 0,\n      canvas: { count: 0, areaRatio: 0 },\n      policy: {},\n      listeners: LISTENERS.slice(0, 150),\n      listenerHookEarly: EARLY_HOOK,\n      findings: []\n    };\n\n    // 目标：主文档 + 每个可访问 iframe 内部，各自的 shadow root 也一并递归\n    var ctx = { targets: r.targets, choices: r.choices };\n    eachRoot(doc, function (root) {\n      collectTargets(root, root === doc ? 'top' : 'shadow:' + cssPath(root.host), -1, ctx);\n    });\n\n    // iframe 树；顺带把每个可访问 frame 里的目标收进来\n    scanFrames(doc, 'top', 0, r.frames, function (fdoc, finfo) {\n      eachRoot(fdoc, function (root) {\n        var lbl = root === fdoc ? finfo.frame : 'shadow:' + cssPath(root.host);\n        collectTargets(root, lbl, finfo.index, ctx);\n      });\n    });\n\n    // 编辑器汇总\n    var edMap = {};\n    for (var i = 0; i < r.targets.length; i++) {\n      if (r.targets[i].editor) edMap[r.targets[i].editor] = (edMap[r.targets[i].editor] || 0) + 1;\n    }\n    for (var k in edMap) {\n      var n = 0;\n      for (var j = 0; j < r.targets.length; j++) {\n        if (r.targets[j].editor === k && r.targets[j].rendered) n++;\n      }\n      r.editors.push({ name: k, count: edMap[k], visible: n });\n    }\n\n    // shadow\n    r.shadowHosts = countShadowHosts(doc);\n\n    // canvas 覆盖率\n    var cvs = qsa(doc, 'canvas');\n    var area = 0;\n    for (var c = 0; c < cvs.length; c++) {\n      var b = rect(cvs[c]);\n      if (b.w > 4 && b.h > 4) area += b.w * b.h;\n    }\n    r.canvas = {\n      count: cvs.length,\n      areaRatio: +Math.min(1, area / Math.max(1, window.innerWidth * window.innerHeight)).toFixed(3)\n    };\n\n    // 安全策略\n    try {\n      var meta = doc.querySelector('meta[http-equiv=\"Content-Security-Policy\" i]');\n      r.policy.cspMeta = meta ? String(meta.getAttribute('content')).slice(0, 500) : null;\n    } catch (e) { r.policy.cspMeta = null; }\n    r.policy.trustedTypesApi = !!(window.trustedTypes && window.trustedTypes.createPolicy);\n    // innerHTML 是否真的被 Trusted Types 拦了 —— 这直接决定面板能不能渲染\n    r.policy.innerHTMLBlocked = false;\n    try {\n      var probeDiv = doc.createElement('div');\n      probeDiv.innerHTML = '<b>x<\/b>';\n    } catch (e) {\n      r.policy.innerHTMLBlocked = /trusted/i.test(String(e));\n    }\n    try {\n      r.policy.frameSandbox = window.frameElement ? window.frameElement.getAttribute('sandbox') : null;\n    } catch (e) {\n      r.policy.frameSandbox = 'cross-origin';\n    }\n\n    r.findings = analyze(r);\n    return r;\n  }\n\n  /* =========================================================\n   * 6. 结论引擎\n   * ========================================================= */\n  function analyze(r) {\n    var f = [];\n    var visible = r.targets.filter(function (t) { return t.rendered; });\n    var editable = visible.filter(function (t) {\n      return !t.disabled && !t.readOnly && t.ariaDisabled !== 'true' && t.ariaReadOnly !== 'true';\n    });\n\n    // 跨域 iframe\n    var xo = r.frames.filter(function (x) { return x.crossOrigin; });\n    if (xo.length) {\n      f.push({\n        level: 'blocker',\n        code: 'CROSS_ORIGIN_FRAME',\n        title: '存在 ' + xo.length + ' 个跨域 iframe',\n        detail: '父页面的 JS 拿不到这些 iframe 内部的 DOM。如果作答区在里面，你在 Console/父页面里执行任何脚本都碰不到它。',\n        fix: '浏览器扩展：manifest 里配 \"all_frames\": true，并让 content script 自己判断是否在 iframe 内运行。自动化框架：用 frameLocator / frame 切换。'\n      });\n    }\n\n    // 没有文本输入框\n    var choiceVisible = (r.choices || []).filter(function (c) { return c.rendered; });\n    var groupMap = {};\n    for (var ci = 0; ci < choiceVisible.length; ci++) {\n      var gk = choiceVisible[ci].frame + '|' + choiceVisible[ci].name;\n      groupMap[gk] = 1;\n    }\n    var groupCount = Object.keys(groupMap).length;\n\n    if (editable.length === 0) {\n      if (choiceVisible.length > 0) {\n        f.push({\n          level: 'warn',\n          code: 'CHOICE_ONLY',\n          title: '没有文本输入框，但有 ' + choiceVisible.length + ' 个选项控件（' + groupCount + ' 组）',\n          detail: '这一页是选择题，不是填空题。对选择题来说，「写入」等于点中正确的 radio/checkbox，和给 value 赋值是两条完全不同的路径——用填文本的办法点不上选项。',\n          fix: '看下面「选项控件」表：同一 name 下的 radio 互斥，label 文本在最后一列。判断能不能点，看 disabled 和 rendered 两列。'\n        });\n      } else {\n        f.push({\n          level: 'blocker',\n          code: 'NO_EDITABLE',\n          title: '主页面和所有可访问的 iframe 里都没有可写区域',\n          detail: '扫了 ' + (r.frames.length + 1) + ' 个文档（主页面 + ' + r.frames.length + ' 个 iframe），共 ' + r.targets.length + ' 个候选、' + (r.choices ? r.choices.length : 0) + ' 个选项控件，可用 0 个。可能是题目还没渲染，或者这本来就是只读页。',\n          fix: '先把题目/作答状态点出来再扫一次。如果 iframe 列表里有「跨域」，那个帧内部扫不到，需要在它自己的上下文里跑。'\n        });\n      }\n    }\n\n    // canvas 渲染\n    // 两种情况都算：canvas 占了半屏以上，或者 canvas 有块头但页面几乎没文字\n    var textLen = 0;\n    if (r.canvas.count > 0) {\n      try { textLen = document.body ? (document.body.innerText || '').length : 0; } catch (e) { }\n    }\n    if (r.canvas.areaRatio >= 0.35 || (r.canvas.count > 0 && r.canvas.areaRatio >= 0.15 && textLen < 400)) {\n      var hasEdit = editable.length > 0;\n      f.push({\n        level: hasEdit ? 'warn' : 'blocker',\n        code: 'CANVAS_RENDERED',\n        title: '可视区域有 ' + Math.round(r.canvas.areaRatio * 100) + '% 被 canvas 覆盖（页面可见文字仅 ' + textLen + ' 字）',\n        detail: hasEdit\n          ? '写不进去这件事跟 canvas 无关——页面里确实有可写输入框。但如果题干是画在 canvas 上的，就取不到文字，翻译自然也做不了，这才是你另一个问题的根源。'\n          : 'canvas 里的内容是像素，DOM 里没有对应节点。读不到文字、也写不进去——不是选择器写错了，是根本没有节点。',\n        fix: 'canvas 内容只能靠坐标点击 + 浏览器进程级键盘事件，或者去调平台自己的数据接口。DOM 注入这条路走不通。'\n      });\n    }\n\n    // 富文本编辑器\n    if (r.editors.length) {\n      f.push({\n        level: 'warn',\n        code: 'RICH_TEXT_EDITOR',\n        title: '检测到富文本编辑器：' + r.editors.map(function (e) { return e.name + '×' + e.count; }).join('、'),\n        detail: '这类编辑器的 DOM 只是渲染结果，真正的文本在它内部的数据模型里。直接改 innerHTML 或 textContent，下一次重渲染就还原。',\n        fix: '优先拿编辑器实例（Quill 的 quill.setText / ProseMirror 的 view.dispatch）。拿不到实例时，用 beforeinput + input 事件序列，别直接改 DOM。'\n      });\n    }\n\n    // Shadow DOM\n    if (r.shadowHosts > 0) {\n      var inShadowTargets = r.targets.filter(function (t) { return t.shadow; }).length;\n      f.push({\n        level: inShadowTargets ? 'warn' : 'info',\n        code: 'SHADOW_DOM',\n        title: '页面有 ' + r.shadowHosts + ' 个 Shadow DOM 宿主' + (inShadowTargets ? '，其中 ' + inShadowTargets + ' 个作答目标在影子树内' : ''),\n        detail: 'document.querySelector 穿不透 shadow boundary。closed 模式的影子树连脚本也拿不到。',\n        fix: 'open 模式：el.shadowRoot.querySelector(...)。closed 模式：只能从宿主元素的事件或框架内部拿引用。'\n      });\n    }\n\n    // 受控组件\n    if (r.frameworks.join(' ').indexOf('React') >= 0 || r.frameworks.join(' ').indexOf('Vue') >= 0) {\n      f.push({\n        level: 'warn',\n        code: 'CONTROLLED_COMPONENT',\n        title: '框架：' + r.frameworks.join(' / ') + '，大概率是受控组件',\n        detail: '受控输入框的 value 由组件 state 决定。直接写 el.value = x 只改了 DOM，没改 state，下一次 setState 就把它冲掉——表现就是「填进去了，一眨眼又空了」。',\n        fix: '用原型上的原生 setter 赋值，再派发冒泡的 input 事件，让框架自己同步 state。具体写法点「试写测试」会告诉你这一页吃不吃这套。'\n      });\n    }\n\n    // 只读 / 禁用\n    if (visible.length > 0 && editable.length === 0) {\n      var locked = visible.filter(function (t) {\n        return t.disabled || t.readOnly || t.ariaDisabled === 'true' || t.ariaReadOnly === 'true';\n      });\n      if (locked.length) {\n        f.push({\n          level: 'blocker',\n          code: 'LOCKED',\n          title: '有 ' + locked.length + ' 个可见输入框被锁定（disabled / readonly）',\n          detail: '元素本身拒绝输入，任何事件模拟都不会有值。',\n          fix: '这不是注入问题。要么等页面把锁解开（例如「开始作答」之后），要么这个位置本来就不该写。'\n        });\n      }\n    }\n\n    // pointer-events 被挡\n    var pe = visible.filter(function (t) { return t.style && (t.style.pointerEvents === 'none' || t.style.userSelect === 'none'); });\n    if (pe.length) {\n      f.push({\n        level: 'warn',\n        code: 'POINTER_BLOCKED',\n        title: '有 ' + pe.length + ' 个目标被 pointer-events / user-select 拦住了',\n        detail: '元素看得见，但鼠标事件穿不过去，通常是上面盖了一层遮罩。',\n        fix: '先看有没有覆盖层；如果是刻意的防选中，那就不是 bug。'\n      });\n    }\n\n    // 监听器密度\n    var keyDown = r.listeners.filter(function (l) { return l.type === 'keydown'; }).length;\n    var beforeInput = r.listeners.filter(function (l) { return l.type === 'beforeinput'; }).length;\n    if (keyDown + beforeInput >= 8) {\n      f.push({\n        level: 'warn',\n        code: 'LISTENER_DENSE',\n        title: '页面在 keydown / beforeinput 上挂了 ' + (keyDown + beforeInput) + ' 个监听器',\n        detail: '输入链路上拦截点很多。合成事件 defaultPrevented 的概率高，或者事件到不了目标。',\n        fix: '看下面监听器列表里挂在 document / window 上的那些，优先怀疑它们。'\n      });\n    }\n\n    // 早期 hook 没抓到\n    if (!r.listenerHookEarly) {\n      f.push({\n        level: 'info',\n        code: 'LATE_INJECTION',\n        title: '脚本是页面加载完之后才注入的',\n        detail: '页面在加载阶段注册的监听器抓不到，所以「监听器」列表可能不全。',\n        fix: '想拿完整数据，用 Tampermonkey（document-start）而不是 Console 粘贴。'\n      });\n    }\n\n    // 结构上没问题\n    if (!f.some(function (x) { return x.level === 'blocker'; }) && editable.length > 0) {\n      f.push({\n        level: 'ok',\n        code: 'STRUCT_OK',\n        title: '结构层面可写：' + editable.length + ' 个可用输入框',\n        detail: 'DOM 层没有硬障碍。如果还是写不进去，问题在事件链（合成事件被忽略）、时序（元素被重建）或提交前的校验。',\n        fix: '对一个目标点「测」：值能进去但马上回滚 = 受控组件；值根本进不去 = 事件被拦或元素被替换。'\n      });\n      f.push({\n        level: 'info',\n        code: 'TRUSTED_EVENT',\n        title: '结构没问题却还是写不进去？下一个怀疑对象是 isTrusted',\n        detail: '页面内 JS 派发的任何事件，isTrusted 永远是 false。只要页面检查这个字段，Console、扩展、任何 DOM 注入都无效——这通常是平台有意设计的，不是 bug。',\n        fix: '验证：在 Console 里给 keydown 挂个监听打印 e.isTrusted，然后用真键盘敲一下对比。两者不一致，就说明这条输入通道被卡在浏览器进程层了。'\n      });\n    }\n\n    return f;\n  }\n\n  /* =========================================================\n   * 7. 试写测试（显式触发，300ms 后还原）\n   * ========================================================= */\n  function publishTest(res) {\n    try { if (window[KEY]) window[KEY].__lastTest = res; } catch (e) { }\n  }\n\n  // 按 input 类型造一个合法的测试值，否则 number/date 会被浏览器直接清空，误判成「写不进去」\n  function probeValueFor(el) {\n    var t = String(el.type || 'text').toLowerCase();\n    var stamp = Date.now().toString(36);\n    if (t === 'number' || t === 'range') return '123';\n    if (t === 'date') return '2024-01-01';\n    if (t === 'datetime-local') return '2024-01-01T12:00';\n    if (t === 'time') return '12:00';\n    if (t === 'month') return '2024-01';\n    if (t === 'week') return '2024-W01';\n    if (t === 'email') return 'a@b.co';\n    if (t === 'url') return 'https://a.co';\n    if (t === 'tel') return '123456';\n    if (t === 'color') return '#000000';\n    return '__WSP_TEST_' + stamp;\n  }\n\n  function fireInput(el, data) {\n    var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;\n    var ev = null;\n    try {\n      ev = new win.InputEvent('input', {\n        bubbles: true, composed: true, inputType: 'insertText', data: data\n      });\n    } catch (e) {\n      ev = null;\n    }\n    if (!ev) {\n      try {\n        ev = win.document.createEvent('Event');\n        ev.initEvent('input', true, true);\n      } catch (e2) { }\n    }\n    if (ev) el.dispatchEvent(ev);\n  }\n\n  function fireEvent(el, type) {\n    var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;\n    var ev = null;\n    try { ev = new win.Event(type, { bubbles: true }); } catch (e) { }\n    if (!ev) {\n      try { ev = win.document.createEvent('Event'); ev.initEvent(type, true, true); } catch (e2) { }\n    }\n    if (ev) el.dispatchEvent(ev);\n  }\n\n  // 目标可能住在 iframe 里，得去它自己的 document 找\n  function docOfTarget(r, t) {\n    var d = document;\n    if (!r || !t || typeof t.frameIndex !== 'number' || t.frameIndex < 0) return d;\n    var fr = r.frames[t.frameIndex];\n    if (!fr || !fr.__el) return d;\n    try {\n      return fr.__el.contentDocument || fr.__el.contentWindow.document || d;\n    } catch (e) { return d; }\n  }\n\n  function writeTest(target) {\n    var r = CURRENT || doScan();\n    var t, el = null, doc = document;\n\n    if (typeof target === 'number') {\n      t = r && r.targets[target];\n      if (!t) { console.warn('[WSP] 目标序号不存在，先 __wsp.scan()'); return null; }\n      doc = docOfTarget(r, t);\n      try { el = doc.querySelector(t.sel); } catch (e) { }\n    } else if (typeof target === 'string') {\n      try { el = doc.querySelector(target); } catch (e) { }\n      t = { sel: target, frame: 'top', frameIndex: -1 };\n    } else {\n      console.warn('[WSP] 用法：__wsp.test(0) 或 __wsp.test(\"#selector\")');\n      return null;\n    }\n\n    if (!el) {\n      console.warn('[WSP] 找不到元素：' + (t && t.sel) + '（可能已重渲染，重新扫描）');\n      return null;\n    }\n\n    var res = {\n      target: t.sel,\n      frame: t.frame,\n      before: null,\n      afterSet: null,\n      accepted: false,\n      reverted: null,\n      verdict: null\n    };\n\n    var tag = el.tagName.toLowerCase();\n\n    if (tag === 'input' || tag === 'textarea') {\n      // 元素可能在 iframe 里，必须用那个窗口自己的构造器，否则拿不到正确的原生 setter\n      var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;\n      var proto = tag === 'textarea' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;\n      var desc = Object.getOwnPropertyDescriptor(proto, 'value');\n      if (!desc || !desc.set) { console.warn('[WSP] 拿不到原生 setter'); return null; }\n\n      res.before = el.value;\n      var probe = probeValueFor(el);\n      if (typeof el.maxLength === 'number' && el.maxLength > 0 && probe.length > el.maxLength) {\n        probe = probe.slice(0, el.maxLength);\n      }\n      try {\n        el.focus();\n        desc.set.call(el, probe);\n        fireInput(el, probe);\n        fireEvent(el, 'change');\n        res.afterSet = el.value;\n        res.accepted = String(el.value) === String(probe);\n      } catch (e) {\n        res.error = String(e);\n      }\n\n      setTimeout(function () {\n        var now = el.value;\n        res.reverted = res.accepted && now !== probe;\n        if (!res.accepted) {\n          res.verdict = '写不进去：原生 setter 赋值后被立即覆盖或拒绝。大概率是元素被替换 / 被 readonly 锁 / 有拦截 input 的守卫。';\n        } else if (res.reverted) {\n          res.verdict = '能写但被回滚：典型受控组件。值进了 DOM，state 没收到，重渲染把它冲掉了。';\n        } else {\n          res.verdict = '写入成功且保持稳定：这一页吃「原生 setter + input 事件」这套。';\n        }\n        try {\n          desc.set.call(el, res.before);\n          fireEvent(el, 'input');\n        } catch (e) { }\n        console.log('%c[WSP] 试写结果', 'font-weight:bold', res);\n        if (PANEL) renderTestResult(res);\n        publishTest(res);\n      }, 300);\n\n      return res;\n    }\n\n    if (el.isContentEditable) {\n      res.before = el.textContent;\n      var txt = '__WSP_TEST_' + Date.now().toString(36);\n      try {\n        var cwin = (el.ownerDocument && el.ownerDocument.defaultView) || window;\n        el.focus();\n        var sel = cwin.getSelection();\n        var range = el.ownerDocument.createRange();\n        range.selectNodeContents(el);\n        sel.removeAllRanges();\n        sel.addRange(range);\n        var ok = el.ownerDocument.execCommand('insertText', false, txt);\n        res.afterSet = el.textContent;\n        res.accepted = ok && el.textContent.indexOf(txt) >= 0;\n      } catch (e) {\n        res.error = String(e);\n      }\n      setTimeout(function () {\n        res.reverted = res.accepted && el.textContent.indexOf(txt) < 0;\n        res.verdict = res.accepted\n          ? (res.reverted ? '能写但被回滚：编辑器模型不认 DOM 变更。' : 'execCommand 写入成功：这是经典 contenteditable，吃 execCommand。')\n          : 'execCommand 无效：富文本编辑器接管了输入，得走它自己的 API。';\n        try { el.textContent = res.before; } catch (e) { }\n        console.log('%c[WSP] 试写结果', 'font-weight:bold', res);\n        if (PANEL) renderTestResult(res);\n        publishTest(res);\n      }, 300);\n      return res;\n    }\n\n    console.warn('[WSP] 这个目标既不是 input/textarea，也不是 contenteditable');\n    return null;\n  }\n\n  /* =========================================================\n   * 8. UI\n   * ========================================================= */\n  var PANEL = null;\n  var CURRENT = null;\n\n  var CSS = [\n    ':host{all:initial}',\n    '*{box-sizing:border-box}',\n    '.btn{width:46px;height:46px;border-radius:14px;border:1px solid #333d52;background:#171c26;color:#8ab4ff;',\n    'font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.5px;cursor:pointer;',\n    'box-shadow:0 8px 24px rgba(0,0,0,.38);display:flex;align-items:center;justify-content:center;',\n    'transition:transform .15s ease,background .15s ease}',\n    '.btn:hover{background:#1e2637;transform:translateY(-1px)}',\n    '.btn:active{transform:translateY(0)}',\n    '.panel{position:absolute;right:0;bottom:58px;width:min(440px,calc(100vw - 32px));',\n    'max-height:min(74vh,760px);background:#131720;color:#dde4f0;',\n    'border:1px solid #2a3242;border-radius:16px;box-shadow:0 20px 52px rgba(0,0,0,.55);',\n    'font:13px/1.6 -apple-system,BlinkMacSystemFont,\"Segoe UI\",system-ui,sans-serif;',\n    'display:flex;flex-direction:column;overflow:hidden;padding:0}',\n    '.hd{display:flex;align-items:center;justify-content:space-between;padding:15px 16px 11px;flex:0 0 auto}',\n    '.body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 16px 6px}',\n    '.ttl{font-size:13px;font-weight:650;color:#eef3ff;letter-spacing:.2px}',\n    '.tag{font:500 10px/1 ui-monospace,monospace;color:#6f7f9c;border:1px solid #2a3242;',\n    'border-radius:5px;padding:3px 6px;margin-left:6px}',\n    '.x{border:0;background:transparent;color:#6f7f9c;font-size:18px;cursor:pointer;padding:0 2px;line-height:1}',\n    '.x:hover{color:#dde4f0}',\n    '.meta{font:11px/1.7 ui-monospace,monospace;color:#7d8ba6;background:#0d1117;border:1px solid #232b3a;',\n    'border-radius:9px;padding:9px 11px;margin-bottom:12px;word-break:break-all}',\n    '.meta b{color:#a8b8d4;font-weight:600}',\n    '.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}',\n    '.chip{font:11px/1 ui-monospace,monospace;background:#1b2230;border:1px solid #2a3242;color:#9fb0cc;',\n    'border-radius:6px;padding:5px 8px}',\n    '.chip.s0{color:#8ab4ff;border-color:#2f4a7a}',\n    '.f{border-left:3px solid #333d52;background:#171c26;border-radius:0 9px 9px 0;padding:10px 12px;margin-bottom:9px}',\n    '.f.blocker{border-color:#ff6b6b}.f.warn{border-color:#ffb454}.f.ok{border-color:#3ecf8e}.f.info{border-color:#5b8def}',\n    '.f-t{font-size:12.5px;font-weight:640;color:#eef3ff;margin-bottom:4px}',\n    '.f-d{font-size:11.5px;color:#96a3ba;line-height:1.62}',\n    '.f-x{font-size:11.5px;color:#7f8ea8;line-height:1.62;margin-top:5px;padding-top:5px;border-top:1px dashed #262e3d}',\n    '.f-x em{color:#8ab4ff;font-style:normal;font-weight:600}',\n    '.sec{font:600 10px/1 ui-monospace,monospace;letter-spacing:1.2px;color:#5d6b85;',\n    'text-transform:uppercase;margin:14px 0 8px}',\n    'table{width:100%;border-collapse:collapse;font:11px/1.5 ui-monospace,monospace}',\n    'th{text-align:left;color:#5d6b85;font-weight:500;padding:4px 6px;border-bottom:1px solid #262e3d}',\n    'td{padding:5px 6px;border-bottom:1px solid #1d2532;color:#93a1b8;vertical-align:top;word-break:break-all}',\n    'td.k{color:#c3cfe4}',\n    '.ok{color:#3ecf8e}.bad{color:#ff6b6b}.mid{color:#ffb454}',\n    '.ft{flex:0 0 auto;display:flex;gap:8px;padding:11px 16px 13px;border-top:1px solid #232b3a;background:#131720}',\n    '.b2{flex:1;padding:8px 10px;border-radius:8px;border:1px solid #2a3242;background:#1b2230;color:#b9c6dd;',\n    'font:500 11.5px/1 inherit;cursor:pointer}',\n    '.b2:hover{background:#222b3c}',\n    '.b2.p{background:#274690;border-color:#3a5cb8;color:#eaf0ff}',\n    '.b2.p:hover{background:#2e53a6}',\n    '.test{margin-top:10px;background:#0d1117;border:1px solid #2a3242;border-radius:9px;padding:10px 12px;',\n    'font:11.5px/1.6 ui-monospace,monospace;color:#9fb0cc}',\n    '.empty{color:#6f7f9c;font-size:11.5px;padding:8px 0}'\n  ].join('');\n\n  function render(r) {\n    var host = PANEL.host;\n    var sr = host.shadowRoot;\n    var box = sr.querySelector('.body');\n    if (!box) return;\n\n    var vis = r.targets.filter(function (t) { return t.rendered; });\n    var okCount = vis.filter(function (t) {\n      return !t.disabled && !t.readOnly && t.ariaDisabled !== 'true';\n    }).length;\n\n    var parts = [];\n\n    parts.push('<div class=\"meta\">');\n    parts.push('<div><b>URL<\/b> ' + h(r.page.url.slice(0, 160)) + '<\/div>');\n    parts.push('<div><b>标题<\/b> ' + h(r.page.title.slice(0, 80)) + '<\/div>');\n    parts.push('<div><b>视口<\/b> ' + r.page.viewport.w + '×' + r.page.viewport.h + ' @' + r.page.dpr + 'x');\n    if (r.page.inFrame) parts.push(' <span class=\"mid\">· 本页在 iframe 内<\/span>');\n    parts.push('<\/div><\/div>');\n\n    parts.push('<div class=\"row\">');\n    parts.push('<span class=\"chip s0\">可写 ' + okCount + ' / 可见 ' + vis.length + '<\/span>');\n    parts.push('<span class=\"chip\">选项 ' + (r.choices ? r.choices.length : 0) + '<\/span>');\n    parts.push('<span class=\"chip\">iframe ' + r.frames.length + '<\/span>');\n    parts.push('<span class=\"chip\">shadow ' + r.shadowHosts + '<\/span>');\n    parts.push('<span class=\"chip\">canvas ' + Math.round(r.canvas.areaRatio * 100) + '%<\/span>');\n    if (r.frameworks.length) parts.push('<span class=\"chip s0\">' + h(r.frameworks.join(' · ')) + '<\/span>');\n    parts.push('<\/div>');\n\n    parts.push('<div class=\"sec\">结论<\/div>');\n    for (var i = 0; i < r.findings.length; i++) {\n      var f = r.findings[i];\n      parts.push('<div class=\"f ' + f.level + '\">');\n      parts.push('<div class=\"f-t\">' + h(f.title) + '<\/div>');\n      parts.push('<div class=\"f-d\">' + h(f.detail) + '<\/div>');\n      if (f.fix) parts.push('<div class=\"f-x\"><em>怎么处理<\/em> ' + h(f.fix) + '<\/div>');\n      parts.push('<\/div>');\n    }\n\n    // iframe 表\n    if (r.frames.length) {\n      parts.push('<div class=\"sec\">iframe<\/div><table><tr><th>位置<\/th><th>状态<\/th><th>里面的目标<\/th><\/tr>');\n      for (var fi = 0; fi < r.frames.length && fi < 12; fi++) {\n        var fr = r.frames[fi];\n        var tCount = 0, cCount = 0;\n        for (var tj = 0; tj < r.targets.length; tj++) if (r.targets[tj].frameIndex === fi) tCount++;\n        for (var cj = 0; cj < (r.choices || []).length; cj++) if (r.choices[cj].frameIndex === fi) cCount++;\n        var label = fr.name || fr.id || ('#' + fi);\n        parts.push('<tr><td class=\"k\">' + h(label) + '<br><span style=\"color:#4a5a78\">' + h(fr.frame) + '<\/span><\/td>');\n        parts.push('<td class=\"' + (fr.crossOrigin ? 'bad' : 'ok') + '\">' + (fr.crossOrigin ? '跨域' : '可访问') + '<\/td>');\n        parts.push('<td>' + (tCount || cCount\n          ? (tCount ? tCount + ' 输入' : '') + (tCount && cCount ? ' / ' : '') + (cCount ? cCount + ' 选项' : '')\n          : '<span style=\"color:#4a5a78\">空<\/span>') + '<\/td><\/tr>');\n      }\n      parts.push('<\/table>');\n    }\n\n    // 目标表\n    parts.push('<div class=\"sec\">可写目标 · 前 14 个<\/div>');\n    parts.push('<div class=\"empty\" style=\"padding:0 0 7px\">「测」= 写入临时值并派发 input/change，300ms 后还原。介意的话只看静态结论。<\/div>');\n    if (!vis.length) {\n      parts.push('<div class=\"empty\">没有扫到可见的输入区域<\/div>');\n    } else {\n      parts.push('<table><tr><th>#<\/th><th>元素<\/th><th>状态<\/th><th>试写<\/th><\/tr>');\n      var shown = 0;\n      for (var ti = 0; ti < r.targets.length && shown < 14; ti++) {\n        var t = r.targets[ti];\n        if (!t.rendered) continue;\n        shown++;\n        var flags = [];\n        if (t.disabled) flags.push('disabled');\n        if (t.readOnly) flags.push('readonly');\n        if (t.editor) flags.push(t.editor);\n        if (t.shadow) flags.push('shadow');\n        if (t.style && t.style.pointerEvents === 'none') flags.push('pe:none');\n        var frName = (typeof t.frameIndex === 'number' && t.frameIndex >= 0 && r.frames[t.frameIndex])\n          ? (r.frames[t.frameIndex].name || ('#' + t.frameIndex)) : '';\n        parts.push('<tr>');\n        parts.push('<td class=\"k\">' + ti + '<\/td>');\n        parts.push('<td class=\"k\">' + h(t.tag + (t.type ? '[' + t.type + ']' : '')) +\n          (t.placeholder ? '<br><span style=\"color:#5d6b85\">' + h(t.placeholder.slice(0, 28)) + '<\/span>' : '') +\n          (frName ? '<br><span style=\"color:#4a5a78\">@' + h(frName) + '<\/span>' : '') + '<\/td>');\n        parts.push('<td class=\"' + (flags.some(function (x) { return x === 'disabled' || x === 'readonly'; }) ? 'bad' : 'ok') + '\">' +\n          h(flags.join(',') || '可写') + '<\/td>');\n        parts.push('<td><button class=\"b2\" style=\"padding:3px 7px\" data-act=\"test\" data-i=\"' + ti + '\">测<\/button><\/td>');\n        parts.push('<\/tr>');\n      }\n      parts.push('<\/table>');\n    }\n\n    // 选项控件（radio / checkbox / select）\n    var chs = (r.choices || []).filter(function (c) { return c.rendered; });\n    if (chs.length) {\n      parts.push('<div class=\"sec\">选项控件 · ' + chs.length + ' 个<\/div>');\n      parts.push('<table><tr><th>类型<\/th><th>组<\/th><th>选项文字<\/th><\/tr>');\n      for (var chi = 0; chi < chs.length && chi < 18; chi++) {\n        var c = chs[chi];\n        var cfr = (c.frameIndex >= 0 && r.frames[c.frameIndex])\n          ? (r.frames[c.frameIndex].name || ('#' + c.frameIndex)) : '';\n        parts.push('<tr>');\n        parts.push('<td class=\"k\">' + h(c.kind) + (c.checked ? ' <span class=\"ok\">&#10003;<\/span>' : '') +\n          (cfr ? '<br><span style=\"color:#4a5a78\">@' + h(cfr) + '<\/span>' : '') + '<\/td>');\n        parts.push('<td class=\"k\">' + h(c.name.slice(0, 20)) + '<\/td>');\n        parts.push('<td>' + h(c.label.slice(0, 46) || c.value) +\n          (c.disabled ? ' <span class=\"bad\">禁用<\/span>' : '') + '<\/td>');\n        parts.push('<\/tr>');\n      }\n      parts.push('<\/table>');\n    }\n\n    // 监听器\n    if (r.listeners.length) {\n      var byType = {};\n      for (var li = 0; li < r.listeners.length; li++) {\n        byType[r.listeners[li].type] = (byType[r.listeners[li].type] || 0) + 1;\n      }\n      var pairs = [];\n      for (var ty in byType) pairs.push(ty + '×' + byType[ty]);\n      parts.push('<div class=\"sec\">事件监听器<\/div>');\n      parts.push('<div class=\"meta\" style=\"margin-bottom:0\">' + h(pairs.join('  ')) +\n        (r.listenerHookEarly ? '' : '<br><span class=\"mid\">（注入较晚，数据可能不全）<\/span>') + '<\/div>');\n    }\n\n    box.innerHTML = parts.join('');\n  }\n\n  function renderTestResult(res) {\n    if (!PANEL) return;\n    var sr = PANEL.host.shadowRoot;\n    var box = sr.querySelector('#wsp-test');\n    if (!box) return;\n    var cls = res.accepted && !res.reverted ? 'ok' : 'bad';\n    box.innerHTML = '<div class=\"test\" style=\"margin:0 16px 6px\">' +\n      '<b class=\"' + cls + '\">' + h(res.verdict || '') + '<\/b>' +\n      '<br>目标 ' + h(res.target) +\n      (res.error ? '<br>错误 ' + h(res.error) : '') + '<\/div>';\n  }\n\n  function buildUI() {\n    var host = document.createElement('div');\n    host.setAttribute(UI_ATTR, '');\n    host.style.cssText = 'all:initial;position:fixed;right:18px;bottom:18px;z-index:2147483647;';\n    var sr = host.attachShadow({ mode: 'open' });\n    sr.innerHTML =\n      '<style>' + CSS + '<\/style>' +\n      '<button class=\"btn\" data-act=\"toggle\">WSP<\/button>' +\n      '<div class=\"panel\" style=\"display:none\">' +\n      '<div class=\"hd\"><div class=\"ttl\">页面状态诊断<span class=\"tag\">v' + VERSION + '<\/span><\/div>' +\n      '<button class=\"x\" data-act=\"close\">&times;<\/button><\/div>' +\n      '<div class=\"body\" id=\"wsp-body\"><\/div>' +\n      '<div id=\"wsp-test\"><\/div>' +\n      '<div class=\"ft\">' +\n      '<button class=\"b2 p\" data-act=\"copy\">复制 JSON<\/button>' +\n      '<button class=\"b2\" data-act=\"download\">下载<\/button>' +\n      '<button class=\"b2\" data-act=\"rescan\">重扫<\/button>' +\n      '<\/div>' +\n      '<\/div>';\n    (document.body || document.documentElement).appendChild(host);\n\n    PANEL = { host: host, open: false };\n\n    sr.addEventListener('click', function (ev) {\n      var btn = ev.target.closest ? ev.target.closest('[data-act]') : null;\n      if (!btn) return;\n      var act = btn.getAttribute('data-act');\n\n      if (act === 'toggle' || act === 'close') {\n        var p = sr.querySelector('.panel');\n        PANEL.open = !PANEL.open;\n        p.style.display = PANEL.open ? 'flex' : 'none';\n        if (PANEL.open) doScan();\n        return;\n      }\n      if (act === 'rescan') { doScan(); return; }\n      if (act === 'test') { writeTest(+btn.getAttribute('data-i')); return; }\n      if (act === 'copy' || act === 'download') {\n        var s = JSON.stringify(CURRENT, null, 2);\n        if (act === 'download') {\n          try {\n            var blob = new Blob([s], { type: 'application/json' });\n            var a = document.createElement('a');\n            a.href = URL.createObjectURL(blob);\n            a.download = 'wsp-' + location.hostname + '-' + Date.now() + '.json';\n            document.body.appendChild(a);\n            a.click();\n            setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);\n          } catch (e) { console.warn(e); }\n        } else {\n          copyText(s).then(function () {\n            btn.textContent = '已复制';\n            setTimeout(function () { btn.textContent = '复制 JSON'; }, 1200);\n          });\n        }\n      }\n    });\n  }\n\n  function copyText(s) {\n    if (navigator.clipboard && navigator.clipboard.writeText) {\n      return navigator.clipboard.writeText(s).catch(function () { return legacyCopy(s); });\n    }\n    return Promise.resolve(legacyCopy(s));\n  }\n\n  function legacyCopy(s) {\n    try {\n      var ta = document.createElement('textarea');\n      ta.value = s;\n      ta.style.cssText = 'position:fixed;left:-9999px;top:0;';\n      document.body.appendChild(ta);\n      ta.select();\n      document.execCommand('copy');\n      ta.remove();\n    } catch (e) { console.warn('[WSP] 复制失败', e); }\n  }\n\n  function doScan() {\n    CURRENT = scan();\n    try { render(CURRENT); } catch (e) { console.error('[WSP] 渲染失败', e); }\n    // 控制台也给一份精简表格\n    try {\n      console.groupCollapsed('%c[WSP] ' + CURRENT.findings.length + ' 条结论 / ' + CURRENT.targets.length + ' 个目标',\n        'color:#8ab4ff;font-weight:bold');\n      console.table(CURRENT.findings.map(function (f) {\n        return { 级别: f.level, 代码: f.code, 结论: f.title };\n      }));\n      console.groupEnd();\n    } catch (e) { }\n    return CURRENT;\n  }\n\n  /* =========================================================\n   * 9. 启动\n   * ========================================================= */\n  function boot() {\n    try { buildUI(); } catch (e) { console.warn('[WSP] UI 构建失败', e); }\n    // Console 场景下直接扫一次，用户不用点\n    if (!EARLY_HOOK) doScan();\n  }\n\n  if (document.readyState === 'loading') {\n    document.addEventListener('DOMContentLoaded', boot, { once: true });\n  } else {\n    boot();\n  }\n\n  // 对外入口\n  window[KEY] = {\n    version: VERSION,\n    scan: doScan,\n    json: function () { return CURRENT || doScan(); },\n    test: writeTest,\n    open: function () {\n      if (!PANEL) return;\n      var p = PANEL.host.shadowRoot.querySelector('.panel');\n      PANEL.open = true;\n      p.style.display = 'flex';\n      doScan();\n    }\n  };\n\n  console.log('%c[WSP] v' + VERSION + ' 已就绪 —— 点右下角 WSP 按钮，或 __wsp.scan() / __wsp.json()',\n    'color:#8ab4ff;font-weight:bold');\n})();\n";
+document.documentElement.setAttribute('data-script-len', SCRIPT.length);
+
+(function () {
+  var btn = document.getElementById('copyBtn');
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { }
+    ta.remove();
+    return ok;
+  }
+
+  function done(ok) {
+    if (!ok) {
+      alert('复制失败。请点下面的「下载脚本文件」，用记事本打开后全选复制。');
+      return;
+    }
+    btn.textContent = '已复制，去第 2 步';
+    btn.classList.add('ok');
+    document.getElementById('card1').classList.add('done');
+    setTimeout(function () {
+      btn.textContent = '再复制一次';
+      btn.classList.remove('ok');
+    }, 4000);
+  }
+
+  var dl = document.getElementById('dlLink');
+  dl.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    try {
+      var blob = new Blob([SCRIPT], { type: 'text/javascript;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'web-state-probe.user.js';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+    } catch (e) {
+      alert('下载失败：' + e.message);
+    }
+  });
+
+  btn.addEventListener('click', function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(SCRIPT).then(function () { done(true); })
+        .catch(function () { done(fallbackCopy(SCRIPT)); });
+    } else {
+      done(fallbackCopy(SCRIPT));
+    }
+  });
+})();
+</script>
+</body>
+</html>

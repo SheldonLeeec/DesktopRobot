@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网页诊断工具 · 怎么运行</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 48px 20px 80px;
+    background: #f4f5f8;
+    color: #1b2030;
+    font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+
+  header { margin-bottom: 30px; }
+  h1 { font-size: 27px; margin: 0 0 8px; letter-spacing: -.5px; }
+  .sub { margin: 0; color: #6b7385; font-size: 14.5px; }
+
+  .card {
+    background: #fff;
+    border: 1px solid #e5e8ef;
+    border-radius: 14px;
+    padding: 22px 24px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px rgba(20, 28, 50, .04);
+  }
+  .card.done { border-color: #c9d8ff; background: #fbfcff; }
+  .card.note { background: #f8f9fc; border-style: dashed; }
+
+  .step { display: flex; gap: 14px; align-items: flex-start; }
+  .num {
+    flex: 0 0 auto;
+    width: 30px; height: 30px; border-radius: 50%;
+    background: #2f5bea; color: #fff;
+    font: 600 14px/30px ui-monospace, monospace;
+    text-align: center; margin-top: 3px;
+  }
+  h2 { font-size: 16.5px; margin: 0 0 6px; font-weight: 650; letter-spacing: -.2px; }
+  .card p { margin: 0 0 6px; color: #48506a; font-size: 14px; }
+  .card p:last-child { margin-bottom: 0; }
+  .muted { color: #8a92a6 !important; font-size: 13px !important; }
+
+  kbd {
+    display: inline-block;
+    padding: 2px 7px; margin: 0 1px;
+    background: #eef0f5; border: 1px solid #dcdfe8;
+    border-bottom-width: 2px; border-radius: 5px;
+    font: 500 12.5px/1.5 ui-monospace, Consolas, monospace;
+    color: #333b52; white-space: nowrap;
+  }
+  code {
+    background: #eef0f5; border-radius: 4px;
+    padding: 1px 6px;
+    font: 500 13px/1.5 ui-monospace, Consolas, monospace;
+    color: #2b3350;
+  }
+
+  button.copy {
+    width: 100%; margin-top: 16px;
+    padding: 15px 20px;
+    border: 0; border-radius: 10px;
+    background: linear-gradient(180deg, #3b6bf5, #2f5bea);
+    color: #fff; font: 600 15.5px/1.2 inherit;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(47, 91, 234, .26);
+    transition: transform .12s ease, box-shadow .12s ease, background .2s ease;
+  }
+  button.copy:hover { transform: translateY(-1px); box-shadow: 0 7px 18px rgba(47, 91, 234, .3); }
+  button.copy:active { transform: translateY(0); }
+  button.copy.ok {
+    background: linear-gradient(180deg, #2fb37a, #23996a);
+    box-shadow: 0 4px 12px rgba(35, 153, 106, .25);
+    cursor: default;
+  }
+  .dl {
+    display: block;
+    text-align: center;
+    margin-top: 11px;
+    font-size: 12.5px;
+    color: #7b849b;
+    text-decoration: none;
+  }
+  .dl:hover { color: #2f5bea; text-decoration: underline; }
+
+  .mini-wrap { display: flex; align-items: center; gap: 13px; margin: 12px 0 14px; }
+  .mini {
+    width: 46px; height: 46px; flex: 0 0 auto;
+    border-radius: 14px;
+    background: #171c26; border: 1px solid #333d52;
+    color: #8ab4ff;
+    font: 600 11px/46px ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-align: center; letter-spacing: .5px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, .22);
+  }
+  .mini-hint { font-size: 12.5px; color: #8a92a6; }
+
+  .warn {    margin-top: 14px;
+    background: #fff9e9;
+    border: 1px solid #f2dda2;
+    border-left: 3px solid #e8b339;
+    border-radius: 8px;
+    padding: 12px 15px;
+    font-size: 13.5px;
+    color: #6b5320;
+    line-height: 1.7;
+  }
+  .warn b { color: #8a6410; }
+
+  .fig {
+    margin-top: 14px;
+    background: #f8f9fc;
+    border: 1px solid #e5e8ef;
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .fig svg { display: block; width: 100%; height: auto; }
+
+  details {
+    background: #fff;
+    border: 1px solid #e5e8ef;
+    border-radius: 14px;
+    padding: 18px 24px;
+    margin-top: 22px;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 650;
+    font-size: 14.5px;
+    color: #2b3350;
+    list-style: none;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "+ "; color: #2f5bea; font-weight: 700; }
+  details[open] summary::before { content: "− "; }
+  details ol { margin: 14px 0 0; padding-left: 22px; color: #48506a; font-size: 14px; }
+  details li { margin-bottom: 8px; }
+  details li:last-child { margin-bottom: 0; }
+
+  footer {
+    margin-top: 32px; text-align: center;
+    color: #9aa1b3; font-size: 12.5px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>网页诊断工具 · 怎么运行</h1>
+    <p class="sub">跟着下面 5 步走，全程大约两分钟。不用装任何软件。</p>
+  </header>
+
+  <section class="card" id="card1">
+    <div class="step">
+      <span class="num">1</span>
+      <div>
+        <h2>复制脚本</h2>
+        <p>点下面的按钮，把诊断脚本复制到剪贴板。复制成功按钮会变绿。</p>
+      </div>
+    </div>
+    <button class="copy" id="copyBtn">复制诊断脚本</button>
+    <a class="dl" id="dlLink" href="#">复制不成功？下载脚本文件</a>
+  </section>
+
+  <section class="card">
+    <div class="step">
+      <span class="num">2</span>
+      <div>
+        <h2>打开你要诊断的那个网页</h2>
+        <p>就是你觉得「机器人写不进去」的那个页面。新开一个标签页打开它，让它显示在屏幕上。</p>
+        <p class="muted">这个说明页可以先留着，不用关。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="step">
+      <span class="num">3</span>
+      <div>
+        <h2>唤出控制台</h2>
+        <p>在那个网页上按 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd>。屏幕右边或下边会弹出一块深色区域，这就是 Console。</p>
+        <p class="muted">Mac 用 <kbd>⌘</kbd> + <kbd>Option</kbd> + <kbd>J</kbd>。如果没反应，改按 <kbd>F12</kbd>，再点面板顶部的「Console」标签。</p>
+      </div>
+    </div>
+    <div class="fig">
+      <svg viewBox="0 0 640 210" xmlns="http://www.w3.org/2000/svg">
+        <rect x="1" y="1" width="638" height="208" rx="9" fill="#fff" stroke="#d9dde8"/>
+
+        <path d="M1 10 a9 9 0 0 1 9-9 h620 a9 9 0 0 1 9 9 v29 h-638 z" fill="#f2f4f9"/>
+        <circle cx="22" cy="20" r="5" fill="#ff5f57"/>
+        <circle cx="40" cy="20" r="5" fill="#febc2e"/>
+        <circle cx="58" cy="20" r="5" fill="#28c840"/>
+        <rect x="86" y="11" width="300" height="18" rx="9" fill="#e3e7f0"/>
+        <text x="100" y="24" font-family="ui-monospace,monospace" font-size="11" fill="#6f7891">你要诊断的那个网页</text>
+
+        <rect x="30" y="58" width="220" height="9" rx="4.5" fill="#edf0f7"/>
+        <rect x="30" y="76" width="360" height="9" rx="4.5" fill="#edf0f7"/>
+        <rect x="30" y="94" width="150" height="9" rx="4.5" fill="#edf0f7"/>
+
+        <rect x="1" y="118" width="638" height="1" fill="#2a3242"/>
+        <rect x="1" y="119" width="638" height="90" fill="#151a24"/>
+
+        <text x="20" y="140" font-family="ui-monospace,monospace" font-size="11" fill="#5d6b85">Console</text>
+        <text x="20" y="167" font-family="ui-monospace,monospace" font-size="12" fill="#8ab4ff">&#8250;</text>
+        <text x="38" y="167" font-family="ui-monospace,monospace" font-size="12" fill="#a9b6cb">(function () { 'use strict';</text>
+        <text x="38" y="189" font-family="ui-monospace,monospace" font-size="12" fill="#a9b6cb">  var VERSION = '1.0.0';</text>
+
+        <path d="M470 150 L470 176" stroke="#5b8def" stroke-width="1.8" stroke-dasharray="4 4" fill="none"/>
+        <path d="M463 169 L470 179 L477 169" stroke="#5b8def" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="408" y="126" width="124" height="24" rx="12" fill="#2f5bea"/>
+        <text x="470" y="143" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="11.5" fill="#fff" font-weight="600">粘贴到这，回车</text>
+      </svg>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="step">
+      <span class="num">4</span>
+      <div>
+        <h2>粘贴，按回车</h2>
+        <p>在 Console 最下面那一行（开头有个 <code>&gt;</code> 符号）按 <kbd>Ctrl</kbd> + <kbd>V</kbd>，然后按 <kbd>Enter</kbd>。</p>
+        <p class="muted">粘贴后会出现一大段代码，这是正常的。按回车之后，会输出一行蓝色的「WSP v1.0.0 已就绪」。</p>
+      </div>
+    </div>
+    <div class="warn">
+      <b>如果浏览器提示 "Don't paste code..." 或 "allow pasting"</b><br>
+      这是浏览器防止恶意代码的保护。用键盘手动敲 <code>allow pasting</code> 这几个字，按回车，然后再回去粘贴一次就好了。只能手打，不能粘贴这句。
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="step">
+      <span class="num">5</span>
+      <div>
+        <h2>点右下角的 WSP</h2>
+        <p>那个网页的右下角会出现一个深色小方块，长这样：</p>
+        <div class="mini-wrap"><span class="mini">WSP</span><span class="mini-hint">在浏览器窗口的最右下角，点它</span></div>
+        <p>点它，诊断面板就弹出来了。面板里从上往下是：页面概况 → 结论清单（红色最严重）→ iframe 列表 → 可写目标列表。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card note">
+    <div class="step">
+      <span class="num">?</span>
+      <div>
+        <h2>看不懂面板里的结论</h2>
+        <p>面板底部有三个按钮，点「复制 JSON」，然后把复制到的内容整个发给我。我帮你看是哪一环卡住了。</p>
+      </div>
+    </div>
+  </section>
+
+  <details>
+    <summary>想装一次、以后不用每次粘贴（可选）</summary>
+    <ol>
+      <li>浏览器装 <b>Tampermonkey</b> 扩展（在扩展商店搜这个名字，装免费的正式版）。</li>
+      <li>点浏览器右上角的 Tampermonkey 图标 → 选「添加新脚本」。</li>
+      <li>把编辑框里原有的内容全选删掉，然后粘贴上面第 1 步复制的脚本。</li>
+      <li>按 <kbd>Ctrl</kbd> + <kbd>S</kbd> 保存，关掉标签页。</li>
+      <li>以后打开任何网页，右下角都会直接有 WSP 方块，不用再折腾控制台。</li>
+    </ol>
+  </details>
+
+  <footer>这个页面只是说明书，随时可以关掉。</footer>
+</div>
+
+<script>
+var SCRIPT = __SCRIPT_LITERAL__;
+document.documentElement.setAttribute('data-script-len', SCRIPT.length);
+
+(function () {
+  var btn = document.getElementById('copyBtn');
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { }
+    ta.remove();
+    return ok;
+  }
+
+  function done(ok) {
+    if (!ok) {
+      alert('复制失败。请点下面的「下载脚本文件」，用记事本打开后全选复制。');
+      return;
+    }
+    btn.textContent = '已复制，去第 2 步';
+    btn.classList.add('ok');
+    document.getElementById('card1').classList.add('done');
+    setTimeout(function () {
+      btn.textContent = '再复制一次';
+      btn.classList.remove('ok');
+    }, 4000);
+  }
+
+  var dl = document.getElementById('dlLink');
+  dl.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    try {
+      var blob = new Blob([SCRIPT], { type: 'text/javascript;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'web-state-probe.user.js';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+    } catch (e) {
+      alert('下载失败：' + e.message);
+    }
+  });
+
+  btn.addEventListener('click', function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(SCRIPT).then(function () { done(true); })
+        .catch(function () { done(fallbackCopy(SCRIPT)); });
+    } else {
+      done(fallbackCopy(SCRIPT));
+    }
+  });
+})();
+</script>
+</body>
+</html>

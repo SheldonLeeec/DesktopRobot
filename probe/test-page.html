@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WSP 仿真测试台</title>
+<style>
+  body { font: 14px/1.6 system-ui, sans-serif; padding: 24px; background: #f6f7f9; }
+  h3 { margin: 18px 0 8px; font-size: 13px; color: #666; }
+  input, textarea { padding: 6px 8px; width: 280px; }
+  .ce { border: 1px solid #ccc; padding: 8px; min-height: 40px; background: #fff; width: 280px; }
+  #cv { position: absolute; left: 640px; top: 300px; border: 1px solid #ddd; }
+</style>
+</head>
+<body>
+<h1>仿真测试台</h1>
+
+<h3>1. 普通输入框（应判可写）</h3>
+<input id="normal" placeholder="正常输入框">
+
+<h3>2. 只读 / 禁用（应判锁定）</h3>
+<input id="ro" readonly value="只读内容">
+<input id="dis" disabled value="禁用内容">
+
+<h3>3. 受控组件模拟（写入应被回滚）</h3>
+<input id="controlled" placeholder="受控组件">
+
+<h3>4. contenteditable</h3>
+<div class="ce" contenteditable="true">可编辑区域</div>
+
+<h3>5. pointer-events: none</h3>
+<input id="pe" placeholder="鼠标穿透" style="pointer-events:none">
+
+<h3>6. Shadow DOM 内的输入框</h3>
+<div id="shadow-host"></div>
+
+<h3>7. 同源 iframe</h3>
+<iframe id="same" srcdoc="<input id='inframe' placeholder='iframe 里的输入框'>" width="320" height="80"></iframe>
+
+<h3>8. 跨域 iframe（sandbox 制造 opaque origin）</h3>
+<iframe id="xo" sandbox="allow-scripts" srcdoc="<input placeholder='拿不到'>" width="320" height="80"></iframe>
+
+<h3>9. canvas 覆盖</h3>
+<canvas id="cv" width="300" height="200"></canvas>
+
+<h3>10. number 类型（验证不会误判）</h3>
+<input id="num" type="number" placeholder="数字输入框">
+
+<h3>11. 三层嵌套 iframe（模拟 D2L quiz 的 pageFrame）</h3>
+<div id="nest-host"></div>
+
+<pre id="out" style="margin-top:24px;background:#111;color:#0f0;padding:12px;font-size:11px"></pre>
+
+<script>
+// 受控组件：input 之后立刻被"状态"冲掉
+var c = document.getElementById('controlled');
+c.addEventListener('input', function () {
+  setTimeout(function () { c.value = ''; }, 0);
+});
+
+// shadow DOM
+var host = document.getElementById('shadow-host');
+var sr = host.attachShadow({ mode: 'open' });
+sr.innerHTML = '<input id="inshadow" placeholder="影子树里的输入框">';
+
+// canvas 随便画点
+var ctx = document.getElementById('cv').getContext('2d');
+ctx.fillStyle = '#e8eef7';
+ctx.fillRect(0, 0, 300, 200);
+ctx.fillStyle = '#334';
+ctx.font = '16px sans-serif';
+ctx.fillText('题目渲染在画布里', 20, 100);
+
+// 模拟 D2L：quiz_start_frame > quiz_attempt_page_frame > 题目
+(function buildNested() {
+  var outer = document.createElement('iframe');
+  outer.name = 'content';
+  outer.style.cssText = 'width:420px;height:130px;border:1px solid #ddd';
+  document.getElementById('nest-host').appendChild(outer);
+
+  var od = outer.contentDocument;
+  od.open();
+  od.write('<iframe name="pageFrame" style="width:100%;height:100%;border:0"></iframe>');
+  od.close();
+
+  var inner = od.querySelector('iframe');
+  var idoc = inner.contentDocument;
+  idoc.open();
+  idoc.write(
+    '<div style="font:13px sans-serif;padding:8px">' +
+    '<label><input type="radio" name="q1" value="A"> A. 选项一</label> ' +
+    '<label><input type="radio" name="q1" value="B"> B. 选项二</label><br>' +
+    '<textarea name="essay" placeholder="简答作答区" style="width:90%;height:34px;margin-top:6px"></textarea>' +
+    '</div>'
+  );
+  idoc.close();
+})();
+</script>
+
+<script src="web-state-probe.user.js"></script>
+
+<script>
+// 脚本装好之后再注册监听器 —— 用来验证 addEventListener hook 是否生效
+document.addEventListener('keydown', function () {});
+document.body.addEventListener('beforeinput', function () {});
+document.addEventListener('paste', function () {});
+document.getElementById('normal').addEventListener('input', function () {});
+
+var R = { controlled: null, normal: null, num: null };
+
+setTimeout(function () { window.__wsp.test('#controlled'); }, 200);
+setTimeout(function () { R.controlled = window.__wsp.__lastTest; }, 700);
+setTimeout(function () { window.__wsp.test('#normal'); }, 800);
+setTimeout(function () { R.normal = window.__wsp.__lastTest; }, 1200);
+setTimeout(function () { window.__wsp.test('#num'); }, 1300);
+
+setTimeout(function () {
+  R.num = window.__wsp.__lastTest;
+  // 找到嵌套 iframe 里的 textarea，按序号测它
+  var rr = window.__wsp.json();
+  for (var i = 0; i < rr.targets.length; i++) {
+    if (rr.targets[i].sel.indexOf('essay') >= 0) { window.__wsp.test(i); break; }
+  }
+}, 1600);
+
+setTimeout(function () {
+  try {
+    R.essay = window.__wsp.__lastTest;
+    var r = window.__wsp.json();
+    document.getElementById('out').textContent = JSON.stringify({
+      frameworks: r.frameworks,
+      shadowHosts: r.shadowHosts,
+      canvas: r.canvas,
+      frames: r.frames.map(function (f) {
+        return { frame: f.frame, name: f.name, crossOrigin: f.crossOrigin, accessible: f.accessible };
+      }),
+      targets: r.targets.map(function (t) {
+        return {
+          tag: t.tag, id: t.id, type: t.type, sel: t.sel,
+          frame: t.frame, frameIndex: t.frameIndex,
+          disabled: t.disabled, readOnly: t.readOnly, shadow: t.shadow,
+          rendered: t.rendered, placeholder: t.placeholder,
+          pe: t.style ? t.style.pointerEvents : null
+        };
+      }),
+      choices: (r.choices || []).map(function (c) {
+        return {
+          kind: c.kind, name: c.name, value: c.value, label: c.label,
+          frameIndex: c.frameIndex, rendered: c.rendered
+        };
+      }),
+      findings: r.findings.map(function (f) { return f.level + ' | ' + f.code + ' | ' + f.title; }),
+      listenerTypes: r.listeners.map(function (l) { return l.type + '@' + l.on; }),
+      hookEarly: r.listenerHookEarly,
+      testControlled: R.controlled,
+      testEssay: R.essay,
+      testNormal: R.normal,
+      testNumber: R.num
+    }, null, 1);
+  } catch (e) {
+    document.getElementById('out').textContent = 'ERROR: ' + e.message + '\n' + e.stack;
+  }
+}, 2200);
+
+// 截图用：?ui=1 时自动展开面板，并测量布局
+if (location.search.indexOf('ui=1') >= 0) {
+  setTimeout(function () {
+    window.__wsp.open();
+    setTimeout(function () {
+      var host = document.querySelector('[data-wsp-ui]');
+      var panel = host.shadowRoot.querySelector('.panel');
+      var btn = host.shadowRoot.querySelector('.btn');
+      var ft = host.shadowRoot.querySelector('.ft');
+      var bodyEl = host.shadowRoot.querySelector('.body');
+      var hr = host.getBoundingClientRect();
+      var pr = panel.getBoundingClientRect();
+      var br = btn.getBoundingClientRect();
+      var fr = ft.getBoundingClientRect();
+      document.title = JSON.stringify({
+        vw: window.innerWidth, vh: window.innerHeight,
+        host: [Math.round(hr.x), Math.round(hr.y), Math.round(hr.width), Math.round(hr.height)],
+        btn: [Math.round(br.x), Math.round(br.y), Math.round(br.width), Math.round(br.height)],
+        panel: [Math.round(pr.x), Math.round(pr.y), Math.round(pr.width), Math.round(pr.height)],
+        footer: [Math.round(fr.x), Math.round(fr.y), Math.round(fr.width), Math.round(fr.height)],
+        footerInView: fr.bottom <= window.innerHeight && fr.top >= 0,
+        bodyScroll: [bodyEl.scrollHeight, bodyEl.clientHeight],
+        bottomGap: Math.round(window.innerHeight - pr.bottom)
+      });
+    }, 400);
+  }, 1500);
+}
+</script>
+</body>
+</html>
